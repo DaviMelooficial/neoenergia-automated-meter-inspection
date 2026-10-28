@@ -35,8 +35,11 @@ Regras dos limiares, também fixadas antes de olhar o resultado:
   das sintéticas são todos fora da dobra de seleção. Para as 7 discrepâncias e as 58 ilegíveis,
   que não entram na seleção, vale o limiar escolhido nas 85 inteiras.
 
-Esta seção e a anterior foram gravadas no branch antes de rodar a medida (commit
-`wip(m9b): regua e regras de limiar declaradas antes da medida`).
+Esta seção e a anterior foram gravadas no branch antes de rodar a medida: commit `c51bae8`
+(`wip(m9b): regua e regras de limiar declaradas antes da medida`, 2026-10-28 09:07:39 -0300).
+A extração das 150 fotos começou depois desse commit. O histórico do branch foi reescrito depois
+da revisão para tirar leituras reais dos testes; a reescrita manteve a ordem e as datas dos
+commits, e o hash acima é o novo.
 
 **Os números deste relatório só devem ser citados fora do spike depois de uma revisão humana por
 amostragem do gabarito.** O gabarito é o do M9, conferido pelo agente de IA (Claude) e não por um
@@ -48,7 +51,10 @@ Pela régua acima, **a verificação não salva o OCR nestas fotos.** Com a regr
 (v1), o verificador **não confirma nenhuma** das 85 leituras certas: 0/85, IC95% 0% a 4,3%. O
 melhor resultado de todas as variantes, obtido com uma correção de formato feita depois de ver o
 resultado (v2, foto inteira), confirma **11/85 = 12,9%** (IC95% 7,4% a 21,7%) com 1 falso
-"confirma" em 330 divergências sintéticas não-compatíveis (0,3%, IC95% 0,0% a 1,7%). É o mesmo
+"confirma" em 313 divergências sintéticas não-compatíveis. Contado por foto, que é a unidade
+independente, isso é 1 das 85 fotos com algum falso "confirma" (1,2%, IC95% 0,2% a 6,4%). O IC
+sobre as 313 (0,3%, IC95% 0,1% a 1,8%) trata as até 4 sintéticas de cada foto como
+independentes e fica estreito demais (pseudo-replicação). É o mesmo
 patamar do acerto exato do M9 (12,0%), e 8 das 11 também são confirmadas pela linha de base
 discreta (alguma linha lida igual ao declarado), ou seja, são as fotos que o OCR já lia certo.
 
@@ -58,9 +64,9 @@ fica em 26% a 32%, e o limite superior do IC95% não chega a 45% em nenhuma vari
 régua ficam fora de alcance.
 
 O motivo é o mesmo do M9, visto por outro ângulo: **a massa de probabilidade do reconhecedor não
-está perto da leitura certa.** Na mediana das 85, a forma mais provável do declarado é de 1,5 a 1,7
-nat por caractere menos provável que a leitura gulosa (o OCR vê outro número, com
-convicção). A tolerância a 1/7, 0/8 etc. só ajuda quando o OCR erra por um segmento, e o erro
+está perto da leitura certa.** Na mediana das 85, a forma mais provável do declarado é de 1,46
+a 1,87 nat por caractere menos provável que a leitura gulosa, conforme a variante (v1 recorte
+1,46; v1 foto 1,73; v2 recorte 1,70; v2 foto 1,87). O OCR vê outro número, com convicção. A tolerância a 1/7, 0/8 etc. só ajuda quando o OCR erra por um segmento, e o erro
 típico aqui é de vários dígitos. Enquanto isso, um número errado às vezes coincide com o que o
 OCR leu errado (por exemplo, o OCR perde um dígito e a perturbação "dígito a menos" remove o
 mesmo dígito), e isso empurra o limiar de zero falso "confirma" para cima de quase todas as
@@ -69,20 +75,23 @@ leituras certas.
 ## Tabela principal
 
 Validação cruzada em 2 dobras (limiar escolhido numa metade das 85, medido na outra). Taxas sobre
-as 85 que batem e sobre as divergências sintéticas dessas mesmas fotos.
+as 85 que batem e sobre as divergências sintéticas dessas mesmas fotos. Sintéticas
+não-compatíveis: tipo não-compatível **e** número perturbado que não é compatível, por sete
+segmentos, com o que o display mostra (313 das 330; ver "Sintéticas compatíveis pelo display").
+"Por foto": fotos com pelo menos uma sintética não-compatível confirmada, n = 85.
 
-| Verificador | Confirma nas 85 | IC95% | Contradiz nas 85 (falso alarme) | Falso "confirma", sintéticas não-compatíveis (n = 330) | Contradiz, sintéticas não-compatíveis |
-| --- | --- | --- | --- | --- | --- |
-| v1 CTC, recorte (regra declarada) | 0/85 = 0,0% | 0–4,3% | 0,0% | 0/330 = 0,0% | 2,1% |
-| v1 CTC, foto inteira (regra declarada) | 0/85 = 0,0% | 0–4,3% | 3,5% | 0/330 = 0,0% | 6,4% |
-| v2 CTC, recorte (a posteriori) | 5/85 = 5,9% | 2,5–13,0% | 0,0% | 2/330 = 0,6% | 2,7% |
-| v2 CTC, foto inteira (a posteriori) | 11/85 = 12,9% | 7,4–21,7% | 4,7% | 1/330 = 0,3% | 6,7% |
-| Discreto, recorte (linha de base) | 9/85 = 10,6% | 5,7–18,9% | 52,9% | 4/330 = 1,2% | 73,0% |
-| Discreto, foto inteira (linha de base) | 11/85 = 12,9% | 7,4–21,7% | 75,3% | 4/330 = 1,2% | 89,1% |
+| Verificador | Confirma nas 85 | IC95% | Contradiz nas 85 (falso alarme) | Falso "confirma", sintéticas não-compatíveis (n = 313) | Idem, por foto (n = 85) | Contradiz, sintéticas não-compatíveis |
+| --- | --- | --- | --- | --- | --- | --- |
+| v1 CTC, recorte (regra declarada) | 0/85 = 0,0% | 0–4,3% | 0,0% | 0/313 | 0/85 (0–4,3%) | 2,2% |
+| v1 CTC, foto inteira (regra declarada) | 0/85 = 0,0% | 0–4,3% | 3,5% | 0/313 | 0/85 (0–4,3%) | 6,1% |
+| v2 CTC, recorte (a posteriori) | 5/85 = 5,9% | 2,5–13,0% | 0,0% | 2/313 | 2/85 (0,6–8,2%) | 2,9% |
+| v2 CTC, foto inteira (a posteriori) | 11/85 = 12,9% | 7,4–21,7% | 4,7% | 1/313 | 1/85 (0,2–6,4%) | 6,4% |
+| Discreto, recorte (linha de base) | 9/85 = 10,6% | 5,7–18,9% | 52,9% | 4/313 | 4/85 (1,8–11,5%) | 73,8% |
+| Discreto, foto inteira (linha de base) | 11/85 = 12,9% | 7,4–21,7% | 75,3% | 4/313 | 3/85 (1,2–9,9%) | 88,5% |
 
 Linhas de base sem score: "confirma" se alguma linha lida é exatamente uma forma do display do
 declarado; "contradiz" se há linha com 4+ dígitos e nenhuma compatível. Não têm limiar, então
-não dependem de seleção. Com a regra v2, o discreto da foto inteira cai para 0/330 falso
+não dependem de seleção. Com a regra v2, o discreto da foto inteira cai para 0/313 falso
 "confirma" e mantém 11/85.
 
 Leitura da tabela:
@@ -100,7 +109,8 @@ Leitura da tabela:
 Uma perturbação de cada tipo por foto das 85 (semente 2026, `random.Random("2026-<id>-<tipo>")`).
 O tipo não se aplica quando não há dígito para mexer: "dígito a menos" em leitura de 1 dígito,
 "transposição" sem vizinhos diferentes, "troca compatível" sem par de sete segmentos. Daí os n
-diferentes. "Detecta" = não confirma (a leitura vai para olho humano).
+diferentes. "Detecta" = não confirma (a leitura vai para olho humano). Os n por tipo contam
+todas as sintéticas do tipo, inclusive as 17 compatíveis pelo display.
 
 | Tipo | n | v1 recorte: falso "confirma" | v2 foto: falso "confirma" | v2 foto: contradiz |
 | --- | --- | --- | --- | --- |
@@ -135,7 +145,7 @@ Limiar escolhido nas 85 inteiras (essas fotos não entram na seleção). Com n =
 ## Teto otimista: limiar escolhido nas próprias 85
 
 Quanto o verificador confirmaria se o limiar fosse escolhido nas mesmas fotos em que é medido,
-tolerando uma fração de falso "confirma" nas 330 sintéticas não-compatíveis. É um teto, não uma
+tolerando uma fração de falso "confirma" nas 313 sintéticas não-compatíveis. É um teto, não uma
 estimativa.
 
 | Variante | Falso "confirma" tolerado | Confirma nas 85 | IC95% |
@@ -147,6 +157,14 @@ estimativa.
 
 Tolerar 5% de leituras erradas auto-validadas já seria inaceitável para auditoria, e mesmo assim
 a cobertura não chega a 50%.
+
+A v2 foto com 0% tolerado confirma 10/85, uma a menos que as 11/85 da validação cruzada. A
+diferença vem da variação do limiar entre as seleções: com as 85 inteiras, o limiar fica logo
+acima da sintética de maior score das 313 (−0,157). Nas dobras, cada metade só vê as próprias
+sintéticas: a metade que não contém a sintética de −0,157 escolhe −0,175. Medido na outra
+metade, esse limiar deixa passar uma foto certa de score −0,169 e a própria sintética de −0,157,
+que é o falso "confirma" da validação cruzada. Isso mostra
+o quanto o limiar depende de um ou dois casos com n desse tamanho.
 
 ## Como o verificador funciona
 
@@ -172,8 +190,22 @@ a cobertura não chega a 50%.
    contradiz, há linha com 4+ dígitos e nenhuma linha é compatível; senão `inconclusivo`.
    Limiares pelas regras declaradas no início.
 
-Tempo, CPU Apple M5 com 1 thread, sem a carga do modelo: recorte 0,08 s por foto (p95 0,17 s),
-foto inteira 0,67 s (p95 1,13 s). Cada declarado adicional custa só o CTC, sem rodar a rede.
+Tempo, CPU Apple M5 com 1 thread, sem a carga do modelo, medido na primeira extração com a
+máquina ociosa: recorte 0,08 s por foto (p95 0,17 s), foto inteira 0,67 s (p95 1,13 s). A
+reextração depois da revisão (cache com chave nova) rodou com a máquina carregada (load average
+perto de 31) e registrou 0,48 s e 4,2 s; os resultados de OCR são os mesmos, só o tempo muda.
+Cada declarado adicional custa só o CTC, sem rodar a rede.
+
+## Sintéticas compatíveis pelo display
+
+A regra declarada contava como não-compatível todo caso de troca por dígito não-compatível, dígito
+a mais, dígito a menos ou transposição. Mas 17 das 330 dão um número compatível, por sete
+segmentos, com o que o display mostra: 9 transposições (por exemplo, trocar de lugar um 1 e um 7
+vizinhos), 4 dígitos a mais (um 8 inserido onde o display tem um zero à esquerda) e 4 dígitos a
+menos. Não dá para exigir que o verificador as barre, então saíram dos negativos: a seleção do
+limiar e as taxas de falso "confirma" usam as 313 restantes. Nenhuma das 17 tinha sido
+confirmada, os limiares escolhidos não mudaram e as taxas de confirma nas 85 também não. **O
+veredito não muda.**
 
 ## Limitações e desvios do plano
 
@@ -187,7 +219,8 @@ foto inteira 0,67 s (p95 1,13 s). Cada declarado adicional custa só o CTC, sem 
   um ou dois casos, e muda entre dobras (v2 recorte: 0 numa dobra, −0,08 na outra). É por isso que
   a v2 recorte confirma 5 fotos na validação cruzada e 0 com o limiar das 85 inteiras.
 - **As sintéticas não são independentes:** 5 perturbações da mesma foto compartilham a imagem.
-  O IC de Wilson sobre n = 330 trata como independentes e fica estreito demais.
+  O IC de Wilson sobre n = 313 trata como independentes e fica estreito demais; por isso as
+  tabelas trazem também a contagem por foto (n = 85).
 - **Uma perturbação por tipo e por foto.** Com outra semente os números mudam um pouco; a
   conclusão não depende disso, porque o gargalo é a cobertura nas leituras certas.
 - **n = 7 discrepâncias reais**, 2 de formato e 5 substantivas: relato, não estimativa.
@@ -220,7 +253,10 @@ uv run --group ocr python scripts/m9b_verificacao.py extrair             # ~2 mi
 uv run --group ocr python scripts/m9b_verificacao.py avaliar
 ```
 
-`extrair` guarda as matrizes por foto em `ml/artifacts/m9b_linhas/` (fora do git). `avaliar`
+`extrair` guarda as matrizes por foto em `ml/artifacts/m9b_linhas/` (fora do git), com a chave
+`<id_amostra>_<hash do recorte e da versão do EasyOCR>`: mudou a caixa ou o EasyOCR, a foto é
+extraída de novo. Foto com imagem inválida é pulada com aviso, e o `avaliar` avisa quantas ficaram
+de fora. `avaliar`
 grava os agregados versionados `reports/ocr_verificacao_metricas.csv` (todas as taxas, por
 regra, variante, método, grupo e tipo), `reports/ocr_verificacao_limiares.csv` (limiares por
 dobra) e `reports/ocr_verificacao_teto.csv`, e o resultado por foto

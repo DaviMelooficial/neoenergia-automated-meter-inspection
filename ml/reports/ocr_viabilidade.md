@@ -1,5 +1,12 @@
 # Spike de OCR: 360×480 é suficiente para ler o display? (marco M9)
 
+> **Superado pelo M9c (`ocr_m9c.md`, 2026-10-28).** O veredito abaixo vale só para o que este spike
+> testou: Tesseract com uma receita fixa e EasyOCR sem pré-processamento, com recorte manual. Nas
+> mesmas 92 fotos, o M9c chega a **40/92 = 43,5% (IC95% 33,8% a 53,7%)** com localização automática
+> e votação VLM `qwen2.5vl:3b` + PP-OCRv4 (na prática, VLM com fallback para o PP-OCRv4). Ressalvas
+> do M9c: o gabarito continua conferido por IA, e as 92 fotos já tinham sido usadas aqui e no M9b,
+> então o conjunto não é virgem. Os números deste relatório ficam como estão, como registro do M9.
+
 Data: 2026-10-16. Protocolo: plano 04, seção 8. Código: `ml/src/mlinsp/ocr.py` e
 `ml/scripts/m9_ocr.py`. Agregados versionados em `ml/reports/ocr_metricas.csv`. O gabarito
 por foto (`ocr_gabarito.csv`) e o resultado por foto (`ocr_resultados_por_foto.csv`) têm
@@ -9,7 +16,11 @@ leituras reais de medidor e ficam fora do git (desvio de protocolo, ver adiante)
 amostragem do gabarito.** A conferência foi feita pelo agente de IA, e não por um integrante do
 grupo (seção Gabarito).
 
-## Veredito: inviável na resolução atual
+## Veredito: inviável com Tesseract (uma receita fixa) e EasyOCR sem pré-processamento, recorte manual
+
+O escopo do "inviável" é esse: dois motores de prateleira, uma receita fixa de Tesseract e o
+EasyOCR sem pré-processamento, com e sem recorte manual. Não é um veredito sobre OCR em geral a
+360×480; o M9c mediu outros motores e localizadores nas mesmas fotos (nota no topo).
 
 O melhor resultado foi **12,0% de acerto exato** (EasyOCR sobre o recorte manual do display;
 IC95% 6,8% a 20,2%). O denominador são as **92 fotos cujo display foi lido com segurança**, e não

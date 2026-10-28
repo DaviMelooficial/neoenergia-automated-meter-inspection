@@ -1,5 +1,13 @@
 # Verificação da leitura declarada: o display confirma o que o leiturista digitou? (M9b)
 
+> **Escopo revisto pelo M9c (`ocr_m9c.md`, 2026-10-28).** O "inviável" abaixo vale para a
+> verificação feita com o EasyOCR (probabilidades CTC do reconhecedor do EasyOCR, sobre recorte
+> manual e foto inteira). O M9c mostrou que, nas mesmas 92 fotos, outros leitores tiram bem mais do
+> display (votação VLM `qwen2.5vl:3b` + PP-OCRv4: 43,5% de acerto exato na leitura cega, contra 12,0%
+> do EasyOCR no M9). A verificação da leitura declarada precisa ser reavaliada com o leitor do M9c.
+> Isso **ainda não foi medido**: não há número de verificação com esses motores. Os números deste
+> relatório ficam como estão, como registro do M9b.
+
 Data: 2026-10-28. Código: `ml/src/mlinsp/verificacao.py` e `ml/scripts/m9b_verificacao.py`.
 Mesmas 150 fotos e mesmo gabarito do spike M9 (`ocr_viabilidade.md`).
 
@@ -45,9 +53,12 @@ commits, e o hash acima é o novo.
 amostragem do gabarito.** O gabarito é o do M9, conferido pelo agente de IA (Claude) e não por um
 integrante do grupo; a lista de revisão prioritária está em `ocr_viabilidade.md`, seção Gabarito.
 
-## Veredito: inviável na resolução atual
+## Veredito: inviável com o EasyOCR (recorte manual e foto inteira)
 
-Pela régua acima, **a verificação não salva o OCR nestas fotos.** Com a regra declarada antes
+O escopo do "inviável" é o verificador medido aqui, construído sobre o EasyOCR. Ele não diz se a
+verificação é inviável com outro leitor (ver a nota no topo sobre o M9c).
+
+Pela régua acima, **a verificação com o EasyOCR não salva o OCR nestas fotos.** Com a regra declarada antes
 (v1), o verificador **não confirma nenhuma** das 85 leituras certas: 0/85, IC95% 0% a 4,3%. O
 melhor resultado de todas as variantes, obtido com uma correção de formato feita depois de ver o
 resultado (v2, foto inteira), confirma **11/85 = 12,9%** (IC95% 7,4% a 21,7%) com 1 falso

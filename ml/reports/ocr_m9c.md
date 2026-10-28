@@ -21,7 +21,8 @@ do display a 360×480?**
 ## Veredito: o "inviável" do M9 caiu; o melhor pipeline fica no limiar de "vale investir"
 
 A melhor finalista, uma **votação entre o VLM `qwen2.5vl:3b` (foto inteira 2×), o PP-OCRv4 sobre
-a caixa do detector CRAFT e o Tesseract**, acerta **40 das 92 leituras: 43,5% (IC95% 33,8% a
+a caixa do detector CRAFT e o Tesseract** (na prática, VLM com fallback para o PP-OCRv4; ver
+Desenvolvimento), acerta **40 das 92 leituras: 43,5% (IC95% 33,8% a
 53,7%)**, com localização automática, sem recorte manual. O mesmo conjunto de 92 fotos deu 12,0%
 (IC95% 6,8% a 20,2%) no melhor pipeline do M9. Os intervalos não se tocam.
 
@@ -72,8 +73,11 @@ Três ressalvas mudam o peso do número:
 **Teste (uma vez).** As 92 fotos do gabarito do M9 com `leitura_conferida` (83 digitais, 9
 eletromecânicas; 85 conferem com o CSV e 7 divergem). Rótulo: o que o display mostra. As
 finalistas foram commitadas em `ocr_m9c_finalistas.json` (commit `c9e410c`) antes do teste. O
-script recusa rodar o teste sem esse arquivo e recusa rodar de novo sem `--forcar`. O selo do teste
-(fora do git) registra uma única execução, às 13:29 de 2026-10-28, sem `--forcar`.
+script recusa rodar o teste sem esse arquivo e recusa rodar de novo sem `--forcar`. Esse mecanismo
+não garante execução única: `teste --forcar` regrava o selo e não mede de novo, então o selo sozinho
+não prova quantas vezes o teste rodou. A execução única é comprovada pelos horários (fora do git): o
+log do teste começa com 0 fotos no cache de localização (92 pendentes), e o selo marca
+2026-10-28 13:29:56 com `forcado: false`.
 
 **Desenvolvimento (seleção).** O rótulo é fraco: `posicao_lida`, o valor declarado pelo leiturista.
 Comparar com o declarado é circular para avaliar, mas serve para escolher configuração. O pool tem
@@ -109,13 +113,21 @@ Dev inteiro (n = 320, rótulo fraco), melhor pipeline de cada família:
 
 | Família | Melhor pipeline | Exato | IC95% | Últimos 4 | CER | Sem leitura |
 | --- | --- | --- | --- | --- | --- | --- |
-| VLM | `qwen2.5vl:3b`, foto inteira 2× | 29,1% | 24,4% a 34,3% | 36,2% | 0,47 | 22,2% |
+| VLM | `qwen2.5vl:3b`, foto inteira 2× | 29,1% | 24,4% a 34,3% | 36,2% | 0,46 | 22,2% |
 | PP-OCRv4 | caixa do CRAFT, só-rec, sem pré-processamento | 22,5% | 18,3% a 27,4% | 30,3% | 0,64 | 40,3% |
 | PP-OCRv4 | foto inteira (det+rec) | 17,2% | 13,4% a 21,7% | 23,8% | 0,72 | 9,7% |
 | EasyOCR | foto inteira (o pipeline do M9) | 9,7% | 6,9% a 13,4% | 13,8% | 0,73 | 12,2% |
 | Tesseract | caixa do PP-OCRv4, `eng` psm 6, contraste, 0,5×, CLAHE, bilateral, deskew | 1,9% | 0,9% a 4,0% | 4,4% | 0,93 | 82,5% |
-| ssocr | caixa do PP-OCRv4, Sauvola, `-t 40` | 0,3% | 0,1% a 1,8% | 0,3% | 0,99 | 97,8% |
+| ssocr | caixa do PP-OCRv4, 1,5×, CLAHE, bilateral, Sauvola, `-T -c digits remove_isolated` | 0,3% | 0,1% a 1,8% | 0,3% | 0,99 | 98,1% |
 | Votação | VLM + PP-OCRv4 (CRAFT) + Tesseract | 31,6% | | | | |
+
+A votação (F4) segue `ocr_motores.votar`: maioria entre as leituras **não vazias**, empate para a
+que vem primeiro na ordem VLM, PP-OCRv4, Tesseract. Com uma leitura vazia, o voto é entre duas, e
+duas leituras diferentes empatam a favor do VLM. Na prática a F4 é **"VLM, com fallback para o
+PP-OCRv4 quando o VLM não responde"**: o Tesseract (82% sem leitura) quase nunca vota. No teste, a
+saída da F4 difere dessa regra simples em 2 das 92 fotos (uma em que o Tesseract concorda com o
+PP-OCRv4 contra o VLM e uma em que só ele leu algo; contagem feita fora do `m9c_ocr.py`, sobre
+`teste_por_foto.csv`).
 
 Separado por cena, o VLM fez 32,1% nas digitais (n = 240) e 20,0% nas eletromecânicas (n = 80); o
 PP-OCRv4 com caixa do CRAFT, 25,0% e 15,0%.
@@ -126,9 +138,16 @@ O que o dev ensinou:
    (caixa da heurística de contorno) a 16,6% (caixa do próprio detector PP-OCRv4) e a 22,5% (caixa do
    CRAFT). A caixa do CRAFT é a do texto que o EasyOCR leu com 4 a 7 dígitos, a mais alta, e por
    isso tende a cair na linha da leitura.
-2. **Pré-processamento não ajuda os reconhecedores neurais.** As 60 configurações aleatórias e o passo
-   guloso não superaram a identidade no PP-OCRv4 (melhor variante: ampliar 2× e blur, empate dentro de
-   1 foto). Binarização, morfologia e escala alta pioraram todos os neurais.
+2. **No PP-OCRv4 só-rec, o pré-processamento empata com a identidade; binarização e morfologia
+   derrubam os dois neurais.** Acertos no subconjunto busca (n = 160), identidade × melhor
+   pré-processamento: 27 × 28 na caixa do CRAFT (a melhor variante amplia 2×, aplica blur e deskew),
+   23 × 21 na caixa do PP-OCRv4 e 3 × 4 na caixa do contorno. É empate prático, não ganho. O EasyOCR
+   não tem identidade medida sobre a caixa do CRAFT (só variantes com pré-processamento, melhor 15);
+   na caixa do PP-OCRv4 o pré-processamento subiu de 5 para 8. Binarização ou morfologia levam o
+   melhor do EasyOCR de 15 para no máximo 2, e o melhor do PP-OCRv4 de 28 para no máximo 16. A
+   exceção é o PP-OCRv4 com det+rec dentro do recorte, o modo mais fraco: lá a melhor variante
+   (Niblack com fechamento) faz 16 contra 8 da identidade, ainda bem abaixo do só-rec. Contagens
+   tiradas dos resultados por foto do busca, fora do git; `ocr_m9c_busca.csv` traz só o topo.
 3. **Tesseract e ssocr não leem estes displays**, com qualquer pré-processamento, psm ou modelo. O
    melhor por modelo no busca: `eng` 1,9%, `ssd` 1,9%, `7seg` 1,2%, `ssd_int` 1,2%, `letsgodigital`
    0%. A receita do M9 (`ocr.preparar_tesseract`) deu 0% nos três modelos testados com ela. O
@@ -197,8 +216,12 @@ Tipo de resultado por foto (n = 92, localização automática):
   do M9 achou ambíguos a olho.
 - **Leituras curtas falham.** Com 1 ou 2 dígitos significativos (8 fotos, display com muitos zeros à
   esquerda), a votação e o VLM acertam 0/8, e o PP-OCRv4, 1/8. Com 4 a 6 dígitos, a votação acerta de 45% a 63%.
-- **Defeito marcado no Lab 2 não separa acerto de erro** com este n: reflexo 42% (n = 26) contra 46%
-  sem reflexo (n = 61) na votação. Foco, tampa e enquadramento têm 3 a 5 fotos cada.
+- **Defeito marcado no Lab 2 não separa acerto de erro** com este n. Defeito pela maioria dos
+  rotuladores do Lab 2, com a regra do Lab 2 (empate vira NA e a foto sai da comparação): na
+  votação, reflexo 11/26 = 42,3% contra sem reflexo 28/61 = 45,9%; 5 fotos empatadas ficam fora.
+  Contando os empates como "sem reflexo", fica 29/66 = 43,9%. Foco, tampa e enquadramento têm 3 a 5
+  fotos marcadas cada. Contagem feita fora do `m9c_ocr.py`, com `mlinsp.dados.ler_rotulos` sobre
+  `rotulador/saida/rotulos_consolidados.csv` e `teste_por_foto.csv`.
 - **Eletromecânico:** o VLM acerta 7 das 9 (ciclômetro); os OCR de texto, nenhuma. Com n = 9, é
   indicativo.
 - **Complementaridade:** VLM e PP-OCRv4 acertam juntos ou separados 49/92 = 53,3% (IC95% 43,1% a
@@ -276,6 +299,16 @@ escolha da linha, onde os motores genéricos mais erram, e nas leituras curtas.
   o Tesseract.
 - **Gabarito conferido por IA** (M9). As 7 fotos com divergência entre o display e o declarado entram
   com o valor do display.
+- **O conjunto de teste não é virgem.** As 92 fotos já foram usadas como teste no M9 e no M9b, e
+  decisões de desenho deste marco vieram de observá-las (a regra de 4 a 7 dígitos, a caixa manual
+  como localização de referência). O 43,5% é a melhor estimativa disponível, não uma medida limpa.
+  **O próximo número citável exige, obrigatoriamente, uma conferência humana nova, cega para o
+  declarado, de ~150 fotos de outro lote**, que nenhum marco tenha usado.
+- **A votação não é, na prática, uma maioria entre 3 pipelines.** O protocolo descrevia "maioria
+  entre as leituras normalizadas de 3 pipelines", com empate para o melhor pipeline individual no
+  dev, e não dizia o que fazer com leitura vazia. A implementação ignora as vazias; somado ao empate
+  para o VLM, a F4 funciona como VLM com fallback para o PP-OCRv4, e o Tesseract mudou a saída em 2
+  das 92 fotos do teste.
 - **Recorte manual não funcionou como teto** (ver Análise de erros). O protocolo o declarou como teto,
   e o relatório o reporta, mas não o lê como teto.
 - **Passo guloso reduzido.** O protocolo previa partir das 5 melhores de cada família. Com a máquina

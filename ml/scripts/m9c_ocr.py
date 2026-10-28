@@ -10,6 +10,7 @@ Protocolo pre-registrado em `ml/reports/ocr_m9c_protocolo.md`. Ordem:
     uv run --group ocr python scripts/m9c_ocr.py dev motores      # psm e modelos do Tesseract, opcoes do ssocr
     uv run --group ocr python scripts/m9c_ocr.py dev vlm          # Ollama (qwen2.5vl:3b, qwen3-vl:4b)
     uv run --group ocr python scripts/m9c_ocr.py dev completo     # melhores x localizacoes no dev inteiro
+    uv run --group ocr python scripts/m9c_ocr.py dev vlm_completo # melhor VLM no dev inteiro
     uv run --group ocr python scripts/m9c_ocr.py dev finalistas   # votacao + reports/ocr_m9c_finalistas.json
     # commitar o json das finalistas ANTES do teste
     uv run --group ocr python scripts/m9c_ocr.py teste            # uma vez, 92 fotos do gabarito
@@ -662,7 +663,7 @@ def melhores_por_familia(t: pd.DataFrame, top: int) -> list[str]:
 
 def dev_completo(args) -> None:
     """As 5 melhores de cada familia no busca, com cada localizador, no dev inteiro; mais a
-    foto inteira do PP-OCRv4 e do EasyOCR, e a melhor variante de VLM."""
+    foto inteira do PP-OCRv4 e do EasyOCR. O VLM vai no `vlm_completo`."""
     dev = _dev(args)
     t = _tabela_busca(args, dev)
     idx = _indice(args)
@@ -672,10 +673,20 @@ def dev_completo(args) -> None:
         for k in ranking(t, fam, top=5):
             novos += [{**idx[k], "loc": loc} for loc in LOCALIZADORES]
     executar(args, "dev", novos, list(dev["arquivo"]))
-    vlm = ranking(t, "vlm", top=1)
-    if vlm:
-        executar(args, "dev", [idx[vlm[0]]], list(dev["arquivo"]), procs=1)
     _mostrar(tabela(_dados(args), "dev", _rotulos_dev(dev), por_cena=False), 40)
+
+
+def dev_vlm_completo(args) -> None:
+    """A melhor variante de VLM no busca, no dev inteiro (separada do `completo` porque o VLM
+    roda na GPU, em serie, e pode andar em paralelo com a CPU)."""
+    dev = _dev(args)
+    t = _tabela_busca(args, dev)
+    vlm = ranking(t, "vlm", top=1)
+    if not vlm:
+        sys.exit("nenhuma variante de VLM completa no subconjunto busca")
+    executar(args, "dev", [_indice(args)[vlm[0]]], list(dev["arquivo"]), procs=1)
+    t = tabela(_dados(args), "dev", _rotulos_dev(dev), por_cena=False)
+    _mostrar(t[t["familia"] == "vlm"], 5)
 
 
 def escolher_votacao(t: pd.DataFrame, dados: Path, dev: pd.DataFrame, candidatos: list[str],
@@ -865,7 +876,7 @@ def main() -> None:
     sub = p.add_subparsers(dest="cmd", required=True)
     d = sub.add_parser("dev")
     d.add_argument("etapa", choices=["sortear", "localizar", "aleatoria", "gulosa", "motores",
-                                     "vlm", "completo", "finalistas"])
+                                     "vlm", "completo", "vlm_completo", "finalistas"])
     d.add_argument("--forcar", action="store_true")
     d.add_argument("--n", type=int, default=0, help="vlm: limita o numero de fotos")
     t = sub.add_parser("teste")
@@ -875,6 +886,7 @@ def main() -> None:
     if args.cmd == "dev":
         {"sortear": dev_sortear, "localizar": dev_localizar, "aleatoria": dev_aleatoria,
          "gulosa": dev_gulosa, "motores": dev_motores, "vlm": dev_vlm, "completo": dev_completo,
+         "vlm_completo": dev_vlm_completo,
          "finalistas": dev_finalistas}[args.etapa](args)
     elif args.cmd == "teste":
         teste(args)

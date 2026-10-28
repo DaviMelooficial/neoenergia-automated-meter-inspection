@@ -75,20 +75,25 @@ def normalizar(declarado: str | None) -> str:
     return (digitos.lstrip("0") or "0") if digitos else ""
 
 
-def formas_display(declarado: str) -> list[str]:
+def formas_display(declarado: str, min_posicoes: int = 1) -> list[str]:
     """Strings que o display pode mostrar para a leitura declarada (ja normalizada).
 
     Zeros a esquerda ate LARGURA_DISPLAY posicoes (o leiturista registra '1162' para '01162')
     e o codigo de registro '03' colado na frente (o OCR nao separa '03' de '001162').
+
+    `min_posicoes`: a leitura no display ocupa pelo menos essas posicoes (com os zeros a
+    esquerda). Com 1 (regra declarada antes da medida), o declarado '6' casa com uma linha '6'
+    solta na foto; com 4 (variante a posteriori, ver o relatorio), so com '0006' ou mais longo.
     """
     d = normalizar(declarado)
     if not d:
         return []
-    base = ["0" * k + d for k in range(max(0, LARGURA_DISPLAY - len(d)) + 1)]
+    base = ["0" * k + d for k in range(max(0, LARGURA_DISPLAY - len(d)) + 1)
+            if k + len(d) >= min_posicoes]
     return base + [CODIGO_REGISTRO + b for b in base]
 
 
-def compativel(lido: str, declarado: str) -> bool:
+def compativel(lido: str, declarado: str, min_posicoes: int = 1) -> bool:
     """O texto lido numa linha e compativel com o declarado, digito a digito?
 
     Compara so os digitos do lido (o '.' sai) com cada forma do display de mesmo comprimento;
@@ -98,7 +103,7 @@ def compativel(lido: str, declarado: str) -> bool:
     if not digitos:
         return False
     return any(len(f) == len(digitos) and all(map(digito_compativel, f, digitos))
-               for f in formas_display(declarado))
+               for f in formas_display(declarado, min_posicoes))
 
 
 def formato_decimal_colado(lido: str, declarado: str) -> bool:
@@ -212,9 +217,9 @@ def log_prob_ctc(logp: np.ndarray, textos: list[str]) -> np.ndarray:
     return -perda.double().numpy()
 
 
-def score_linha(linha: Linha, declarado: str) -> float:
+def score_linha(linha: Linha, declarado: str, min_posicoes: int = 1) -> float:
     """(log P(melhor forma do declarado) - log P(leitura gulosa)) / n_caracteres da forma."""
-    formas = formas_display(declarado)
+    formas = formas_display(declarado, min_posicoes)
     if not formas:
         return -math.inf
     guloso = decodificar_guloso(linha.logp)
@@ -242,13 +247,13 @@ class Evidencia:
     decimal_colado: bool = False  # o declarado parece o display com a casa decimal colada
 
 
-def evidencia(linhas: list[Linha], declarado: str) -> Evidencia:
+def evidencia(linhas: list[Linha], declarado: str, min_posicoes: int = 1) -> Evidencia:
     if not linhas:
         return Evidencia(-math.inf, False, False)
-    scores = [score_linha(lin, declarado) for lin in linhas]
+    scores = [score_linha(lin, declarado, min_posicoes) for lin in linhas]
     return Evidencia(
         score=max(scores),
-        alguma_compativel=any(compativel(lin.texto, declarado) for lin in linhas),
+        alguma_compativel=any(compativel(lin.texto, declarado, min_posicoes) for lin in linhas),
         ha_leitura=any(len(re.sub(r"\D", "", lin.texto)) >= MIN_DIGITOS_LEITURA for lin in linhas),
         decimal_colado=any(formato_decimal_colado(lin.texto, declarado) for lin in linhas),
     )
@@ -267,14 +272,14 @@ def decidir(ev: Evidencia, limiar_confirma: float, limiar_contradiz: float) -> s
     return "inconclusivo"
 
 
-def decidir_discreto(linhas: list[Linha], declarado: str) -> str:
+def decidir_discreto(linhas: list[Linha], declarado: str, min_posicoes: int = 1) -> str:
     """Linha de base sem score: confirma se alguma linha lida e exatamente uma forma do display;
     contradiz se ha leitura e nenhuma linha e compativel; senao inconclusivo."""
-    formas = set(formas_display(declarado))
+    formas = set(formas_display(declarado, min_posicoes))
     textos = [re.sub(r"\D", "", lin.texto) for lin in linhas]
     if any(t in formas for t in textos):
         return "confirma"
-    ev = Evidencia(-math.inf, any(compativel(lin.texto, declarado) for lin in linhas),
+    ev = Evidencia(-math.inf, any(compativel(lin.texto, declarado, min_posicoes) for lin in linhas),
                    any(len(t) >= MIN_DIGITOS_LEITURA for t in textos))
     return "contradiz" if ev.ha_leitura and not ev.alguma_compativel else "inconclusivo"
 

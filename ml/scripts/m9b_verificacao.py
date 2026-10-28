@@ -144,12 +144,12 @@ def _casos(gab: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(linhas)
 
 
-def _limiares(casos: pd.DataFrame, ids_selecao: set, variante: str) -> tuple[float, float]:
+def _limiares(casos: pd.DataFrame, ids_selecao: set, chave: str) -> tuple[float, float]:
     sel = casos[casos["id_amostra"].isin(ids_selecao)]
     neg = sel[(sel["grupo"] == "sintetica") & sel["tipo"].isin(v.NAO_COMPATIVEIS)]
     pos = sel[(sel["grupo"] == "confere") & (sel["tipo"] == "real")]
-    t_conf = v.limiar_confirma(list(neg[f"score_{variante}"]))
-    t_contra = min(v.limiar_contradiz(list(pos[f"score_{variante}"])), t_conf)
+    t_conf = v.limiar_confirma(list(neg[f"score_{chave}"]))
+    t_contra = min(v.limiar_contradiz(list(pos[f"score_{chave}"])), t_conf)
     return t_conf, t_contra
 
 
@@ -165,18 +165,45 @@ def _taxas(decisoes: pd.Series) -> dict:
     return saida
 
 
+def _teto(casos: pd.DataFrame, chave: str) -> list[dict]:
+    """Cobertura de "confirma" nas 85 se o limiar fosse escolhido nelas mesmas (otimista), para
+    alguns niveis de falso "confirma" tolerado nas sinteticas nao-compativeis."""
+    pos = casos[(casos["grupo"] == "confere") & (casos["tipo"] == "real")][f"score_{chave}"]
+    neg = casos[(casos["grupo"] == "sintetica") & casos["tipo"].isin(v.NAO_COMPATIVEIS)][f"score_{chave}"]
+    neg = np.sort(neg.to_numpy())[::-1]
+    linhas = []
+    for tolerado in (0.0, 0.01, 0.05):
+        k = math.floor(tolerado * len(neg))  # quantos negativos podem passar
+        limiar = float(np.nextafter(neg[k], math.inf)) if k < len(neg) else -math.inf
+        cobertos = int((pos >= limiar).sum())
+        lo, hi = ocr.wilson(cobertos, len(pos))
+        linhas.append({"chave": chave, "falso_confirma_tolerado": tolerado,
+                       "falso_confirma_n": int((neg >= limiar).sum()), "n_negativos": len(neg),
+                       "limiar": limiar, "confirma_n": cobertos, "n": len(pos),
+                       "confirma": cobertos / len(pos), "ic95_inf": lo, "ic95_sup": hi})
+    return linhas
+
+
+# Regra declarada antes da medida (v1) e a correcao de formato feita depois de ver o resultado
+# (v2: a leitura ocupa pelo menos 4 posicoes no display). A v2 e a posteriori: otimista.
+REGRAS = {"v1": 1, "v2": 4}
+
+
 def avaliar(args) -> None:
     gab = _gabarito(args.gabarito)
     cache = _carregar_cache(list(gab["id_amostra"]))
     casos = _casos(gab)
-    for variante in VARIANTES:
-        evs = [v.evidencia(cache[i][variante], d) for i, d in zip(casos["id_amostra"], casos["declarado"])]
-        casos[f"score_{variante}"] = [e.score for e in evs]
-        casos[f"compat_{variante}"] = [e.alguma_compativel for e in evs]
-        casos[f"leitura_{variante}"] = [e.ha_leitura for e in evs]
-        casos[f"decimal_colado_{variante}"] = [e.decimal_colado for e in evs]
-        casos[f"discreto_{variante}"] = [v.decidir_discreto(cache[i][variante], d)
-                                         for i, d in zip(casos["id_amostra"], casos["declarado"])]
+    pares = list(zip(casos["id_amostra"], casos["declarado"]))
+    chaves = [(regra, variante) for regra in REGRAS for variante in VARIANTES]
+    for regra, variante in chaves:
+        chave, minimo = f"{regra}_{variante}", REGRAS[regra]
+        evs = [v.evidencia(cache[i][variante], d, minimo) for i, d in pares]
+        casos[f"score_{chave}"] = [e.score for e in evs]
+        casos[f"compat_{chave}"] = [e.alguma_compativel for e in evs]
+        casos[f"leitura_{chave}"] = [e.ha_leitura for e in evs]
+        casos[f"decimal_colado_{chave}"] = [e.decimal_colado for e in evs]
+        casos[f"discreto_{chave}"] = [v.decidir_discreto(cache[i][variante], d, minimo)
+                                      for i, d in pares]
 
     confere = sorted(gab.loc[gab["conferencia"] == "confere", "id_amostra"], key=int)
     ordem = confere[:]
@@ -184,67 +211,73 @@ def avaliar(args) -> None:
     dobras = [set(ordem[: len(ordem) // 2]), set(ordem[len(ordem) // 2:])]
     todos = set(confere)
 
-    limiares = []
-    for variante in VARIANTES:
+    limiares, teto = [], []
+    for regra, variante in chaves:
+        chave = f"{regra}_{variante}"
+
         def decidir_com(linhas: pd.DataFrame, t_conf: float, t_contra: float) -> list[str]:
             return [v.decidir(v.Evidencia(s, c, l), t_conf, t_contra) for s, c, l in
-                    zip(linhas[f"score_{variante}"], linhas[f"compat_{variante}"],
-                        linhas[f"leitura_{variante}"])]
+                    zip(linhas[f"score_{chave}"], linhas[f"compat_{chave}"],
+                        linhas[f"leitura_{chave}"])]
 
         # Validacao cruzada em 2 dobras nas 85: limiar escolhido numa dobra, medido na outra.
         oof = pd.Series(index=casos.index, dtype=object)
         for k, medir in enumerate(dobras):
-            t_conf, t_contra = _limiares(casos, todos - medir, variante)
-            limiares.append({"variante": variante, "selecao": f"dobra_{k + 1}", "n_fotos_selecao":
-                             len(todos - medir), "limiar_confirma": t_conf,
+            t_conf, t_contra = _limiares(casos, todos - medir, chave)
+            limiares.append({"regra": regra, "variante": variante, "selecao": f"dobra_{k + 1}",
+                             "n_fotos_selecao": len(todos - medir), "limiar_confirma": t_conf,
                              "limiar_contradiz": t_contra})
             alvo = casos["id_amostra"].isin(medir)
             oof[alvo] = decidir_com(casos[alvo], t_conf, t_contra)
-        casos[f"ctc_cv_{variante}"] = oof
+        casos[f"ctc_cv_{chave}"] = oof
         # Limiar escolhido nas 85 inteiras: aplicado as 7 discrepancias e 58 ilegiveis (fora da
         # selecao) e, como referencia otimista, as proprias 85.
-        t_conf, t_contra = _limiares(casos, todos, variante)
-        limiares.append({"variante": variante, "selecao": "todas_85", "n_fotos_selecao": len(todos),
-                         "limiar_confirma": t_conf, "limiar_contradiz": t_contra})
-        casos[f"ctc_tudo_{variante}"] = decidir_com(casos, t_conf, t_contra)
+        t_conf, t_contra = _limiares(casos, todos, chave)
+        limiares.append({"regra": regra, "variante": variante, "selecao": "todas_85",
+                         "n_fotos_selecao": len(todos), "limiar_confirma": t_conf,
+                         "limiar_contradiz": t_contra})
+        casos[f"ctc_tudo_{chave}"] = decidir_com(casos, t_conf, t_contra)
+        teto += _teto(casos, chave)
 
     linhas = []
-    for variante in VARIANTES:
+    for regra, variante in chaves:
+        chave = f"{regra}_{variante}"
         for metodo, coluna, grupos in (
-            ("ctc_cv", f"ctc_cv_{variante}", ("confere", "sintetica")),
-            ("ctc_limiar_85", f"ctc_tudo_{variante}", ("confere", "sintetica", "diverge", "ilegivel")),
-            ("discreto", f"discreto_{variante}", ("confere", "sintetica", "diverge", "ilegivel")),
+            ("ctc_cv", f"ctc_cv_{chave}", ("confere", "sintetica")),
+            ("ctc_limiar_85", f"ctc_tudo_{chave}", ("confere", "sintetica", "diverge", "ilegivel")),
+            ("discreto", f"discreto_{chave}", ("confere", "sintetica", "diverge", "ilegivel")),
         ):
+            base = {"regra": regra, "variante": variante, "metodo": metodo}
             for grupo in grupos:
                 g = casos[casos["grupo"] == grupo]
                 for tipo, gt in (g.groupby("tipo", sort=False) if grupo == "sintetica"
                                  else [("real", g)]):
-                    linhas.append({"variante": variante, "metodo": metodo, "grupo": grupo,
-                                   "tipo": tipo, **_taxas(gt[coluna])})
+                    linhas.append({**base, "grupo": grupo, "tipo": tipo, **_taxas(gt[coluna])})
             sint = casos[(casos["grupo"] == "sintetica") & casos["tipo"].isin(v.NAO_COMPATIVEIS)]
-            linhas.append({"variante": variante, "metodo": metodo, "grupo": "sintetica",
-                           "tipo": "nao_compativeis", **_taxas(sint[coluna])})
+            linhas.append({**base, "grupo": "sintetica", "tipo": "nao_compativeis",
+                           **_taxas(sint[coluna])})
     tab = pd.DataFrame(linhas)
     tab.to_csv(METRICAS, index=False, float_format="%.4f")
     lim = pd.DataFrame(limiares)
     lim.to_csv(REPORTS / "ocr_verificacao_limiares.csv", index=False, float_format="%.4f")
+    tt = pd.DataFrame(teto)
+    tt.to_csv(REPORTS / "ocr_verificacao_teto.csv", index=False, float_format="%.4f")
 
     casos.merge(gab[["id_amostra", "cena", "obs"]], on="id_amostra").to_csv(POR_FOTO, index=False)
 
-    # Tempo por foto (sem a carga do modelo)
     seg = pd.DataFrame([cache[i]["segundos"] for i in cache])
-    with pd.option_context("display.width", 220, "display.max_columns", 30, "display.max_rows", 200):
+    with pd.option_context("display.width", 220, "display.max_columns", 30, "display.max_rows", 300):
         print(lim.round(4).to_string(index=False))
-        cols = ["variante", "metodo", "grupo", "tipo", "n", "confirma_n", "confirma",
-                "confirma_ic95_inf", "confirma_ic95_sup", "contradiz_n", "contradiz",
-                "inconclusivo_n"]
+        cols = ["regra", "variante", "metodo", "grupo", "tipo", "n", "confirma_n", "confirma",
+                "confirma_ic95_sup", "contradiz_n", "contradiz", "inconclusivo_n"]
         print(tab[cols].round(3).to_string(index=False))
-        print("segundos por foto p50/p95:", seg.median().round(3).to_dict(),
-              seg.quantile(0.95).round(3).to_dict())
-        for variante in VARIANTES:
-            d = casos[(casos["grupo"] == "diverge")]
-            print(variante, "decimal colado detectado nas divergencias:",
-                  int(d[f"decimal_colado_{variante}"].sum()), "de", len(d))
+        print(tt.round(3).to_string(index=False))
+        print("segundos por foto p50:", seg.median().round(3).to_dict(),
+              "p95:", seg.quantile(0.95).round(3).to_dict())
+        d = casos[casos["grupo"] == "diverge"]
+        for regra, variante in chaves:
+            print(regra, variante, "decimal colado sinalizado nas 7 divergencias:",
+                  int(d[f"decimal_colado_{regra}_{variante}"].sum()))
     print(f"por foto -> {POR_FOTO} (fora do git); agregado -> {METRICAS}")
 
 

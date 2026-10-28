@@ -38,6 +38,17 @@ def test_formas_display():
     assert v.formas_display("") == []
 
 
+def test_formas_display_min_posicoes():
+    assert v.formas_display("6", 4) == ["0006", "00006", "000006", "030006", "0300006", "03000006"]
+    assert v.formas_display("1162", 4) == v.formas_display("1162")
+    assert not v.compativel("6", "6", min_posicoes=4) and v.compativel("6", "6")
+    assert v.compativel("00006", "6", min_posicoes=4)
+    linhas = [v.Linha(_matriz("6"), texto="6")]
+    assert v.decidir_discreto(linhas, "6") == "confirma"
+    assert v.decidir_discreto(linhas, "4", min_posicoes=4) == "inconclusivo"
+    assert v.score_linha(linhas[0], "6", 4) < v.score_linha(linhas[0], "6") - 1
+
+
 @pytest.mark.parametrize("lido, declarado, esperado", [
     ("01162", "1162", True),
     ("03001162", "1162", True),     # codigo de registro colado

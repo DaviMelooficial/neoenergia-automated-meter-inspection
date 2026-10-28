@@ -233,7 +233,7 @@
   <h2 style="margin-top:0">Definições <small style="font-weight:400;color:var(--suave)">(<kbd>?</kbd> ou <kbd>Esc</kbd> fecha)</small></h2>
   <h3>Ordem por foto</h3>
   <dl><dd><kbd>1</kbd>/<kbd>2</kbd>/<kbd>3</kbd> cena → <kbd>A</kbd>/<kbd>D</kbd> quadro → <kbd>S</kbd> e digite a leitura, ou <kbd>N</kbd> e os motivos (<kbd>Q</kbd>…<kbd>Y</kbd>) → <kbd>Enter</kbd>.
-  Com o campo de leitura em foco, os números e o Backspace vão para o campo; as letras continuam funcionando como atalho. <kbd>Esc</kbd> sai do campo (para trocar a cena pelo teclado).</dd></dl>
+  Com o campo de leitura em foco, os números e o Backspace vão para o campo; as letras continuam funcionando como atalho, menos o <kbd>X</kbd> (pular). <kbd>Esc</kbd> sai do campo (para trocar a cena pelo teclado ou pular).</dd></dl>
   <h3>1. Cena (uma por foto)</h3>
   <dl>
     <dt>1 · Digital</dt><dd>Medidor eletrônico: a leitura aparece num display LCD/LED, com números de sete segmentos.</dd>
@@ -594,7 +594,7 @@ $$("#tela-rotular button").forEach((b) => b.addEventListener("mouseup", () => b.
 
 // ---------- teclado ----------
 // Campo de leitura em foco: digitos, Backspace, setas e Tab sao do campo; Esc sai do campo;
-// Enter salva; letras continuam sendo atalhos (o campo so aceita digitos, entao nao ha conflito).
+// Enter salva; letras continuam sendo atalhos (o campo so aceita digitos), menos o X de pular.
 document.addEventListener("keydown", (ev) => {
   if (!$("#tela-rotular").classList.contains("ativa") || ev.metaKey || ev.ctrlKey || ev.altKey) return;
   const k = ev.key.toLowerCase();
@@ -616,7 +616,7 @@ document.addEventListener("keydown", (ev) => {
   else if (k === "n") escolherLegivel(0);
   else if (k === "enter") salvar(false);
   else if (k === "backspace" || k === "delete") voltar();
-  else if (k === "x") salvar(true);
+  else if (k === "x" && !noCampo) salvar(true);  // pular nao vale com o cursor no campo (evita pulo sem querer)
   else if (noCampo && k.length === 1) { /* letra sem atalho: nao entra no campo */ }
   else return;
   ev.preventDefault();

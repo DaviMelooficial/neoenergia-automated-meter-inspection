@@ -187,7 +187,7 @@ def concordancia_piloto(linhas, saida, reamostras):
                     linha[c + "_b"] = por_foto[f][b][c]
                 desacordos.append(linha)
     if len(rotuladores) < 2:
-        md.append("Menos de dois rotuladores no piloto: sem concordancia a medir.")
+        md += ["Menos de dois rotuladores no piloto: sem concordancia a medir.", ""]
     por_campo = Counter(c for d in desacordos for c in d["campos"].split())
     md += ["## Desacordos", "",
            "Fotos (pares) com algum campo diferente: %d. Por campo: %s. Lista em piloto_desacordos.csv." % (

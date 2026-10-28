@@ -7,6 +7,7 @@ import csv
 import importlib.util
 import json
 import shutil
+import sys
 import tempfile
 import threading
 import unittest
@@ -209,6 +210,16 @@ class TestCegueira(Base):
         pagina = textos[0]
         for p in ("posicao", "declarad", "p_legivel", "cena_modelo", "estrato"):
             self.assertNotIn(p, pagina)
+
+    def test_arquivos_do_pacote_nao_falam_do_sorteio_nem_do_declarado(self):
+        sys.path.insert(0, str(PASTA_APP))
+        import preparar
+
+        for nome in preparar.ARQUIVOS_APP:
+            texto = (PASTA_APP / nome).read_text(encoding="utf-8")
+            for p in ("posicao", "Posicao", "p_legivel", "cena_modelo", "estrato", "peso",
+                      "BaseExtracao", "Nota de Leitura", "qualidade@v1"):
+                self.assertNotIn(p, texto, "%s menciona %s" % (nome, p))
 
     def test_manifesto_do_app_so_le_colunas_permitidas(self):
         # Mesmo que um manifesto viesse com colunas extras, o app nao as guarda nem serve.

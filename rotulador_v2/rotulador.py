@@ -112,11 +112,11 @@ def gravar_rotulos(nome, conjunto, rotulos):
     os.makedirs(pasta, exist_ok=True)
     caminho = arquivo_csv(nome, conjunto)
     tmp = caminho + ".tmp"
-    posicao = {a: i for i, a in enumerate(ORDEM.get(conjunto, []))}
+    indice = {a: i for i, a in enumerate(ORDEM.get(conjunto, []))}
     with open(tmp, "w", encoding="utf-8", newline="") as f:
         w = csv.DictWriter(f, fieldnames=COLUNAS)
         w.writeheader()
-        for arquivo in sorted(rotulos, key=lambda a: posicao.get(a, len(posicao))):
+        for arquivo in sorted(rotulos, key=lambda a: indice.get(a, len(indice))):
             w.writerow(rotulos[arquivo])
     os.replace(tmp, caminho)
 

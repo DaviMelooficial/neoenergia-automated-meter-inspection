@@ -263,6 +263,14 @@ rotulador/manifesto.csv
 *.zip
 rotulador/controle.dat
 
+# Rotulador v2: mesma regra. rotulos_v2/ e saida_v2/ tem leituras digitadas (reais).
+rotulador_v2/imagens/
+rotulador_v2/rotulos_v2/
+rotulador_v2/saida_v2/
+rotulador_v2/manifesto.csv
+# Pacotes montados pelo rotulador_v2/preparar.py (app + fotos do cliente).
+rotulador_v2_pacotes/
+
 # Lab 2: features cacheadas (vetores derivados das fotos do cliente) e checkpoints.
 lab-02/cache/
 lab-02/.ipynb_checkpoints/

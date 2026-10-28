@@ -1,0 +1,634 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rotulador de medidores</title>
+<style>
+  :root {
+    --fundo: #f4f5f7; --cartao: #ffffff; --texto: #1d2330; --suave: #5f6878; --borda: #d5d9e0;
+    --azul: #1f5fbf; --azul-claro: #e3edfb; --verde: #1d7a46; --verde-claro: #e2f4ea;
+    --laranja: #b25e00; --laranja-claro: #fdf0df; --vermelho: #c0392b; --vermelho-claro: #fbe6e3;
+    --quadro: #ffd400;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { font: 16px/1.4 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+         background: var(--fundo); color: var(--texto); }
+  .tela { display: none; height: 100%; }
+  .tela.ativa { display: flex; }
+  kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; border: 1px solid var(--borda);
+        border-bottom-width: 2px; border-radius: 5px; background: #fff; color: var(--texto);
+        font: 600 13px/1.3 ui-monospace, Menlo, Consolas, monospace; text-align: center; }
+
+  /* Inicio e fim */
+  .centro { margin: auto; width: min(480px, 100% - 32px); background: var(--cartao);
+            border: 1px solid var(--borda); border-radius: 14px; padding: 28px; }
+  .centro h1 { margin: 0 0 6px; font-size: 24px; }
+  .centro p { color: var(--suave); margin: 0 0 18px; }
+  label { display: block; font-weight: 600; margin: 14px 0 6px; }
+  input { width: 100%; font-size: 18px; padding: 10px 12px; border: 1px solid var(--borda);
+          border-radius: 8px; }
+  input:focus { outline: 2px solid var(--azul); border-color: var(--azul); }
+  .info { min-height: 1.4em; margin-top: 6px; color: var(--suave); font-size: 14px; }
+  .conjuntos { display: grid; gap: 8px; }
+  .conjuntos button { text-align: left; padding: 10px 12px; font: inherit; background: #fff;
+                      border: 2px solid var(--borda); border-radius: 9px; cursor: pointer; }
+  .conjuntos button.sel { border-color: var(--azul); background: var(--azul-claro); }
+  .conjuntos .s { display: block; font-size: 13px; color: var(--suave); }
+  .botao-principal { width: 100%; margin-top: 20px; padding: 13px; font-size: 18px; font-weight: 600;
+                     color: #fff; background: var(--azul); border: 0; border-radius: 9px; cursor: pointer; }
+  .botao-principal:disabled { opacity: .5; cursor: default; }
+  .aviso { background: var(--vermelho-claro); color: var(--vermelho); padding: 10px 12px;
+           border-radius: 8px; margin-bottom: 12px; display: none; }
+  .caminho { font: 14px ui-monospace, Menlo, Consolas, monospace; background: var(--fundo);
+             padding: 10px; border-radius: 8px; word-break: break-all; color: var(--texto); }
+
+  /* Rotulagem */
+  #tela-rotular { flex-direction: column; }
+  header { display: flex; align-items: center; gap: 16px; padding: 10px 18px; background: var(--cartao);
+           border-bottom: 1px solid var(--borda); }
+  header .quem { font-weight: 600; }
+  .progresso { flex: 1; }
+  .progresso .texto { font-size: 14px; color: var(--suave); display: flex; justify-content: space-between; }
+  .barra { height: 8px; background: var(--fundo); border-radius: 4px; overflow: hidden; margin-top: 4px; }
+  .barra div { height: 100%; width: 0; background: var(--azul); transition: width .2s; }
+  .modo-correcao { display: none; background: var(--laranja-claro); color: var(--laranja);
+                   padding: 3px 10px; border-radius: 6px; font-weight: 600; font-size: 14px; }
+  .modo-correcao.on { display: inline-block; }
+  main { flex: 1; display: grid; grid-template-columns: 1fr 470px; gap: 16px; padding: 12px 16px;
+         min-height: 0; }
+  .foto { display: flex; align-items: center; justify-content: center; background: #20242c;
+          border-radius: 12px; min-height: 0; position: relative; overflow: hidden; }
+  /* Foto e quadro na mesma moldura: o SVG usa as coordenadas da foto (viewBox) e o mesmo
+     encaixe (contain / meet), entao o retangulo cai exatamente sobre o pixel certo. */
+  .moldura { position: relative; height: calc(100vh - 100px); max-width: 100%; aspect-ratio: 3 / 4;
+             cursor: zoom-in; }
+  .moldura img, .moldura svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .moldura img { object-fit: contain; }
+  .moldura svg { pointer-events: none; }
+  .moldura rect { fill: none; stroke: var(--quadro); stroke-width: 2.5; }
+  .oculto-quadro .moldura svg { display: none; }
+  .foto .dica { position: absolute; bottom: 10px; right: 12px; color: #c9ced8; font-size: 13px; }
+  .painel { overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+  .grupo { background: var(--cartao); border: 1px solid var(--borda); border-radius: 12px; padding: 9px 12px; }
+  .grupo.desligado { display: none; }
+  .grupo h2 { margin: 0 0 7px; font-size: 14px; text-transform: uppercase; letter-spacing: .04em;
+              color: var(--suave); }
+  .grupo h2 small { text-transform: none; letter-spacing: 0; font-weight: 400; }
+  .grupo.falta { border-color: var(--vermelho); background: var(--vermelho-claro); animation: tremer .3s; }
+  @keyframes tremer { 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
+  .nota { font-size: 13px; color: var(--suave); }
+  .opcoes { display: grid; gap: 8px; }
+  .opcoes.duas { grid-template-columns: 1fr 1fr; }
+  .opcoes.tres { grid-template-columns: 1fr 1fr 1fr; }
+  .op { display: flex; align-items: center; gap: 8px; text-align: left; width: 100%; padding: 7px 9px;
+        font: inherit; color: var(--texto); background: #fff; border: 2px solid var(--borda);
+        border-radius: 9px; cursor: pointer; }
+  .op:hover { border-color: #9aa3b2; }
+  .op .t { font-weight: 600; display: block; }
+  .op .s { font-size: 12px; color: var(--suave); display: block; }
+  .op.sel { border-color: var(--azul); background: var(--azul-claro); }
+  .op.mot.sel { border-color: var(--laranja); background: var(--laranja-claro); }
+  .op.sim.sel { border-color: var(--verde); background: var(--verde-claro); }
+  .op.nao.sel { border-color: var(--vermelho); background: var(--vermelho-claro); }
+  .op:disabled { opacity: .4; cursor: not-allowed; }
+  #leitura { font: 600 26px/1.2 ui-monospace, Menlo, Consolas, monospace; letter-spacing: .12em; }
+  .acoes { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+  .acoes button { padding: 10px 6px; font: inherit; font-size: 14px; border: 1px solid var(--borda);
+                  border-radius: 9px; background: #fff; cursor: pointer; }
+  .acoes .salvar { grid-column: 1 / -1; padding: 11px; font-size: 17px; font-weight: 600; color: #fff;
+                   background: var(--azul); border: 0; }
+  .atalhos-extra { font-size: 13px; color: var(--suave); text-align: center; }
+
+  /* Sobreposicoes */
+  .sobre { display: none; position: fixed; inset: 0; background: rgba(15, 18, 24, .88); z-index: 10; }
+  .sobre.on { display: flex; }
+  #zoom { overflow: auto; }
+  #zoom .moldura { margin: auto; height: 96vh; transition: transform .15s; }
+  #zoom .moldura.perto { transform: scale(2.2); cursor: zoom-out; }
+  #zoom .fechar { position: fixed; top: 14px; right: 18px; color: #fff; font-size: 14px; z-index: 1; }
+  #ajuda .caixa { margin: auto; width: min(720px, 100% - 32px); max-height: 92vh; overflow-y: auto;
+                  background: var(--cartao); border-radius: 14px; padding: 22px 26px; }
+  #ajuda h3 { margin: 16px 0 6px; }
+  #ajuda dl { margin: 0; }
+  #ajuda dt { font-weight: 600; margin-top: 8px; }
+  #ajuda dd { margin: 2px 0 0 0; color: var(--suave); }
+  #ajuda code { background: var(--fundo); padding: 0 4px; border-radius: 4px; }
+
+  @media (max-width: 900px) {
+    main { grid-template-columns: 1fr; }
+    .foto .moldura { height: 60vh; }
+  }
+</style>
+</head>
+<body>
+
+<!-- 1. Inicio -->
+<section id="tela-inicio" class="tela ativa">
+  <form class="centro" id="form-inicio" autocomplete="off">
+    <h1>Rotulador de medidores</h1>
+    <p>Esquema v2. Seus rótulos são salvos a cada foto.</p>
+    <div class="aviso" id="aviso-manifesto">As fotos não foram encontradas nesta pasta. Peça a pasta completa ao Davi.</div>
+    <label for="nome">Seu nome</label>
+    <input id="nome" placeholder="ex.: Maria Souza" required>
+    <label>Conjunto</label>
+    <div class="conjuntos" id="conjuntos"></div>
+    <div class="info" id="info-nome"></div>
+    <label for="quantidade">Quantas fotos quer rotular agora?</label>
+    <input id="quantidade" type="number" min="1" value="50" required>
+    <button class="botao-principal" id="comecar" type="submit">Começar</button>
+  </form>
+</section>
+
+<!-- 2. Rotulagem -->
+<section id="tela-rotular" class="tela">
+  <header>
+    <span class="quem" id="quem"></span>
+    <span class="modo-correcao" id="modo-correcao">Corrigindo foto anterior</span>
+    <div class="progresso">
+      <div class="texto"><span id="prog-sessao"></span><span id="prog-total"></span></div>
+      <div class="barra"><div id="barra"></div></div>
+    </div>
+  </header>
+  <main>
+    <div class="foto" id="area-foto">
+      <div class="moldura" id="moldura">
+        <img id="img" alt="Foto do medidor">
+        <svg id="svg" preserveAspectRatio="xMidYMid meet"><rect id="rect"></rect></svg>
+      </div>
+      <span class="dica">clique ou <kbd>Z</kbd> amplia · <kbd>O</kbd> mostra/oculta o quadro</span>
+    </div>
+    <div class="painel">
+      <div class="grupo" id="g-cena">
+        <h2>1. Cena <small>(escolha uma)</small></h2>
+        <div class="opcoes tres">
+          <button class="op" data-cena="digital"><kbd>1</kbd><span><span class="t">Digital</span><span class="s">display LCD/LED</span></span></button>
+          <button class="op" data-cena="eletromecanico"><kbd>2</kbd><span><span class="t">Eletromecânico</span><span class="s">roletes/ponteiros</span></span></button>
+          <button class="op" data-cena="sem_display"><kbd>3</kbd><span><span class="t">Sem display</span><span class="s">visor não aparece</span></span></button>
+        </div>
+      </div>
+      <div class="grupo" id="g-quadro">
+        <h2>2. Quadro amarelo <small>(ele cerca a leitura?)</small></h2>
+        <div class="opcoes duas" id="quadro-opcoes">
+          <button class="op sim" data-quadro="certo"><kbd>A</kbd><span><span class="t">Certo</span><span class="s">todos os dígitos da leitura dentro</span></span></button>
+          <button class="op nao" data-quadro="errado"><kbd>D</kbd><span><span class="t">Errado</span><span class="s">corta dígito ou está em outra coisa</span></span></button>
+        </div>
+        <div class="nota" id="quadro-ausente">Sem quadro nesta foto: o detector não achou o display. Nada a marcar aqui.</div>
+      </div>
+      <div class="grupo" id="g-legivel">
+        <h2>3. Leitura legível? <small>(confirmo todos os dígitos)</small></h2>
+        <div class="opcoes duas">
+          <button class="op sim" data-leg="1"><kbd>S</kbd><span class="t">Sim</span></button>
+          <button class="op nao" data-leg="0"><kbd>N</kbd><span class="t">Não</span></button>
+        </div>
+      </div>
+      <div class="grupo desligado" id="g-leitura">
+        <h2>4. Leitura que você vê <small>(só dígitos, com os zeros à esquerda)</small></h2>
+        <input id="leitura" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="12" placeholder="digite e Enter">
+        <div class="nota">Parte inteira, sem a casa decimal. Rolete entre dois números: o que já passou (entre 4 e 5 → 4; entre 9 e 0 → 9). <kbd>Esc</kbd> sai do campo.</div>
+      </div>
+      <div class="grupo desligado" id="g-motivo">
+        <h2>4. Motivo <small>(um ou mais)</small></h2>
+        <div class="opcoes duas">
+          <button class="op mot" data-mot="reflexo"><kbd>Q</kbd><span class="t">Reflexo</span></button>
+          <button class="op mot" data-mot="foco"><kbd>W</kbd><span class="t">Foco</span></button>
+          <button class="op mot" data-mot="obstrucao"><kbd>E</kbd><span class="t">Obstrução/tampa</span></button>
+          <button class="op mot" data-mot="enquadramento"><kbd>R</kbd><span class="t">Enquadramento</span></button>
+          <button class="op mot" data-mot="display_apagado"><kbd>T</kbd><span class="t">Display apagado</span></button>
+          <button class="op mot" data-mot="outro"><kbd>Y</kbd><span class="t">Outro</span></button>
+        </div>
+      </div>
+      <div class="acoes">
+        <button class="salvar" id="b-salvar">Salvar e próxima <kbd>Enter</kbd></button>
+        <button id="b-voltar">Voltar <kbd>⌫</kbd></button>
+        <button id="b-pular">Pular <kbd>X</kbd></button>
+        <button id="b-ajuda">Definições <kbd>?</kbd></button>
+      </div>
+      <div class="atalhos-extra">⌫ = Backspace (Mac: <b>delete</b>), fora do campo de leitura.</div>
+    </div>
+  </main>
+</section>
+
+<!-- 3. Fim -->
+<section id="tela-fim" class="tela">
+  <div class="centro">
+    <h1>Obrigado!</h1>
+    <p id="fim-resumo"></p>
+    <p>Quando terminar tudo o que for fazer, compacte (zip) esta pasta e envie só ao Davi:</p>
+    <div class="caminho" id="fim-pasta"></div>
+    <p style="margin-top:14px">Não comente as fotos com os colegas até todos terminarem.</p>
+    <button class="botao-principal" id="mais">Rotular mais fotos</button>
+  </div>
+</section>
+
+<div class="sobre" id="zoom"><span class="fechar"><kbd>Z</kbd> ou <kbd>Esc</kbd> fecha · clique aproxima</span>
+  <div class="moldura" id="moldura-zoom">
+    <img id="img-zoom" alt="Foto ampliada">
+    <svg id="svg-zoom" preserveAspectRatio="xMidYMid meet"><rect id="rect-zoom"></rect></svg>
+  </div>
+</div>
+
+<div class="sobre" id="ajuda"><div class="caixa">
+  <h2 style="margin-top:0">Definições <small style="font-weight:400;color:var(--suave)">(<kbd>?</kbd> ou <kbd>Esc</kbd> fecha)</small></h2>
+  <h3>Ordem por foto</h3>
+  <dl><dd><kbd>1</kbd>/<kbd>2</kbd>/<kbd>3</kbd> cena → <kbd>A</kbd>/<kbd>D</kbd> quadro → <kbd>S</kbd> e digite a leitura, ou <kbd>N</kbd> e os motivos (<kbd>Q</kbd>…<kbd>Y</kbd>) → <kbd>Enter</kbd>.
+  Com o campo de leitura em foco, os números e o Backspace vão para o campo; as letras continuam funcionando como atalho. <kbd>Esc</kbd> sai do campo (para trocar a cena pelo teclado).</dd></dl>
+  <h3>1. Cena (uma por foto)</h3>
+  <dl>
+    <dt>1 · Digital</dt><dd>Medidor eletrônico: a leitura aparece num display LCD/LED, com números de sete segmentos.</dd>
+    <dt>2 · Eletromecânico</dt><dd>Roletes numerados que giram (ciclométrico) ou relógios de ponteiro; costuma ter um disco metálico.</dd>
+    <dt>3 · Sem display</dt><dd>A foto não mostra o visor do medidor: fachada, portão, caixa fechada, padrão de entrada, outra coisa que não é medidor, foto preta ou totalmente borrada. Legível fica <b>Não</b> automaticamente e não há quadro nem motivo.</dd>
+  </dl>
+  <h3>2. Quadro amarelo (só digital e eletromecânico)</h3>
+  <dl>
+    <dt>A · Certo</dt><dd>Todos os dígitos da leitura de consumo estão dentro do quadro. Pode sobrar borda, a unidade (kWh) ou um código curto ao lado.</dd>
+    <dt>D · Errado</dt><dd>Falta algum dígito da leitura dentro do quadro, ou o quadro está em outra coisa (número de série, tensão, etiqueta, segunda linha do display).</dd>
+    <dt>Sem quadro</dt><dd>O detector não achou nada; o app marca sozinho. Se não vir o quadro, aperte <kbd>O</kbd>: ele pode estar oculto.</dd>
+  </dl>
+  <h3>3. Leitura legível</h3>
+  <dl>
+    <dt>S · Sim</dt><dd>Só se você consegue confirmar <b>todos</b> os dígitos da leitura. O campo de leitura abre sozinho.</dd>
+    <dt>N · Não</dt><dd>Falta algum dígito ou há dúvida em algum. Os motivos abrem sozinhos.</dd>
+  </dl>
+  <h3>4a. Leitura que você vê (se legível)</h3>
+  <dl>
+    <dd>Digite o que o display mostra, só os dígitos da parte inteira, <b>com os zeros à esquerda</b> como aparecem. Exemplos (inventados):
+      display <code>0012345</code> → digite <code>0012345</code>; display <code>04521.7</code> → <code>04521</code> (a casa decimal fica de fora, inclusive o último rolete vermelho ou de outra cor, que marca décimos).</dd>
+    <dd>Rolete a meio caminho entre dois números: digite o que <b>já passou</b>, o menor. Entre 4 e 5 → <code>4</code>; entre 9 e 0 → <code>9</code>. Isso conta como legível se você tem certeza do par.</dd>
+    <dd>Display de duas linhas ou com código (ex.: <code>03</code> antes do número): digite só a leitura de consumo (kWh).</dd>
+  </dl>
+  <h3>4b. Motivo (se não legível; marque todos que atrapalham)</h3>
+  <dl>
+    <dt>Q · Reflexo</dt><dd>Brilho de luz ou do flash sobre o vidro cobrindo dígitos.</dd>
+    <dt>W · Foco</dt><dd>Foto tremida ou desfocada: os dígitos ficam borrados.</dd>
+    <dt>E · Obstrução/tampa</dt><dd>Vidro ou tampa suja, embaçada, riscada, opaca, ou objeto na frente (fio, lacre, dedo, teia).</dd>
+    <dt>R · Enquadramento</dt><dd>Display cortado pela borda, medidor muito longe/pequeno ou foto muito torta.</dd>
+    <dt>T · Display apagado</dt><dd>Display digital sem nada aceso ou desligado.</dd>
+    <dt>Y · Outro</dt><dd>Nenhum dos acima (ex.: resolução baixa demais para separar os dígitos).</dd>
+  </dl>
+  <h3>Em caso de dúvida</h3>
+  <dl><dd>Escolha o que melhor descreve a foto e siga. Use <kbd>X</kbd> (pular) só se a foto não abrir ou for impossível decidir: o pulo fica registrado.</dd></dl>
+</div></div>
+
+<script>
+"use strict";
+const MOTIVOS = ["reflexo", "foco", "obstrucao", "enquadramento", "display_apagado", "outro"];
+const TECLA_CENA = {"1": "digital", "2": "eletromecanico", "3": "sem_display"};
+const TECLA_MOT = {q: "reflexo", w: "foco", e: "obstrucao", r: "enquadramento", t: "display_apagado", y: "outro"};
+const TECLA_QUADRO = {a: "certo", d: "errado"};
+
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => Array.from(document.querySelectorAll(s));
+
+const st = {
+  nome: "", conjunto: "", meta: 0, conjuntos: [],
+  historico: [],   // fotos gravadas nesta sessao, em ordem
+  pos: null,       // indice no historico quando corrigindo; null = foto nova
+  atual: null,     // {arquivo, caixa, cena, quadro, legivel, leitura, motivos, legivelAuto, segundosAntes}
+  inicio: 0, feitas: 0, total: 0, pasta: "", enviando: false,
+};
+
+async function api(caminho, corpo) {
+  const opts = corpo ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(corpo)} : {};
+  const r = await fetch(caminho, opts);
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.erro || "erro");
+  return j;
+}
+
+function mostrar(id) {
+  $$(".tela").forEach((t) => t.classList.toggle("ativa", t.id === id));
+}
+
+function q(nome) { return "nome=" + encodeURIComponent(st.nome || nome) + "&conjunto=" + encodeURIComponent(st.conjunto); }
+
+// ---------- inicio ----------
+function desenharConjuntos() {
+  const caixa = $("#conjuntos");
+  caixa.innerHTML = "";
+  st.conjuntos.forEach((c) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.dataset.conj = c.id;
+    b.innerHTML = `<b></b><span class="s"></span>`;
+    b.querySelector("b").textContent = `${c.rotulo} (${c.total} fotos)`;
+    b.querySelector(".s").textContent = c.id === "piloto"
+      ? "Mesmas fotos e mesma ordem para todos: mede a concordância." : "Conjunto grande, progresso separado.";
+    b.classList.toggle("sel", c.id === st.conjunto);
+    b.addEventListener("click", () => { st.conjunto = c.id; desenharConjuntos(); atualizarInfo(); });
+    caixa.appendChild(b);
+  });
+}
+
+let espera;
+async function atualizarInfo() {
+  const nome = $("#nome").value.trim();
+  if (!nome || !st.conjunto) { $("#info-nome").textContent = ""; return; }
+  try {
+    const e = await api("/api/estado?nome=" + encodeURIComponent(nome) + "&conjunto=" + encodeURIComponent(st.conjunto));
+    $("#info-nome").textContent = e.feitas
+      ? `Neste conjunto você já fez ${e.feitas} foto(s). Faltam ${e.restantes} de ${e.total}.`
+      : `Primeira vez neste conjunto com este nome. São ${e.total} fotos.`;
+    $("#quantidade").max = Math.max(1, e.restantes);
+  } catch (err) { $("#info-nome").textContent = ""; }
+}
+$("#nome").addEventListener("input", () => { clearTimeout(espera); espera = setTimeout(atualizarInfo, 250); });
+
+$("#form-inicio").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const nome = $("#nome").value.trim();
+  const meta = parseInt($("#quantidade").value, 10);
+  if (!nome || !(meta > 0) || !st.conjunto) return;
+  try {
+    const e = await api("/api/sessao", {nome, conjunto: st.conjunto});
+    Object.assign(st, {nome: e.nome, meta, historico: [], pos: null, feitas: e.feitas, total: e.total, pasta: e.pasta});
+  } catch (err) { alert("Não consegui começar: " + err.message); return; }
+  const rot = st.conjuntos.find((c) => c.id === st.conjunto).rotulo;
+  $("#quem").textContent = `${st.nome} · ${rot}`;
+  if (st.feitas >= st.total) return fim(true);
+  mostrar("tela-rotular");
+  carregarNova();
+});
+
+// ---------- fluxo ----------
+async function carregarNova() {
+  if (st.historico.length >= st.meta) return fim(false);
+  const r = await api("/api/proxima?" + q());
+  st.feitas = r.feitas;
+  if (!r.arquivo) return fim(true);
+  abrir(r.arquivo, r.caixa, null);
+}
+
+async function abrirDoHistorico() {
+  const arquivo = st.historico[st.pos];
+  const r = await api(`/api/rotulo?${q()}&arquivo=${encodeURIComponent(arquivo)}`);
+  abrir(arquivo, r.caixa, r.rotulo);
+}
+
+function abrir(arquivo, caixa, rotulo) {
+  const ok = rotulo && !rotulo.pulada;
+  st.atual = {
+    arquivo, caixa,
+    cena: ok ? rotulo.cena : null,
+    quadro: ok ? rotulo.quadro : null,
+    legivel: ok ? rotulo.legivel : null,
+    leitura: ok ? rotulo.leitura : "",
+    motivos: Object.fromEntries(MOTIVOS.map((m) => [m, !!(ok && rotulo.motivos[m])])),
+    legivelAuto: !!(ok && rotulo.cena === "sem_display"),
+    segundosAntes: rotulo ? rotulo.segundos : 0,
+  };
+  st.inicio = performance.now();
+  const src = "/img/" + encodeURIComponent(arquivo);
+  $("#img").src = src;
+  $("#img-zoom").src = src;
+  desenharQuadro();
+  $$(".grupo").forEach((g) => g.classList.remove("falta"));
+  $("#leitura").blur();
+  desenhar();
+}
+
+// O viewBox vem do tamanho real da foto (naturalWidth/Height) quando ela carrega.
+function desenharQuadro() {
+  const c = st.atual && st.atual.caixa;
+  [["#svg", "#rect"], ["#svg-zoom", "#rect-zoom"]].forEach(([s, r]) => {
+    const rect = $(r);
+    if (!c) { rect.setAttribute("width", 0); rect.setAttribute("height", 0); return; }
+    // 3 px para fora: a linha nao cobre a borda dos digitos.
+    rect.setAttribute("x", c[0] - 3); rect.setAttribute("y", c[1] - 3);
+    rect.setAttribute("width", c[2] - c[0] + 6); rect.setAttribute("height", c[3] - c[1] + 6);
+  });
+}
+$("#img").addEventListener("load", () => {
+  const vb = `0 0 ${$("#img").naturalWidth} ${$("#img").naturalHeight}`;
+  $("#svg").setAttribute("viewBox", vb);
+  $("#svg-zoom").setAttribute("viewBox", vb);
+});
+
+function comDisplay() { return st.atual.cena === "digital" || st.atual.cena === "eletromecanico"; }
+
+function desenhar() {
+  const a = st.atual;
+  $$("[data-cena]").forEach((b) => b.classList.toggle("sel", b.dataset.cena === a.cena));
+  const temCaixa = !!a.caixa;
+  $("#g-quadro").classList.toggle("desligado", a.cena === "sem_display");
+  $("#quadro-opcoes").style.display = temCaixa ? "" : "none";
+  $("#quadro-ausente").style.display = temCaixa ? "none" : "";
+  $$("[data-quadro]").forEach((b) => b.classList.toggle("sel", b.dataset.quadro === a.quadro));
+  $$("[data-leg]").forEach((b) => {
+    b.classList.toggle("sel", a.legivel === Number(b.dataset.leg));
+    b.disabled = a.cena === "sem_display" && b.dataset.leg === "1";
+  });
+  const mostraLeitura = comDisplay() && a.legivel === 1;
+  const mostraMotivo = comDisplay() && a.legivel === 0;
+  $("#g-leitura").classList.toggle("desligado", !mostraLeitura);
+  $("#g-motivo").classList.toggle("desligado", !mostraMotivo);
+  if ($("#leitura").value !== a.leitura) $("#leitura").value = a.leitura;
+  $$("[data-mot]").forEach((b) => b.classList.toggle("sel", !!a.motivos[b.dataset.mot]));
+  const corrigindo = st.pos !== null;
+  $("#modo-correcao").classList.toggle("on", corrigindo);
+  const n = corrigindo ? st.pos + 1 : st.historico.length + 1;
+  $("#prog-sessao").textContent = `Foto ${n} de ${st.meta} nesta sessão`;
+  $("#prog-total").textContent = `Total feito: ${st.feitas} de ${st.total}`;
+  $("#barra").style.width = (100 * st.historico.length / st.meta) + "%";
+}
+
+function escolherCena(cena) {
+  const a = st.atual;
+  a.cena = cena;
+  if (cena === "sem_display") {
+    a.legivel = 0; a.legivelAuto = true; a.leitura = ""; a.quadro = null;
+    MOTIVOS.forEach((m) => (a.motivos[m] = false));
+    $("#leitura").blur();
+  } else {
+    // Saiu de "sem display": o Nao foi da regra, entao a pessoa escolhe de novo.
+    if (a.legivelAuto) { a.legivel = null; a.legivelAuto = false; }
+    if (!a.caixa) a.quadro = "sem_quadro";
+  }
+  $("#g-cena").classList.remove("falta");
+  desenhar();
+}
+
+function escolherQuadro(v) {
+  if (!comDisplay() || !st.atual.caixa) return;
+  st.atual.quadro = v;
+  $("#g-quadro").classList.remove("falta");
+  desenhar();
+}
+
+function escolherLegivel(v) {
+  const a = st.atual;
+  if (a.cena === "sem_display") return;
+  a.legivel = v;
+  a.legivelAuto = false;
+  if (v === 1) MOTIVOS.forEach((m) => (a.motivos[m] = false));
+  else a.leitura = "";
+  $("#g-legivel").classList.remove("falta");
+  desenhar();
+  if (v === 1 && comDisplay()) $("#leitura").focus();
+  else $("#leitura").blur();
+}
+
+function alternarMotivo(m) {
+  if (!comDisplay() || st.atual.legivel !== 0) return;
+  st.atual.motivos[m] = !st.atual.motivos[m];
+  $("#g-motivo").classList.remove("falta");
+  desenhar();
+}
+
+$("#leitura").addEventListener("input", () => {
+  const limpo = $("#leitura").value.replace(/\D/g, "").slice(0, 12);
+  $("#leitura").value = limpo;
+  st.atual.leitura = limpo;
+  $("#g-leitura").classList.remove("falta");
+});
+
+function faltas() {
+  const a = st.atual, f = [];
+  if (!a.cena) f.push("#g-cena");
+  if (comDisplay()) {
+    if (a.caixa && !a.quadro) f.push("#g-quadro");
+    if (a.legivel === null) f.push("#g-legivel");
+    if (a.legivel === 1 && !a.leitura) f.push("#g-leitura");
+    if (a.legivel === 0 && !MOTIVOS.some((m) => a.motivos[m])) f.push("#g-motivo");
+  }
+  return f;
+}
+
+async function salvar(pulada) {
+  if (st.enviando || !st.atual) return;
+  const a = st.atual;
+  if (!pulada) {
+    const f = faltas();
+    $$(".grupo").forEach((g) => g.classList.toggle("falta", f.includes("#" + g.id)));
+    if (f.length) { if (f.includes("#g-leitura")) $("#leitura").focus(); return; }
+  }
+  st.enviando = true;
+  try {
+    const segundos = a.segundosAntes + (performance.now() - st.inicio) / 1000;
+    const corpo = {nome: st.nome, conjunto: st.conjunto, arquivo: a.arquivo, pulada: !!pulada, segundos};
+    if (!pulada) {
+      Object.assign(corpo, {
+        cena: a.cena,
+        legivel: a.cena === "sem_display" ? 0 : a.legivel,
+        leitura: comDisplay() && a.legivel === 1 ? a.leitura : "",
+        quadro: comDisplay() ? (a.caixa ? a.quadro : "sem_quadro") : null,
+        motivos: Object.fromEntries(MOTIVOS.map((m) => [m, comDisplay() && a.legivel === 0 && a.motivos[m] ? 1 : 0])),
+      });
+    }
+    const r = await api("/api/rotulo", corpo);
+    st.feitas = r.feitas;
+    $("#leitura").blur();
+    if (st.pos === null) {
+      st.historico.push(a.arquivo);
+      await carregarNova();
+    } else {
+      st.pos += 1;
+      if (st.pos < st.historico.length) await abrirDoHistorico();
+      else { st.pos = null; await carregarNova(); }
+    }
+  } catch (err) {
+    alert("Não consegui salvar: " + err.message + "\nConfira se a janela do rotulador continua aberta.");
+  } finally {
+    st.enviando = false;
+  }
+}
+
+async function voltar() {
+  if (st.enviando) return;
+  if (st.pos === null) {
+    if (!st.historico.length) return;
+    st.pos = st.historico.length - 1;
+  } else if (st.pos > 0) {
+    st.pos -= 1;
+  } else return;
+  await abrirDoHistorico();
+}
+
+function fim(acabou) {
+  $("#fim-resumo").textContent = acabou
+    ? `Você terminou as ${st.total} fotos deste conjunto.`
+    : `Você fez ${st.historico.length} foto(s) nesta sessão. Total neste conjunto: ${st.feitas} de ${st.total}.`;
+  $("#fim-pasta").textContent = st.pasta;
+  $("#mais").style.display = acabou ? "none" : "";
+  mostrar("tela-fim");
+}
+
+$("#mais").addEventListener("click", () => {
+  $("#nome").value = st.nome;
+  atualizarInfo();
+  mostrar("tela-inicio");
+  $("#quantidade").focus();
+});
+
+// ---------- ampliar, quadro e ajuda ----------
+function alternar(id) {
+  $(id).classList.toggle("on");
+  if (id === "#zoom") $("#moldura-zoom").classList.remove("perto");
+  if ($(id).classList.contains("on")) $("#leitura").blur();
+}
+$("#moldura").addEventListener("click", () => alternar("#zoom"));
+$("#moldura-zoom").addEventListener("click", (ev) => {
+  const m = ev.currentTarget, r = m.getBoundingClientRect();
+  if (!m.classList.contains("perto")) {
+    m.style.transformOrigin = `${(ev.clientX - r.left) / r.width * 100}% ${(ev.clientY - r.top) / r.height * 100}%`;
+  }
+  m.classList.toggle("perto");
+  ev.stopPropagation();
+});
+$("#zoom").addEventListener("click", () => alternar("#zoom"));
+$("#ajuda").addEventListener("click", (ev) => { if (ev.target.id === "ajuda") alternar("#ajuda"); });
+function alternarQuadroVisivel() { document.body.classList.toggle("oculto-quadro"); }
+
+// ---------- botoes ----------
+$$("[data-cena]").forEach((b) => b.addEventListener("click", () => escolherCena(b.dataset.cena)));
+$$("[data-quadro]").forEach((b) => b.addEventListener("click", () => escolherQuadro(b.dataset.quadro)));
+$$("[data-leg]").forEach((b) => b.addEventListener("click", () => escolherLegivel(Number(b.dataset.leg))));
+$$("[data-mot]").forEach((b) => b.addEventListener("click", () => alternarMotivo(b.dataset.mot)));
+$("#b-salvar").addEventListener("click", () => salvar(false));
+$("#b-pular").addEventListener("click", () => salvar(true));
+$("#b-voltar").addEventListener("click", voltar);
+$("#b-ajuda").addEventListener("click", () => alternar("#ajuda"));
+// Botoes nao devem guardar foco: Enter/Espaco ficam so com os atalhos.
+$$("#tela-rotular button").forEach((b) => b.addEventListener("mouseup", () => b.blur()));
+
+// ---------- teclado ----------
+// Campo de leitura em foco: digitos, Backspace, setas e Tab sao do campo; Esc sai do campo;
+// Enter salva; letras continuam sendo atalhos (o campo so aceita digitos, entao nao ha conflito).
+document.addEventListener("keydown", (ev) => {
+  if (!$("#tela-rotular").classList.contains("ativa") || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  const k = ev.key.toLowerCase();
+  const noCampo = document.activeElement === $("#leitura");
+  const zoomAberto = $("#zoom").classList.contains("on"), ajudaAberta = $("#ajuda").classList.contains("on");
+  if (k === "escape") {
+    if (noCampo) { $("#leitura").blur(); ev.preventDefault(); return; }
+    $("#zoom").classList.remove("on"); $("#ajuda").classList.remove("on"); return;
+  }
+  if (noCampo && (/^[0-9]$/.test(k) || ["backspace", "delete", "arrowleft", "arrowright", "home", "end", "tab"].includes(k))) return;
+  if (k === "z") { ev.preventDefault(); return alternar("#zoom"); }
+  if (k === "?" || k === "/") { ev.preventDefault(); return alternar("#ajuda"); }
+  if (k === "o") { ev.preventDefault(); return alternarQuadroVisivel(); }
+  if (zoomAberto || ajudaAberta) return;
+  if (TECLA_CENA[k]) escolherCena(TECLA_CENA[k]);
+  else if (TECLA_QUADRO[k]) escolherQuadro(TECLA_QUADRO[k]);
+  else if (TECLA_MOT[k]) alternarMotivo(TECLA_MOT[k]);
+  else if (k === "s") escolherLegivel(1);
+  else if (k === "n") escolherLegivel(0);
+  else if (k === "enter") salvar(false);
+  else if (k === "backspace" || k === "delete") voltar();
+  else if (k === "x") salvar(true);
+  else if (noCampo && k.length === 1) { /* letra sem atalho: nao entra no campo */ }
+  else return;
+  ev.preventDefault();
+});
+
+api("/api/config").then((c) => {
+  st.conjuntos = c.conjuntos || [];
+  if (!c.pronto) { $("#aviso-manifesto").style.display = "block"; $("#comecar").disabled = true; return; }
+  if (st.conjuntos.length === 1) st.conjunto = st.conjuntos[0].id;
+  desenharConjuntos();
+});
+$("#nome").focus();
+</script>
+</body>
+</html>

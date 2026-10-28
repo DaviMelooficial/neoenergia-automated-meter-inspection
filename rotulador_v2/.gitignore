@@ -1,0 +1,10 @@
+# Fotos e dados do cliente (LGPD): nada disto pode ser versionado.
+# rotulos_v2/ e saida_v2/ tem leituras digitadas (leituras reais de medidor).
+imagens/
+rotulos_v2/
+saida_v2/
+manifesto.csv
+*.zip
+
+__pycache__/
+.DS_Store

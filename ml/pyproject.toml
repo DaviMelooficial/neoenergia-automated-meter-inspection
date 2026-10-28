@@ -29,6 +29,7 @@ dev = [
 ocr = [
     "easyocr>=1.7.2",
     "pytesseract>=0.3.13",
+    "rapidocr-onnxruntime>=1.4",
 ]
 
 [build-system]

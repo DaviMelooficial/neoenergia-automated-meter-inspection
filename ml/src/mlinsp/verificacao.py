@@ -26,6 +26,7 @@ from __future__ import annotations
 import math
 import random
 import re
+import sys
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -106,10 +107,11 @@ def compativel(lido: str, declarado: str, min_posicoes: int = 1) -> bool:
                for f in formas_display(declarado, min_posicoes))
 
 
-def formato_decimal_colado(lido: str, declarado: str) -> bool:
+def formato_decimal_colado(lido: str, declarado: str, min_posicoes: int = 1) -> bool:
     """O declarado e o display com a casa decimal colada no fim ('23046' -> '230462')?"""
     d = normalizar(declarado)
-    return len(d) >= 2 and not compativel(lido, d) and compativel(lido, d[:-1])
+    return (len(d) >= 2 and not compativel(lido, d, min_posicoes)
+            and compativel(lido, d[:-1], min_posicoes))
 
 
 # ---------------------------------------------------------------------------
@@ -119,7 +121,15 @@ def formato_decimal_colado(lido: str, declarado: str) -> bool:
 TIPOS_PERTURBACAO = ("troca_incompativel", "troca_compativel", "digito_a_mais",
                      "digito_a_menos", "transposicao")
 # Tipos que o verificador nunca deveria confirmar: a regra do limiar e zero "confirma" neles.
+# O tipo sozinho nao basta: transpor '17' para '71' ou inserir um 8 antes de um zero a esquerda
+# do display da um numero compativel por sete segmentos. Use `nao_compativel` por caso.
 NAO_COMPATIVEIS = ("troca_incompativel", "digito_a_mais", "digito_a_menos", "transposicao")
+
+
+def nao_compativel(tipo: str, perturbado: str, display: str) -> bool:
+    """A divergencia sintetica e nao-compativel: tipo nao-compativel e o numero perturbado nao
+    e compativel, por sete segmentos, com o que o display realmente mostra."""
+    return tipo in NAO_COMPATIVEIS and not compativel(display, perturbado)
 
 
 def perturbar(declarado: str, tipo: str, rng: random.Random) -> str | None:
@@ -255,19 +265,23 @@ def evidencia(linhas: list[Linha], declarado: str, min_posicoes: int = 1) -> Evi
         score=max(scores),
         alguma_compativel=any(compativel(lin.texto, declarado, min_posicoes) for lin in linhas),
         ha_leitura=any(len(re.sub(r"\D", "", lin.texto)) >= MIN_DIGITOS_LEITURA for lin in linhas),
-        decimal_colado=any(formato_decimal_colado(lin.texto, declarado) for lin in linhas),
+        decimal_colado=any(formato_decimal_colado(lin.texto, declarado, min_posicoes)
+                           for lin in linhas),
     )
 
 
-def decidir(ev: Evidencia, limiar_confirma: float, limiar_contradiz: float) -> str:
+def decidir(ev: Evidencia, limiar_confirma: float, limiar_contradiz: float | None) -> str:
     """confirma se score >= limiar_confirma; contradiz se score <= limiar_contradiz, ha uma
     linha com cara de leitura e nenhuma linha e compativel com o declarado; senao inconclusivo.
+
+    `limiar_contradiz=None` desliga o contradiz (nao houve limiar valido na selecao).
     """
-    if limiar_contradiz > limiar_confirma:
+    if limiar_contradiz is not None and limiar_contradiz > limiar_confirma:
         raise ValueError("limiar_contradiz precisa ser <= limiar_confirma")
     if ev.score >= limiar_confirma:
         return "confirma"
-    if ev.score <= limiar_contradiz and ev.ha_leitura and not ev.alguma_compativel:
+    if (limiar_contradiz is not None and ev.score <= limiar_contradiz and ev.ha_leitura
+            and not ev.alguma_compativel):
         return "contradiz"
     return "inconclusivo"
 
@@ -284,29 +298,40 @@ def decidir_discreto(linhas: list[Linha], declarado: str, min_posicoes: int = 1)
     return "contradiz" if ev.ha_leitura and not ev.alguma_compativel else "inconclusivo"
 
 
-def limiar_confirma(scores_negativos: list[float]) -> float:
-    """Menor limiar com zero "confirma" nos negativos: logo acima do maior score negativo.
+def limiar_confirma(scores_negativos: list[float], tolerancia: float = 0.0) -> float:
+    """Menor limiar que deixa no maximo floor(tolerancia * n) negativos com score >= limiar.
 
-    Regra declarada antes de medir: zero falso "confirma" em divergencia sintetica
-    nao-compativel. Sem negativo finito, nada e barrado por eles: devolve -inf.
+    Regra declarada antes de medir: tolerancia 0, zero falso "confirma" em divergencia sintetica
+    nao-compativel (logo acima do maior score negativo). Sem negativo finito nao ha como
+    calibrar: devolve +inf e nada e confirmado. Score -inf nunca passa no limiar devolvido.
     """
-    finitos = [s for s in scores_negativos if math.isfinite(s)]
+    finitos = sorted((s for s in scores_negativos if math.isfinite(s)), reverse=True)
     if not finitos:
-        return -math.inf
-    return float(np.nextafter(max(finitos), math.inf))
+        return math.inf
+    k = math.floor(tolerancia * len(scores_negativos))
+    if k >= len(finitos):  # todos os finitos podem passar; os -inf continuam barrados
+        return -sys.float_info.max
+    return float(np.nextafter(finitos[k], math.inf))
 
 
-def limiar_contradiz(scores_positivos: list[float], frac: float = 0.05) -> float:
+def limiar_contradiz(scores_positivos: list[float], frac: float = 0.05) -> float | None:
     """Maior limiar que deixa no maximo floor(frac * n) positivos com score <= limiar.
 
     Regra declarada antes de medir: no maximo 5% de falso "contradiz" nas leituras que batem
     (so pelo score; a regra de sete segmentos ainda pode barrar o contradiz).
+
+    Devolve None (contradiz desligado) quando nao ha positivo ou quando ja ha mais de k
+    positivos com score -inf: nenhum limiar respeita o teto nesse caso.
     """
     s = sorted(scores_positivos)
     if not s:
-        return -math.inf
+        return None
     k = math.floor(frac * len(s))
-    return float(np.nextafter(s[k], -math.inf)) if k < len(s) else math.inf
+    if k >= len(s):
+        return math.inf
+    if not math.isfinite(s[k]):  # s[k] == -inf: k + 1 positivos ou mais em -inf
+        return None
+    return float(np.nextafter(s[k], -math.inf))
 
 
 # ---------------------------------------------------------------------------

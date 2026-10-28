@@ -17,6 +17,7 @@ git; so `reports/ocr_verificacao_metricas.csv` (agregado) e versionado.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import math
 import os
 import pickle
@@ -69,6 +70,19 @@ def _recorte_ampliado(rgb: np.ndarray, caixa) -> np.ndarray:
     return rec
 
 
+def _versao_easyocr() -> str:
+    from importlib.metadata import version
+
+    return version("easyocr")
+
+
+def _arquivo_cache(id_amostra: str, recorte: str, versao: str) -> Path:
+    """Chave do cache: id da foto + caixa do recorte + versao do EasyOCR. Mudou a caixa ou o
+    EasyOCR, o arquivo antigo deixa de ser achado e a foto e extraida de novo."""
+    h = hashlib.sha1(f"{recorte}|{versao}".encode()).hexdigest()[:12]
+    return CACHE / f"{id_amostra}_{h}.pkl"
+
+
 def extrair(args) -> None:
     import torch
 
@@ -76,13 +90,19 @@ def extrair(args) -> None:
     base = _base(args.base)
     gab = _gabarito(args.gabarito)
     CACHE.mkdir(parents=True, exist_ok=True)
-    pendentes = [r for r in gab.itertuples() if not (CACHE / f"{r.id_amostra}.pkl").exists()]
+    versao = _versao_easyocr()
+    pendentes = [r for r in gab.itertuples()
+                 if not _arquivo_cache(r.id_amostra, r.recorte, versao).exists()]
     print(f"{len(gab) - len(pendentes)} no cache, {len(pendentes)} pendentes", flush=True)
     if not pendentes:
         return
     leitor = v.LeitorLinhas()
     for r in pendentes:
-        rgb = _rgb(_caminho(base, r.arquivo))
+        try:
+            rgb = _rgb(_caminho(base, r.arquivo))
+        except ValueError as erro:
+            print(f"AVISO #{r.id_amostra} pulada: {erro}", flush=True)
+            continue
         saida = {}
         t0 = time.perf_counter()
         saida["recorte"] = leitor.linhas(_recorte_ampliado(rgb, ocr.ler_caixa(r.recorte)),
@@ -91,10 +111,11 @@ def extrair(args) -> None:
         saida["foto"] = leitor.linhas(rgb)
         t2 = time.perf_counter()
         saida["segundos"] = {"recorte": t1 - t0, "foto": t2 - t1}
-        tmp = CACHE / f"{r.id_amostra}.pkl.tmp"
+        destino = _arquivo_cache(r.id_amostra, r.recorte, versao)
+        tmp = destino.with_suffix(".pkl.tmp")
         with open(tmp, "wb") as f:
             pickle.dump(saida, f)
-        tmp.rename(CACHE / f"{r.id_amostra}.pkl")  # atomico: arquivo parcial nunca vira cache
+        tmp.rename(destino)  # atomico: arquivo parcial nunca vira cache
         print(f"#{r.id_amostra} {t1 - t0:.2f}s {t2 - t1:.2f}s", flush=True)
 
 
@@ -116,23 +137,34 @@ def conferir_extracao(args) -> None:
     print(f"recorte: linhas iguais ao readtext em {iguais}/{total} fotos")
 
 
-def _carregar_cache(ids) -> dict:
-    faltam = [i for i in ids if not (CACHE / f"{i}.pkl").exists()]
+def _carregar_cache(gab: pd.DataFrame) -> dict:
+    """Linhas extraidas por id_amostra. Foto sem cache (imagem invalida pulada no `extrair`, ou
+    recorte/EasyOCR mudados) fica de fora, com aviso."""
+    versao = _versao_easyocr()
+    cache, faltam = {}, []
+    for r in gab.itertuples():
+        arquivo = _arquivo_cache(r.id_amostra, r.recorte, versao)
+        if not arquivo.exists():
+            faltam.append(r.id_amostra)
+            continue
+        with open(arquivo, "rb") as f:
+            cache[r.id_amostra] = pickle.load(f)
     if faltam:
-        raise SystemExit(f"{len(faltam)} fotos sem cache (rode `extrair`): {faltam[:5]}...")
-    cache = {}
-    for i in ids:
-        with open(CACHE / f"{i}.pkl", "rb") as f:
-            cache[i] = pickle.load(f)
+        print(f"AVISO: {len(faltam)} fotos sem cache ficam fora da avaliacao: {faltam[:10]}")
     return cache
 
 
 def _casos(gab: pd.DataFrame) -> pd.DataFrame:
-    """Uma linha por (foto, declarado): o declarado real e as divergencias sinteticas."""
+    """Uma linha por (foto, declarado): o declarado real e as divergencias sinteticas.
+
+    As sinteticas so saem das fotos que conferem e herdam o id_amostra da foto. `nao_compativel`
+    marca as que o verificador nunca deveria confirmar: tipo nao-compativel e numero perturbado
+    nao compativel, por sete segmentos, com a leitura vista no display.
+    """
     linhas = []
     for r in gab.itertuples():
         linhas.append({"id_amostra": r.id_amostra, "grupo": r.conferencia, "tipo": "real",
-                       "declarado": v.normalizar(r.posicao_lida)})
+                       "declarado": v.normalizar(r.posicao_lida), "nao_compativel": False})
         if r.conferencia != "confere":
             continue
         for tipo in v.TIPOS_PERTURBACAO:
@@ -140,17 +172,26 @@ def _casos(gab: pd.DataFrame) -> pd.DataFrame:
             novo = v.perturbar(r.posicao_lida, tipo, rng)
             if novo is not None:
                 linhas.append({"id_amostra": r.id_amostra, "grupo": "sintetica", "tipo": tipo,
-                               "declarado": novo})
+                               "declarado": novo,
+                               "nao_compativel": v.nao_compativel(tipo, novo, r.leitura_conferida)})
     return pd.DataFrame(linhas)
 
 
-def _limiares(casos: pd.DataFrame, ids_selecao: set, chave: str) -> tuple[float, float]:
+def _dobras(ids: list[str], semente: int = SEMENTE) -> list[set]:
+    """Duas metades disjuntas dos ids (embaralhados com a semente) que cobrem todos."""
+    ordem = sorted(ids, key=int)
+    random.Random(semente).shuffle(ordem)
+    return [set(ordem[: len(ordem) // 2]), set(ordem[len(ordem) // 2:])]
+
+
+def _limiares(casos: pd.DataFrame, ids_selecao: set, chave: str) -> tuple[float, float | None]:
+    """Limiares de confirma e contradiz escolhidos so com as fotos de `ids_selecao`."""
     sel = casos[casos["id_amostra"].isin(ids_selecao)]
-    neg = sel[(sel["grupo"] == "sintetica") & sel["tipo"].isin(v.NAO_COMPATIVEIS)]
+    neg = sel[(sel["grupo"] == "sintetica") & sel["nao_compativel"]]
     pos = sel[(sel["grupo"] == "confere") & (sel["tipo"] == "real")]
     t_conf = v.limiar_confirma(list(neg[f"score_{chave}"]))
-    t_contra = min(v.limiar_contradiz(list(pos[f"score_{chave}"])), t_conf)
-    return t_conf, t_contra
+    t_contra = v.limiar_contradiz(list(pos[f"score_{chave}"]))
+    return t_conf, (None if t_contra is None else min(t_contra, t_conf))
 
 
 def _taxas(decisoes: pd.Series) -> dict:
@@ -169,12 +210,10 @@ def _teto(casos: pd.DataFrame, chave: str) -> list[dict]:
     """Cobertura de "confirma" nas 85 se o limiar fosse escolhido nelas mesmas (otimista), para
     alguns niveis de falso "confirma" tolerado nas sinteticas nao-compativeis."""
     pos = casos[(casos["grupo"] == "confere") & (casos["tipo"] == "real")][f"score_{chave}"]
-    neg = casos[(casos["grupo"] == "sintetica") & casos["tipo"].isin(v.NAO_COMPATIVEIS)][f"score_{chave}"]
-    neg = np.sort(neg.to_numpy())[::-1]
+    neg = casos[(casos["grupo"] == "sintetica") & casos["nao_compativel"]][f"score_{chave}"]
     linhas = []
     for tolerado in (0.0, 0.01, 0.05):
-        k = math.floor(tolerado * len(neg))  # quantos negativos podem passar
-        limiar = float(np.nextafter(neg[k], math.inf)) if k < len(neg) else -math.inf
+        limiar = v.limiar_confirma(list(neg), tolerado)
         cobertos = int((pos >= limiar).sum())
         lo, hi = ocr.wilson(cobertos, len(pos))
         linhas.append({"chave": chave, "falso_confirma_tolerado": tolerado,
@@ -191,7 +230,8 @@ REGRAS = {"v1": 1, "v2": 4}
 
 def avaliar(args) -> None:
     gab = _gabarito(args.gabarito)
-    cache = _carregar_cache(list(gab["id_amostra"]))
+    cache = _carregar_cache(gab)
+    gab = gab[gab["id_amostra"].isin(cache)]
     casos = _casos(gab)
     pares = list(zip(casos["id_amostra"], casos["declarado"]))
     chaves = [(regra, variante) for regra in REGRAS for variante in VARIANTES]
@@ -205,17 +245,15 @@ def avaliar(args) -> None:
         casos[f"discreto_{chave}"] = [v.decidir_discreto(cache[i][variante], d, minimo)
                                       for i, d in pares]
 
-    confere = sorted(gab.loc[gab["conferencia"] == "confere", "id_amostra"], key=int)
-    ordem = confere[:]
-    random.Random(SEMENTE).shuffle(ordem)
-    dobras = [set(ordem[: len(ordem) // 2]), set(ordem[len(ordem) // 2:])]
+    confere = list(gab.loc[gab["conferencia"] == "confere", "id_amostra"])
+    dobras = _dobras(confere)
     todos = set(confere)
 
     limiares, teto = [], []
     for regra, variante in chaves:
         chave = f"{regra}_{variante}"
 
-        def decidir_com(linhas: pd.DataFrame, t_conf: float, t_contra: float,
+        def decidir_com(linhas: pd.DataFrame, t_conf: float, t_contra: float | None,
                         chave: str = chave) -> list[str]:
             return [v.decidir(v.Evidencia(s, c, l), t_conf, t_contra) for s, c, l in
                     zip(linhas[f"score_{chave}"], linhas[f"compat_{chave}"],
@@ -254,9 +292,17 @@ def avaliar(args) -> None:
                 for tipo, gt in (g.groupby("tipo", sort=False) if grupo == "sintetica"
                                  else [("real", g)]):
                     linhas.append({**base, "grupo": grupo, "tipo": tipo, **_taxas(gt[coluna])})
-            sint = casos[(casos["grupo"] == "sintetica") & casos["tipo"].isin(v.NAO_COMPATIVEIS)]
+            sint = casos[(casos["grupo"] == "sintetica") & casos["nao_compativel"]]
             linhas.append({**base, "grupo": "sintetica", "tipo": "nao_compativeis",
                            **_taxas(sint[coluna])})
+            # Por foto (n = fotos com alguma sintetica nao-compativel): "confirma" se alguma das
+            # sinteticas da foto foi confirmada. Evita tratar as sinteticas da mesma imagem
+            # como independentes no IC.
+            por_foto = sint.groupby("id_amostra")[coluna].agg(
+                lambda d: "confirma" if (d == "confirma").any()
+                else ("contradiz" if (d == "contradiz").any() else "inconclusivo"))
+            linhas.append({**base, "grupo": "sintetica", "tipo": "nao_compativeis_por_foto",
+                           **_taxas(por_foto)})
     tab = pd.DataFrame(linhas)
     tab.to_csv(METRICAS, index=False, float_format="%.4f")
     lim = pd.DataFrame(limiares)

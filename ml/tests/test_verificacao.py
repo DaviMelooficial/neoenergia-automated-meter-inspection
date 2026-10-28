@@ -65,6 +65,17 @@ def test_formato_decimal_colado():
     assert v.formato_decimal_colado("23046", "230462")
     assert not v.formato_decimal_colado("230462", "230462")
     assert not v.formato_decimal_colado("57575", "230462")
+    # com a regra v2 (4+ posicoes), um display de 2 digitos nao sustenta o formato colado
+    assert v.formato_decimal_colado("42", "421")
+    assert not v.formato_decimal_colado("42", "421", min_posicoes=4)
+    assert v.formato_decimal_colado("0042", "421", min_posicoes=4)
+
+
+def test_nao_compativel_usa_o_display():
+    assert v.nao_compativel("transposicao", "2416", "2146")  # 1/4 nao e par
+    assert not v.nao_compativel("transposicao", "7136", "01736")   # 17 -> 71: par 1/7
+    assert not v.nao_compativel("digito_a_mais", "82036", "02036")  # 8 sobre o zero: par 0/8
+    assert not v.nao_compativel("troca_compativel", "2086", "2036")  # tipo compativel
 
 
 # --- perturbacao sintetica -------------------------------------------------------------------
@@ -194,8 +205,38 @@ def test_decidir_discreto():
 
 def test_limiares():
     assert v.limiar_confirma([-3.0, -1.0, -math.inf]) > -1.0
-    assert v.limiar_confirma([-math.inf]) == -math.inf
     pos = [-0.1 * i for i in range(40)]  # 40 positivos: no maximo 2 abaixo do limiar
     t = v.limiar_contradiz(pos)
     assert sum(s <= t for s in pos) == 2
     assert v.limiar_contradiz([-1.0]) < -1.0
+
+
+@pytest.mark.parametrize("negativos", [[], [-math.inf], [-math.inf, -math.inf]])
+def test_limiar_confirma_sem_negativo_finito_nunca_confirma(negativos):
+    t = v.limiar_confirma(negativos)
+    assert t == math.inf
+    for score in (0.0, 5.0, -1.0):
+        assert v.decidir(v.Evidencia(score, True, True), t, None) != "confirma"
+
+
+def test_limiar_confirma_com_tolerancia():
+    neg = [0.0, -0.1, -0.2, -0.3, -math.inf] + [-1.0] * 95  # 100 negativos
+    for tol, k in ((0.0, 0), (0.01, 1), (0.05, 5)):
+        t = v.limiar_confirma(neg, tol)
+        assert sum(s >= t for s in neg) <= k
+    # tolerancia que libera todos os finitos: os -inf continuam barrados
+    t = v.limiar_confirma([-1.0, -math.inf], 0.5)
+    assert -1.0 >= t and not (-math.inf >= t)
+
+
+def test_limiar_contradiz_respeita_teto_com_menos_infinito():
+    # 40 positivos, 3 em -inf: o teto de 5% permite 2, entao nao ha limiar valido
+    pos = [-math.inf] * 3 + [-0.1 * i for i in range(37)]
+    assert v.limiar_contradiz(pos) is None
+    ev = v.Evidencia(-math.inf, False, True)
+    assert v.decidir(ev, 0.0, None) == "inconclusivo"
+    # 2 em -inf: cabem no teto e o limiar respeita a contagem
+    pos = [-math.inf] * 2 + [-0.1 * i for i in range(38)]
+    t = v.limiar_contradiz(pos)
+    assert t is not None and sum(s <= t for s in pos) == 2
+    assert v.limiar_contradiz([]) is None

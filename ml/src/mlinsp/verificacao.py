@@ -371,7 +371,7 @@ class LeitorLinhas:
         from easyocr.utils import reformat_input
 
         img, cinza = reformat_input(rgb)
-        horizontais, livres = self.reader.detect(img)
+        horizontais, _livres = self.reader.detect(img)
         caixas = [list(map(int, c)) for c in horizontais[0]]
         h, w = cinza.shape
         if imagem_toda:

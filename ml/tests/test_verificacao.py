@@ -8,7 +8,6 @@ import pytest
 
 from mlinsp import verificacao as v
 
-
 # --- sete segmentos e formato ---------------------------------------------------------------
 
 @pytest.mark.parametrize("a, b", [("1", "7"), ("0", "8"), ("5", "6"), ("5", "9"), ("8", "9"),

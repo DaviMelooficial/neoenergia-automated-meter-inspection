@@ -1,0 +1,13 @@
+regra,variante,selecao,n_fotos_selecao,limiar_confirma,limiar_contradiz
+v1,recorte,dobra_1,43,0.0000,-4.7478
+v1,recorte,dobra_2,42,0.0000,-5.1541
+v1,recorte,todas_85,85,0.0000,-4.8455
+v1,foto,dobra_1,43,0.0000,-8.0597
+v1,foto,dobra_2,42,0.0000,-3.9442
+v1,foto,todas_85,85,0.0000,-8.0597
+v2,recorte,dobra_1,43,0.0000,-4.7478
+v2,recorte,dobra_2,42,-0.0794,-5.1541
+v2,recorte,todas_85,85,0.0000,-4.8455
+v2,foto,dobra_1,43,-0.1573,-8.0597
+v2,foto,dobra_2,42,-0.1751,-3.9442
+v2,foto,todas_85,85,-0.1573,-8.0597

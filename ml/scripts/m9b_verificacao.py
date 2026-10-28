@@ -215,7 +215,8 @@ def avaliar(args) -> None:
     for regra, variante in chaves:
         chave = f"{regra}_{variante}"
 
-        def decidir_com(linhas: pd.DataFrame, t_conf: float, t_contra: float) -> list[str]:
+        def decidir_com(linhas: pd.DataFrame, t_conf: float, t_contra: float,
+                        chave: str = chave) -> list[str]:
             return [v.decidir(v.Evidencia(s, c, l), t_conf, t_contra) for s, c, l in
                     zip(linhas[f"score_{chave}"], linhas[f"compat_{chave}"],
                         linhas[f"leitura_{chave}"])]

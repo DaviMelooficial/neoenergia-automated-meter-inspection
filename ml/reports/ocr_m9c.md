@@ -75,7 +75,7 @@ eletromecânicas; 85 conferem com o CSV e 7 divergem). Rótulo: o que o display 
 finalistas foram commitadas em `ocr_m9c_finalistas.json` (commit `c9e410c`) antes do teste. O
 script recusa rodar o teste sem esse arquivo e recusa rodar de novo sem `--forcar`. Esse mecanismo
 não garante execução única: `teste --forcar` regrava o selo e não mede de novo, então o selo sozinho
-não prova quantas vezes o teste rodou. A execução única é comprovada pelos horários (fora do git): o
+não prova quantas vezes o teste rodou. A execução única é comprovada pelo log e pelo selo (fora do git): o
 log do teste começa com 0 fotos no cache de localização (92 pendentes), e o selo marca
 2026-10-28 13:29:56 com `forcado: false`.
 
@@ -127,7 +127,8 @@ duas leituras diferentes empatam a favor do VLM. Na prática a F4 é **"VLM, com
 PP-OCRv4 quando o VLM não responde"**: o Tesseract (82% sem leitura) quase nunca vota. No teste, a
 saída da F4 difere dessa regra simples em 2 das 92 fotos (uma em que o Tesseract concorda com o
 PP-OCRv4 contra o VLM e uma em que só ele leu algo; contagem feita fora do `m9c_ocr.py`, sobre
-`teste_por_foto.csv`).
+`teste_por_foto.csv`). O efeito líquido do Tesseract é zero: na primeira ele troca um acerto do VLM
+por erro, na segunda dá o acerto, e a regra simples também faria 40/92.
 
 Separado por cena, o VLM fez 32,1% nas digitais (n = 240) e 20,0% nas eletromecânicas (n = 80); o
 PP-OCRv4 com caixa do CRAFT, 25,0% e 15,0%.
@@ -143,8 +144,9 @@ O que o dev ensinou:
    pré-processamento: 27 × 28 na caixa do CRAFT (a melhor variante amplia 2×, aplica blur e deskew),
    23 × 21 na caixa do PP-OCRv4 e 3 × 4 na caixa do contorno. É empate prático, não ganho. O EasyOCR
    não tem identidade medida sobre a caixa do CRAFT (só variantes com pré-processamento, melhor 15);
-   na caixa do PP-OCRv4 o pré-processamento subiu de 5 para 8. Binarização ou morfologia levam o
-   melhor do EasyOCR de 15 para no máximo 2, e o melhor do PP-OCRv4 de 28 para no máximo 16. A
+   na caixa do PP-OCRv4 o pré-processamento subiu de 5 para 8. Na mesma caixa (a do PP-OCRv4), binarização
+   ou morfologia levam o EasyOCR de 8 para no máximo 2 e o PP-OCRv4 só-rec de 21 para no máximo 13;
+   na caixa do CRAFT nenhum pipeline binarizado foi medido. A
    exceção é o PP-OCRv4 com det+rec dentro do recorte, o modo mais fraco: lá a melhor variante
    (Niblack com fechamento) faz 16 contra 8 da identidade, ainda bem abaixo do só-rec. Contagens
    tiradas dos resultados por foto do busca, fora do git; `ocr_m9c_busca.csv` traz só o topo.

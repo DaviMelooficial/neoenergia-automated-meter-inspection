@@ -10,6 +10,9 @@ Duas etapas, rodadas na maquina do Davi com a pasta "Base cliente" ao lado do re
     python3 rotulador_v2/preparar.py empacotar --destino <pasta> --conjuntos piloto,principal
     python3 rotulador_v2/preparar.py empacotar --destino <pasta> --conjuntos piloto --zip
 
+    # faixa de digitos do aviso de tamanho da leitura (FAIXA_DIGITOS do rotulador.py)
+    python3 rotulador_v2/preparar.py faixa-digitos
+
 `sortear` grava em <dados> (padrao: "Base cliente/_rotulador_v2", fora do git):
     qualidade.csv   cena e p_legivel do qualidade@v1 para cada foto do pool (cache)
     caixas.jsonl    caixa do display achada pelo detector, uma linha por foto (cache)
@@ -428,6 +431,40 @@ def ler_amostra(caminho):
         return list(csv.DictReader(f))
 
 
+COLUNA_LEITURA = "Posicao do medidor lida"
+
+
+def faixa_digitos(base, inferior=1, superior=99):
+    """Percentis (rank mais proximo) do numero de digitos sem zeros a esquerda das leituras
+    declaradas dos CSVs de lote (';', latin-1). Devolve (p_inf, p_sup, n, Counter de tamanhos,
+    n de valores que nao sao so digitos). Nunca devolve nem imprime leitura: so tamanhos."""
+    tamanhos, nao_digito = [], 0
+    for caminho in sorted(base.glob("PSP_EXTRATLEITIMPL_*/BaseExtracao_*.csv")):
+        with open(caminho, encoding="latin-1", newline="") as f:
+            for linha in csv.DictReader(f, delimiter=";"):
+                valor = (linha.get(COLUNA_LEITURA) or "").strip()
+                if not valor.isdigit():
+                    nao_digito += 1
+                    continue
+                tamanhos.append(len(valor.lstrip("0") or "0"))
+    if not tamanhos:
+        sys.exit("Nenhuma leitura em %s/PSP_EXTRATLEITIMPL_*/BaseExtracao_*.csv" % base)
+    tamanhos.sort()
+    n = len(tamanhos)
+
+    def rank(p):
+        return tamanhos[max(math.ceil(p / 100 * n), 1) - 1]
+
+    return rank(inferior), rank(superior), n, Counter(tamanhos), nao_digito
+
+
+def etapa_faixa_digitos(args):
+    p_inf, p_sup, n, contagem, nao_digito = faixa_digitos(args.base)
+    print("Leituras com so digitos: %d (fora: %d)." % (n, nao_digito))
+    print("Digitos sem zeros a esquerda: " + ", ".join("%d: %d" % kv for kv in sorted(contagem.items())))
+    print("FAIXA_DIGITOS = (%d, %d)  # percentis 1 e 99" % (p_inf, p_sup))
+
+
 def etapa_empacotar(args):
     """Copia o app, as fotos dos conjuntos pedidos e um manifesto so com o que o app usa.
     rotulos_v2/ do destino nunca e tocado (retomar depois de reempacotar continua valendo)."""
@@ -475,7 +512,7 @@ def zipar(pasta, destino):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("etapa", choices=("sortear", "empacotar"))
+    ap.add_argument("etapa", choices=("sortear", "empacotar", "faixa-digitos"))
     ap.add_argument("--base", type=Path, default=BASE_PADRAO, help="pasta 'Base cliente'")
     ap.add_argument("--dados", type=Path, default=None, help="padrao: <base>/_rotulador_v2")
     ap.add_argument("--repo-dados", type=Path, default=REPO,
@@ -490,6 +527,8 @@ def main():
     args.onnx = args.onnx or args.repo_dados / "ml" / "artifacts" / "qualidade@v1.onnx"
     if args.etapa == "sortear":
         etapa_sortear(args)
+    elif args.etapa == "faixa-digitos":
+        etapa_faixa_digitos(args)
     else:
         if not args.destino:
             sys.exit("--destino obrigatorio")

@@ -3,7 +3,7 @@
 # requires-python = ">=3.8"
 # dependencies = []
 # ///
-"""Rotulador de fotos de medidor, esquema v2 (cena, legivel, leitura, motivo, quadro).
+"""Rotulador de fotos de medidor, esquema v2.1 (cena, legivel, leitura, motivo, quadro).
 
 Servidor local, so biblioteca padrao. Uso:
 
@@ -17,6 +17,10 @@ rotulos_v2/<nome>/<conjunto>.csv e sao gravados a cada foto.
 Cegueira: o manifesto so tem arquivo, conjunto, ordem e a caixa do detector de display. O app
 nunca recebe nem serve leitura declarada, nota de leitura ou previsao de modelo; a caixa e a
 unica ajuda visual, e quem rotula julga se ela esta certa.
+
+Esquema v2.1: motivo principal unico (coluna `motivo`) no lugar dos seis `motivo_*` da v2.0, e a
+coluna `esquema`. Um CSV ja gravado na v2.0 nunca e reescrito: o app se recusa a continuar nele
+(ver `conferir_esquema`); o consolidar.py le os dois esquemas.
 """
 
 import csv
@@ -51,12 +55,16 @@ MAX_SEGUNDOS = 86400.0
 
 NOMES_CONJUNTO = {"piloto": "Piloto", "principal": "Principal"}
 CENAS = ("digital", "eletromecanico", "sem_display")
-MOTIVOS = ("reflexo", "foco", "obstrucao", "enquadramento", "display_apagado", "outro")
+MOTIVOS = ("reflexo", "foco", "obstrucao", "display_apagado", "outro")
 QUADROS = ("certo", "errado", "sem_quadro")
 MAX_DIGITOS = 12
-COLUNAS = (["nome_arquivo", "lote", "conjunto", "rotulador", "cena", "legivel", "leitura"]
-           + ["motivo_" + m for m in MOTIVOS]
-           + ["quadro", "pulada", "segundos_na_foto", "gravado_em"])
+# Faixa de digitos significativos (sem zeros a esquerda) da leitura: percentis 1 e 99 do numero de
+# digitos das 13.669 leituras dos 4 lotes do cliente (nenhuma com zero a esquerda; maximo 6). Fora
+# dela a pagina avisa e pede um segundo Enter; nao bloqueia. Recalcular: preparar.py faixa-digitos.
+FAIXA_DIGITOS = (1, 6)
+ESQUEMA = "v2.1"
+COLUNAS = ["nome_arquivo", "lote", "conjunto", "rotulador", "cena", "legivel", "leitura", "motivo",
+           "quadro", "pulada", "segundos_na_foto", "gravado_em", "esquema"]
 
 TRAVA = threading.Lock()
 
@@ -106,6 +114,35 @@ def arquivo_csv(nome, conjunto):
     return os.path.join(PASTA_ROTULOS, nome, conjunto + ".csv")
 
 
+class EsquemaAntigo(Exception):
+    """O CSV deste nome e conjunto foi gravado em outro esquema (v2.0, com motivo_*)."""
+
+
+def conferir_esquema(nome, conjunto):
+    """Recusa continuar num CSV cujo cabecalho nao e o da v2.1.
+
+    Mais seguro que converter ou acrescentar: as linhas antigas tem varios motivos por foto e a
+    regra de cena e de legivel mudou, entao nao ha conversao fiel, e reescrever o arquivo poria em
+    risco rotulos ja entregues. A unica excecao e um CSV antigo so com o cabecalho (sessao aberta
+    sem nenhuma foto gravada): nao ha rotulo a perder, e ele passa a ter o cabecalho novo."""
+    caminho = arquivo_csv(nome, conjunto)
+    if not os.path.exists(caminho):
+        return
+    with open(caminho, encoding="utf-8", newline="") as f:
+        leitor = csv.reader(f)
+        cabecalho = next(leitor, [])
+        tem_linhas = any(any(c.strip() for c in linha) for linha in leitor)
+    if cabecalho == COLUNAS:
+        return
+    if not tem_linhas:
+        gravar_rotulos(nome, conjunto, {})
+        return
+    raise EsquemaAntigo(
+        "O arquivo %s foi gravado numa versao anterior do rotulador (outros campos de motivo). Para "
+        "nao misturar regras, esta versao nao continua nele e nao mexe nele. Use outro nome para "
+        "rotular este conjunto, ou fale com o Davi." % os.path.relpath(caminho, AQUI))
+
+
 def ler_rotulos(nome, conjunto):
     caminho = arquivo_csv(nome, conjunto)
     if not os.path.exists(caminho):
@@ -147,6 +184,18 @@ def estado(nome, conjunto):
             "restantes": total - len(feitos), "pasta": os.path.join(PASTA_ROTULOS, nome)}
 
 
+def estado_inicio(nome, conjunto):
+    """Estado da tela inicial, so leitura: diz se o CSV existente e de outro esquema."""
+    e = estado(nome, conjunto)
+    caminho = arquivo_csv(nome, conjunto)
+    antigo = False
+    if os.path.exists(caminho):
+        with open(caminho, encoding="utf-8", newline="") as f:
+            antigo = next(csv.reader(f), []) != COLUNAS and e["feitas"] > 0
+    e["esquema_antigo"] = antigo
+    return e
+
+
 def proxima(nome, conjunto):
     """Primeira foto do conjunto, na ordem do manifesto (igual para todos), ainda nao gravada."""
     feitos = ler_rotulos(nome, conjunto)
@@ -183,8 +232,8 @@ def conferir_versao(existente, dados):
     abas com o mesmo nome e conjunto receberiam a mesma foto nova; a segunda a salvar seria
     sobrescrita em silencio sem esta conferencia."""
     if existente is not None and dados.get("versao") != existente["gravado_em"]:
-        raise Conflito("Esta foto ja foi rotulada em outra aba ou janela com o mesmo nome. Use uma "
-                       "aba so; o rotulo gravado foi mantido.")
+        raise Conflito("A foto %s ja foi rotulada em outra aba ou janela com o mesmo nome. Use uma "
+                       "aba so; o rotulo gravado foi mantido." % existente["nome_arquivo"])
 
 
 def _binario(valor, campo):
@@ -198,8 +247,8 @@ def montar_linha(nome, conjunto, dados):
 
     Regras: cena obrigatoria. Sem display: legivel 0, sem leitura, sem motivo, sem quadro.
     Com display: quadro certo/errado se o detector achou caixa, senao sem_quadro; legivel S/N;
-    legivel 1 exige a leitura (so digitos) e nao aceita motivo; legivel 0 exige ao menos um
-    motivo e nao aceita leitura.
+    legivel 1 exige a leitura (so digitos) e nao aceita motivo; legivel 0 exige o motivo principal
+    (um so) e nao aceita leitura. Leitura fora de FAIXA_DIGITOS e aceita (a pagina ja avisou).
     """
     arquivo = str(dados.get("arquivo", ""))
     if CONJUNTO_DE.get(arquivo) != conjunto:
@@ -208,8 +257,8 @@ def montar_linha(nome, conjunto, dados):
     linha = {"nome_arquivo": arquivo, "lote": lote_do_arquivo(arquivo), "conjunto": conjunto,
              "rotulador": nome, "segundos_na_foto": segundos,
              "gravado_em": datetime.now().isoformat(timespec="milliseconds"),
-             "cena": "", "legivel": "", "leitura": "", "quadro": "", "pulada": 0}
-    linha.update({"motivo_" + m: "" for m in MOTIVOS})
+             "cena": "", "legivel": "", "leitura": "", "motivo": "", "quadro": "", "pulada": 0,
+             "esquema": ESQUEMA}
     if _pulada(dados.get("pulada")):
         linha["pulada"] = 1
         return linha
@@ -220,14 +269,15 @@ def montar_linha(nome, conjunto, dados):
     leitura = dados.get("leitura") or ""
     if not isinstance(leitura, str):
         raise ValueError("leitura invalida")
-    motivos = dados.get("motivos") or {}
-    if not isinstance(motivos, dict) or set(motivos) - set(MOTIVOS):
-        raise ValueError("motivos invalidos")
-    marcados = {m: _binario(motivos.get(m, 0), "motivo " + m) for m in MOTIVOS}
+    if "motivos" in dados:
+        raise ValueError("esquema antigo: o motivo agora e um so (campo motivo)")
+    motivo = dados.get("motivo") or ""
+    if motivo and motivo not in MOTIVOS:
+        raise ValueError("motivo invalido")
     linha["cena"] = cena
 
     if cena == "sem_display":
-        if dados.get("legivel") == 1 or leitura or any(marcados.values()):
+        if dados.get("legivel") == 1 or leitura or motivo:
             raise ValueError("sem display: legivel e Nao, sem leitura e sem motivo")
         linha["legivel"] = 0
         return linha
@@ -242,16 +292,15 @@ def montar_linha(nome, conjunto, dados):
     if legivel == 1:
         if not re.fullmatch(r"[0-9]{1,%d}" % MAX_DIGITOS, leitura):
             raise ValueError("leitura obrigatoria quando legivel: so digitos, 1 a %d" % MAX_DIGITOS)
-        if any(marcados.values()):
+        if motivo:
             raise ValueError("motivo so quando a leitura nao e legivel")
         linha["leitura"] = leitura
-        linha.update({"motivo_" + m: 0 for m in MOTIVOS})
     else:
         if leitura:
             raise ValueError("leitura so quando legivel")
-        if not any(marcados.values()):
-            raise ValueError("marque ao menos um motivo")
-        linha.update({"motivo_" + m: v for m, v in marcados.items()})
+        if not motivo:
+            raise ValueError("escolha o motivo principal")
+        linha["motivo"] = motivo
     return linha
 
 
@@ -262,7 +311,7 @@ def rotulo_para_pagina(linha):
     return {"cena": linha["cena"] or None,
             "legivel": int(linha["legivel"]) if linha["legivel"] in ("0", "1") else None,
             "leitura": linha["leitura"],
-            "motivos": {m: linha["motivo_" + m] == "1" for m in MOTIVOS},
+            "motivo": linha["motivo"] or None,
             "quadro": linha["quadro"] or None,
             "pulada": linha["pulada"] == "1",
             "segundos": float(linha["segundos_na_foto"] or 0),
@@ -274,7 +323,7 @@ class Servidor(ThreadingMixIn, HTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "Rotulador/2.0"
+    server_version = "Rotulador/2.1"
 
     def log_message(self, *args):
         pass  # sem log por requisicao; o terminal fica limpo para quem nao e tecnico
@@ -328,9 +377,10 @@ class Handler(BaseHTTPRequestHandler):
             if url.path.startswith("/img/"):
                 return self.servir_imagem(unquote(url.path[len("/img/"):]))
             if url.path == "/api/config":
-                return self.json({"conjuntos": conjuntos_disponiveis(), "pronto": bool(ORDEM)})
+                return self.json({"conjuntos": conjuntos_disponiveis(), "pronto": bool(ORDEM),
+                                  "faixa_digitos": list(FAIXA_DIGITOS)})
             if url.path == "/api/estado":
-                return self.json(estado(*self.nome_e_conjunto(q)))
+                return self.json(estado_inicio(*self.nome_e_conjunto(q)))
             if url.path == "/api/proxima":
                 nome, conjunto = self.nome_e_conjunto(q)
                 arquivo = proxima(nome, conjunto)
@@ -369,12 +419,14 @@ class Handler(BaseHTTPRequestHandler):
             nome, conjunto = self.nome_e_conjunto(lambda k: dados.get(k, ""))
             if url.path == "/api/sessao":
                 with TRAVA:
+                    conferir_esquema(nome, conjunto)
                     if not os.path.exists(arquivo_csv(nome, conjunto)):
                         gravar_rotulos(nome, conjunto, {})
                 return self.json(estado(nome, conjunto))
             if url.path == "/api/rotulo":
                 linha = montar_linha(nome, conjunto, dados)
                 with TRAVA:
+                    conferir_esquema(nome, conjunto)
                     rotulos = ler_rotulos(nome, conjunto)
                     conferir_versao(rotulos.get(linha["nome_arquivo"]), dados)
                     rotulos[linha["nome_arquivo"]] = linha
@@ -382,6 +434,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({"ok": True, "versao": linha["gravado_em"], **estado(nome, conjunto)})
         except Conflito as e:
             return self.json({"erro": str(e), "conflito": True}, 409)
+        except EsquemaAntigo as e:
+            return self.json({"erro": str(e), "esquema_antigo": True}, 409)
         except ValueError as e:
             return self.erro(400, str(e))
         except OSError:

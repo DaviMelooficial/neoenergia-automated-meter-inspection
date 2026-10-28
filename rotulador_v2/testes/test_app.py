@@ -64,27 +64,38 @@ class TestValidacao(Base):
             self.linha(cena="digital", quadro="certo", legivel=1, leitura="12a4")
         l = self.linha(cena="digital", quadro="certo", legivel=1, leitura=LEITURA_A)
         self.assertEqual(l["leitura"], LEITURA_A)  # zeros a esquerda preservados
-        self.assertEqual(l["motivo_reflexo"], 0)
+        self.assertEqual((l["motivo"], l["esquema"]), ("", "v2.1"))
 
-    def test_motivo_so_se_ilegivel(self):
+    def test_leitura_fora_da_faixa_e_aceita(self):
+        # A faixa so gera aviso na pagina; o servidor grava (a pessoa confirmou com o segundo Enter).
+        longa = "1" * (self.app.FAIXA_DIGITOS[1] + 1)
+        self.assertEqual(self.linha(cena="digital", quadro="certo", legivel=1, leitura=longa)["leitura"], longa)
+        with self.assertRaises(ValueError):  # o limite duro continua MAX_DIGITOS
+            self.linha(cena="digital", quadro="certo", legivel=1, leitura="1" * (self.app.MAX_DIGITOS + 1))
+
+    def test_motivo_principal_unico_so_se_ilegivel(self):
         with self.assertRaises(ValueError):
-            self.linha(cena="digital", quadro="certo", legivel=1, leitura=LEITURA_A, motivos={"reflexo": 1})
+            self.linha(cena="digital", quadro="certo", legivel=1, leitura=LEITURA_A, motivo="reflexo")
         with self.assertRaises(ValueError):  # ilegivel sem motivo
             self.linha(cena="digital", quadro="errado", legivel=0)
         with self.assertRaises(ValueError):  # ilegivel com leitura
-            self.linha(cena="digital", quadro="errado", legivel=0, leitura=LEITURA_A, motivos={"foco": 1})
-        with self.assertRaises(ValueError):
-            self.linha(cena="digital", quadro="errado", legivel=0, motivos={"inventado": 1})
-        l = self.linha(cena="eletromecanico", quadro="errado", legivel=0, motivos={"foco": 1, "outro": 1})
-        self.assertEqual((l["motivo_foco"], l["motivo_outro"], l["motivo_reflexo"], l["leitura"]), (1, 1, 0, ""))
+            self.linha(cena="digital", quadro="errado", legivel=0, leitura=LEITURA_A, motivo="foco")
+        for invalido in ("inventado", "enquadramento", ["foco", "outro"]):  # enquadramento virou outro
+            with self.assertRaises(ValueError):
+                self.linha(cena="digital", quadro="errado", legivel=0, motivo=invalido)
+        with self.assertRaises(ValueError):  # formato da v2.0 (varios motivos) recusado
+            self.linha(cena="digital", quadro="errado", legivel=0, motivos={"foco": 1})
+        l = self.linha(cena="eletromecanico", quadro="errado", legivel=0, motivo="obstrucao")
+        self.assertEqual((l["motivo"], l["leitura"]), ("obstrucao", ""))
+        self.assertFalse([c for c in l if c.startswith("motivo_")])
 
     def test_sem_display_legivel_nao_automatico(self):
         l = self.linha(cena="sem_display")
-        self.assertEqual((l["legivel"], l["leitura"], l["quadro"], l["motivo_foco"]), (0, "", "", ""))
+        self.assertEqual((l["legivel"], l["leitura"], l["quadro"], l["motivo"]), (0, "", "", ""))
         with self.assertRaises(ValueError):
             self.linha(cena="sem_display", legivel=1)
         with self.assertRaises(ValueError):
-            self.linha(cena="sem_display", motivos={"reflexo": 1})
+            self.linha(cena="sem_display", motivo="reflexo")
 
     def test_quadro_depende_da_caixa(self):
         with self.assertRaises(ValueError):  # foto com caixa: certo/errado obrigatorio
@@ -182,6 +193,7 @@ class TestServidor(Base):
     def test_fluxo_gravacao_e_retomada(self):
         cfg = json.loads(self.get("/api/config"))
         self.assertEqual([(c["id"], c["total"]) for c in cfg["conjuntos"]], [("piloto", 3), ("principal", 1)])
+        self.assertEqual(cfg["faixa_digitos"], list(self.app.FAIXA_DIGITOS))
         self.assertEqual(self.post("/api/sessao", {"nome": "Ana Teste", "conjunto": "piloto"})[0], 200)
         p = json.loads(self.get("/api/proxima?nome=ana_teste&conjunto=piloto"))
         self.assertEqual((p["arquivo"], p["caixa"]), (foto(1), [10, 20, 110, 60]))
@@ -204,13 +216,16 @@ class TestServidor(Base):
         self.assertEqual(r["rotulo"]["leitura"], LEITURA_A)
         st, _ = self.post("/api/rotulo", {"nome": "Ana Teste", "conjunto": "piloto", "arquivo": foto(1),
                                           "cena": "digital", "quadro": "errado", "legivel": 0,
-                                          "motivos": {"reflexo": 1}, "versao": r["rotulo"]["versao"]})
+                                          "motivo": "reflexo", "versao": r["rotulo"]["versao"]})
         self.assertEqual(st, 200)
+        r = json.loads(self.get("/api/rotulo?nome=ana_teste&conjunto=piloto&arquivo=" + foto(1)))
+        self.assertEqual((r["rotulo"]["motivo"], r["rotulo"]["leitura"]), ("reflexo", ""))
         with open(self.tmp / "rotulos_v2" / "ana_teste" / "piloto.csv", encoding="utf-8") as f:
             linhas = list(csv.DictReader(f))
         self.assertEqual([l["nome_arquivo"] for l in linhas], [foto(1), foto(2)])
         self.assertEqual(list(linhas[0]), self.app.COLUNAS)
-        self.assertEqual((linhas[0]["legivel"], linhas[0]["leitura"], linhas[0]["motivo_reflexo"]), ("0", "", "1"))
+        self.assertEqual((linhas[0]["legivel"], linhas[0]["leitura"], linhas[0]["motivo"], linhas[0]["esquema"]),
+                         ("0", "", "reflexo", "v2.1"))
         self.assertEqual(linhas[1]["pulada"], "1")
         self.assertFalse((self.tmp / "rotulos_v2" / "ana_teste" / "principal.csv").exists())
 
@@ -221,11 +236,54 @@ class TestServidor(Base):
         # outra aba recebeu a mesma foto como nova (versao null) e salva outra leitura
         st, r = self.post("/api/rotulo", dict(corpo, leitura=LEITURA_B))
         self.assertEqual((st, r.get("conflito")), (409, True))
+        self.assertIn(foto(1), r["erro"])  # o alerta nomeia a foto
         gravado = json.loads(self.get("/api/rotulo?nome=ana&conjunto=piloto&arquivo=" + foto(1)))["rotulo"]
         self.assertEqual(gravado["leitura"], LEITURA_A)
         # com a versao certa (correcao pela mesma aba) grava
         st, _ = self.post("/api/rotulo", dict(corpo, leitura=LEITURA_B, versao=gravado["versao"]))
         self.assertEqual(st, 200)
+
+    def csv_v20(self, nome, linhas):
+        """CSV no cabecalho da v2.0 (seis motivo_*), como os do piloto ja entregues."""
+        pasta = self.tmp / "rotulos_v2" / nome
+        pasta.mkdir(parents=True)
+        cab = ("nome_arquivo,lote,conjunto,rotulador,cena,legivel,leitura,motivo_reflexo,motivo_foco,"
+               "motivo_obstrucao,motivo_enquadramento,motivo_display_apagado,motivo_outro,quadro,pulada,"
+               "segundos_na_foto,gravado_em\r\n")
+        caminho = pasta / "piloto.csv"
+        caminho.write_bytes((cab + "".join(l + "\r\n" for l in linhas)).encode("utf-8"))
+        return caminho
+
+    def test_csv_v20_com_rotulos_e_recusado_sem_mexer_no_arquivo(self):
+        caminho = self.csv_v20("velho", [foto(1) + ",111111,piloto,velho,digital,0,,1,1,0,0,0,0,certo,0,3.1,"
+                                         "2026-10-01T10:00:00.000"])
+        antes = caminho.read_bytes()
+        estado = json.loads(self.get("/api/estado?nome=velho&conjunto=piloto"))
+        self.assertEqual((estado["feitas"], estado["esquema_antigo"]), (1, True))
+        st, r = self.post("/api/sessao", {"nome": "velho", "conjunto": "piloto"})
+        self.assertEqual((st, r.get("esquema_antigo")), (409, True))
+        self.assertIn("versao anterior", r["erro"])
+        st, r = self.post("/api/rotulo", {"nome": "velho", "conjunto": "piloto", "arquivo": foto(2),
+                                          "cena": "sem_display"})
+        self.assertEqual((st, r.get("esquema_antigo")), (409, True))
+        self.assertEqual(caminho.read_bytes(), antes)
+        self.assertEqual([p.name for p in caminho.parent.iterdir()], ["piloto.csv"])  # nada de tmp
+        # outro conjunto do mesmo nome segue normal, no esquema novo
+        self.assertEqual(self.post("/api/sessao", {"nome": "velho", "conjunto": "principal"})[0], 200)
+        self.assertFalse(json.loads(self.get("/api/estado?nome=velho&conjunto=principal"))["esquema_antigo"])
+
+    def test_csv_v20_so_com_cabecalho_ganha_o_cabecalho_novo(self):
+        caminho = self.csv_v20("vazio", [])
+        self.assertFalse(json.loads(self.get("/api/estado?nome=vazio&conjunto=piloto"))["esquema_antigo"])
+        self.assertEqual(self.post("/api/sessao", {"nome": "vazio", "conjunto": "piloto"})[0], 200)
+        st, _ = self.post("/api/rotulo", {"nome": "vazio", "conjunto": "piloto", "arquivo": foto(1),
+                                          "cena": "sem_display"})
+        self.assertEqual(st, 200)
+        with open(caminho, encoding="utf-8", newline="") as f:
+            leitor = csv.DictReader(f)
+            linhas = list(leitor)
+        self.assertEqual(leitor.fieldnames, self.app.COLUNAS)
+        self.assertEqual([(l["nome_arquivo"], l["cena"], l["esquema"]) for l in linhas], [(foto(1), "sem_display", "v2.1")])
 
     def test_host_estranho_recusado(self):
         with self.assertRaises(urllib.error.HTTPError) as e:

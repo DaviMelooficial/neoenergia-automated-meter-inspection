@@ -161,6 +161,24 @@ class TestSorteio(unittest.TestCase):
         self.assertEqual(P.categoria("digital"), "comum")
 
 
+class TestFaixaDigitos(unittest.TestCase):
+    def test_percentis_do_tamanho_sem_zeros_a_esquerda(self):
+        # Valores inventados: 100 leituras, 1 com 1 digito, 97 com 5, 2 com 9; mais 1 nao numerica.
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            for lote, valores in (("111111", ["7"] + ["12345"] * 50), ("222222", ["00023456"] * 47 + ["123456789"] * 2 + ["x1"])):
+                pasta = base / ("PSP_EXTRATLEITIMPL_%s_0001" % lote)
+                pasta.mkdir()
+                with open(pasta / "BaseExtracao_x.csv", "w", encoding="latin-1", newline="") as f:
+                    f.write("Numero do medidor;Posicao do medidor lida;Nota de Leitura Atual;Foto do medidor\n")
+                    for i, v in enumerate(valores):
+                        f.write("%d;%s;Atual;f%d.jpg\n" % (i, v, i))
+            p1, p99, n, contagem, fora = P.faixa_digitos(base)
+        self.assertEqual((n, fora), (100, 1))
+        self.assertEqual(contagem, Counter({5: 97, 9: 2, 1: 1}))
+        self.assertEqual((p1, p99), (1, 9))  # rank mais proximo: 1o e 99o de 100
+
+
 class TestEmpacotar(unittest.TestCase):
     """O pacote so leva o app, as fotos do conjunto e um manifesto sem previsao nem leitura."""
 

@@ -1,4 +1,4 @@
-# Rotulador de medidores (esquema v2)
+# Rotulador de medidores (esquema v2.1)
 
 App local para rotular fotos de medidor. Roda no seu computador, sem internet e sem instalar nada além do Python.
 
@@ -16,19 +16,21 @@ Sem Python? Instale em <https://www.python.org/downloads/> (no Windows, marque *
 ## 2. Rotular
 
 1. Digite seu nome (sempre o mesmo, para continuar de onde parou), escolha o **conjunto** (Piloto ou Principal, quando houver os dois) e quantas fotos quer fazer agora.
-2. Para cada foto, siga a ordem da tela: **cena** → **quadro amarelo** → **legível?** → **leitura** (se Sim) ou **motivos** (se Não) → `Enter`.
+2. Para cada foto, siga a ordem da tela: **cena** → **quadro amarelo** → **legível?** → **leitura** (se Sim) ou **motivo principal** (se Não) → `Enter`.
 3. Tudo é salvo a cada foto. Pode fechar e voltar outro dia: o app continua de onde parou, e cada conjunto tem o próprio progresso.
 4. **Nunca abra e salve os CSVs de `rotulos_v2/` pelo Excel:** ele apaga os zeros à esquerda das leituras. E com o app aberto, nem abra: o Excel trava o arquivo e o app não consegue salvar.
-5. **Use uma aba só.** Se abrir o rotulador em duas abas com o mesmo nome, a segunda a salvar uma foto recebe um aviso e o rótulo já gravado é mantido.
+5. **Use uma aba só.** Se abrir o rotulador em duas abas com o mesmo nome, a segunda a salvar uma foto recebe um aviso (com o nome da foto) e o rótulo já gravado é mantido.
+6. **Voltar não perde nada:** se você voltar para corrigir a anterior no meio de uma foto nova, o que já marcou ou digitou nela volta preenchido quando chegar de novo a ela.
+7. **Versão anterior:** se você já rotulou um conjunto com a versão anterior do rotulador (vários motivos por foto), esta versão não continua nem mexe naquele arquivo e avisa na tela inicial. Use outro nome ou fale com o Davi.
 
 | tecla | o quê |
 |---|---|
-| `1` `2` `3` | cena: digital · eletromecânico · sem display (antes de marcar Legível; depois, clique no botão) |
+| `1` `2` `3` | cena: digital · eletromecânico · sem display (antes de marcar Legível ou enquanto a cena não é digital/eletromecânico; depois, clique no botão) |
 | `A` / `D` | quadro amarelo: certo / errado |
 | `S` | legível: sim (o campo de leitura abre e recebe o cursor) |
 | números | a leitura (com Legível = Sim, os números sempre vão para a leitura, mesmo com o cursor fora do campo) |
-| `N` | legível: não (os motivos aparecem) |
-| `Q` `W` `E` `R` `T` `Y` | motivos (liga/desliga): reflexo · foco · obstrução/tampa · enquadramento · display apagado · outro |
+| `N` | legível: não (o motivo aparece) |
+| `Q` `W` `E` `R` `T` | motivo principal (um só; outra tecla troca): reflexo · foco · obstrução/tampa · display apagado · outro |
 | `Enter` | salvar e ir para a próxima (funciona também dentro do campo) |
 | `Esc` | sair do campo de leitura (para usar `A` `D` `N` `X`) |
 | `Backspace` (Mac: `delete`) | voltar e corrigir a anterior; com Legível = Sim, apaga dígito da leitura (use o botão Voltar) |
@@ -45,7 +47,9 @@ Com o cursor no campo de leitura, só números, Backspace, `Enter` e `Esc` funci
 
 - **Digital:** medidor eletrônico, a leitura aparece num display LCD/LED com números de sete segmentos.
 - **Eletromecânico:** roletes numerados que giram (ciclométrico) ou relógios de ponteiro; costuma ter um disco metálico.
-- **Sem display:** a foto não mostra o visor do medidor: fachada, portão, caixa fechada, padrão de entrada, algo que não é medidor, foto preta ou totalmente borrada. **Legível fica Não automaticamente** e não há quadro nem motivo.
+- **Sem display:** **só** quando **nenhum** visor de medidor aparece na foto: fachada, portão, poste, caixa fechada, padrão de entrada, algo que não é medidor, foto toda preta. **Legível fica Não automaticamente** e não há quadro nem motivo.
+
+**Visor presente mas apagado, coberto, borrado, escuro ou com reflexo não é "sem display":** escolha Digital ou Eletromecânico, marque Legível **Não** e o motivo principal. No piloto, quase todas as discordâncias de cena foram esse caso.
 
 **2. Quadro amarelo** (só digital e eletromecânico). O app desenha sobre a foto o retângulo que um detector automático achou. Ele **não** diz nada sobre a leitura; você julga se ele está no lugar certo.
 
@@ -53,7 +57,7 @@ Com o cursor no campo de leitura, só números, Backspace, `Enter` e `Esc` funci
 - **Errado:** falta algum dígito da leitura dentro do quadro, ou o quadro está em outra coisa (número de série, tensão, etiqueta, a outra linha do display).
 - **Sem quadro:** o detector não achou nada nesta foto. O app marca sozinho; não há o que escolher. (Se não estiver vendo o quadro, aperte `O`: ele pode estar oculto.)
 
-**3. Leitura legível:** **Sim** só se você consegue confirmar **todos** os dígitos da leitura. Se falta algum ou há dúvida em algum, **Não**.
+**3. Leitura legível:** **Sim** só se você lê **todos** os dígitos da parte inteira **sem chutar nenhum**. Se falta algum ou há dúvida em **qualquer** dígito, mesmo com os outros nítidos, **Não** (e o motivo principal). Rolete na virada entre dois números não é dúvida: vale o que já passou (veja 4a).
 
 **4a. Leitura que você vê** (obrigatória quando legível). Digite o que o display mostra, só os dígitos da **parte inteira**, **com os zeros à esquerda** como aparecem. Exemplos (números inventados):
 
@@ -65,16 +69,17 @@ Com o cursor no campo de leitura, só números, Backspace, `Enter` e `Esc` funci
 | roletes `0 5 8 1 3 [entre 9 e 0]` | `058139` (entre 9 e 0, vale o 9) |
 | `03 012345` (código + leitura) | `012345` (só a leitura de consumo) |
 
-Rolete a meio caminho entre dois números: digite o que **já passou** (o menor; entre 9 e 0 é o 9). Isso conta como legível se você tem certeza de qual é o par. É a regra usual de leitura de ciclômetro e não depende do que o leiturista anotou.
+Rolete a meio caminho entre dois números: digite o que **já passou** (o menor; entre 9 e 0 é o 9). Isso conta como legível se você tem certeza de qual é o par. É a regra usual de leitura de ciclômetro e não depende do que o leiturista anotou. A tela mostra essa regra embaixo do Legível.
 
-**4b. Motivo** (obrigatório quando não legível e há display; marque todos que atrapalham):
+Ao lado do campo aparece quantos dígitos você digitou (e quantos sem os zeros à esquerda). Se o tamanho foge do comum nas leituras deste trabalho, o app avisa antes de salvar: confira se não digitou o número de série ou outro código; se estiver certo, aperte `Enter` de novo e ele salva.
 
-- **Reflexo:** brilho de luz ou do flash sobre o vidro cobrindo dígitos.
-- **Foco:** foto tremida ou desfocada, dígitos borrados.
-- **Obstrução/tampa:** vidro ou tampa suja, embaçada, riscada, opaca, ou objeto na frente (fio, lacre, dedo).
-- **Enquadramento:** display cortado pela borda, medidor muito longe/pequeno ou foto muito torta.
-- **Display apagado:** display digital sem nada aceso ou desligado.
-- **Outro:** nenhum dos acima (ex.: resolução baixa demais para separar os dígitos).
+**4b. Motivo principal** (obrigatório quando não legível e há display; escolha **um**, o que mais atrapalha a leitura):
+
+- **Reflexo** (`Q`): brilho de luz ou do flash sobre o vidro cobrindo dígitos.
+- **Foco** (`W`): foto tremida ou desfocada, dígitos borrados.
+- **Obstrução/tampa** (`E`): vidro ou tampa suja, embaçada, riscada, opaca, ou objeto na frente (fio, lacre, dedo).
+- **Display apagado** (`R`): display digital sem nada aceso ou desligado.
+- **Outro** (`T`): nenhum dos acima: display cortado pela borda, medidor muito longe ou pequeno, foto muito torta, resolução baixa demais para separar os dígitos.
 
 Em dúvida, escolha o que melhor descreve a foto e siga. Use `X` só se a foto não abrir ou for impossível decidir.
 

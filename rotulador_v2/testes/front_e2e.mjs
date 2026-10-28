@@ -4,16 +4,21 @@
 //   node rotulador_v2/testes/front_e2e.mjs                               (Node 22+)
 //
 // Precisa de python3 e do Google Chrome (outro caminho: CHROME=/caminho/do/chrome). Monta um app
-// numa pasta temporaria com 3 fotos sinteticas (PNG cinza gerado aqui; nenhum dado do cliente),
+// numa pasta temporaria com 5 fotos sinteticas (PNG cinza gerado aqui; nenhum dado do cliente),
 // sobe o rotulador.py, dirige a pagina e confere o CSV gravado. Sai com codigo 1 se algo falhar.
 //
 // Cenarios:
 //   1. Leitura com o foco fora do campo (bloqueante do gate): 1, S, "0031", clique em "Certo",
 //      "597" -> a leitura fica 0031597 e a cena continua digital. Letras no campo nao fazem nada.
 //      (Leituras de teste inventadas, com 7 digitos, conferidas contra as reais: nao colidem.)
-//   2. Correcao via Voltar: volta a foto legivel, o cursor ja esta no fim da leitura, Esc tira o
-//      foco, um digito volta para o campo (nao troca a cena), Enter regrava sem duplicar.
-//   3. Foto sem caixa: sem_quadro automatico; X dentro do campo nao pula.
+//   2. N antes da cena (foto sem caixa): 2 ainda escolhe a cena; Q e depois W deixam um motivo so
+//      (radio), sem_quadro automatico.
+//   3. Voltar numa foto nova ja preenchida: corrige a foto 1 (cursor no fim da leitura, digito fora
+//      do campo nao troca a cena, Enter regrava sem duplicar) e, ao chegar de novo na foto nova, o
+//      que estava marcado e digitado volta.
+//   4. Aviso de tamanho: 12 digitos -> o primeiro Enter so avisa (contagem e aviso na tela), o
+//      segundo salva. X dentro do campo nao pula.
+//   5. Sem display: 3, Enter.
 
 import { spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, copyFileSync, rmSync } from "node:fs";
@@ -58,9 +63,9 @@ const pasta = mkdtempSync(join(tmpdir(), "rotulador_front_"));
 for (const n of ["rotulador.py", "pagina.html"]) copyFileSync(join(APP, n), join(pasta, n));
 mkdirSync(join(pasta, "imagens"));
 const imagem = png(360, 480);
-const caixas = {1: [100, 200, 260, 240], 2: null, 3: [50, 60, 150, 90]};
+const caixas = {1: [100, 200, 260, 240], 2: null, 3: [50, 60, 150, 90], 4: [40, 40, 200, 90], 5: null};
 let manifesto = "arquivo,conjunto,ordem,x0,y0,x1,y1\n";
-for (const i of [1, 2, 3]) {
+for (const i of [1, 2, 3, 4, 5]) {
   writeFileSync(join(pasta, "imagens", foto(i)), imagem);
   manifesto += `${foto(i)},piloto,${i},${caixas[i] ? caixas[i].join(",") : ",,,"}\n`;
 }
@@ -118,13 +123,15 @@ try {
     }
     await dorme(150);
   }
-  const atual = () => ev(`JSON.stringify({arquivo: st.atual.arquivo, cena: st.atual.cena, legivel: st.atual.legivel, leitura: st.atual.leitura, quadro: st.atual.quadro, foco: document.activeElement.id, pos: st.pos})`).then(JSON.parse);
+  const atual = () => ev(`JSON.stringify({arquivo: st.atual.arquivo, cena: st.atual.cena, legivel: st.atual.legivel, leitura: st.atual.leitura, quadro: st.atual.quadro, motivo: st.atual.motivo, foco: document.activeElement.id, pos: st.pos})`).then(JSON.parse);
+  const texto = (sel) => ev(`document.querySelector('${sel}').textContent`);
+  const visivel = (sel) => ev(`getComputedStyle(document.querySelector('${sel}')).display !== 'none'`);
 
   await cdp("Emulation.setDeviceMetricsOverride", {width: 1400, height: 900, deviceScaleFactor: 1, mobile: false});
   await cdp("Page.navigate", {url: `http://127.0.0.1:${PORTA_APP}/`});
   await dorme(1000);
   await ev(`(() => { document.querySelector('#nome').value = 'front';
-    document.querySelector('#quantidade').value = '3'; document.querySelector('#form-inicio').requestSubmit(); })()`);
+    document.querySelector('#quantidade').value = '5'; document.querySelector('#form-inicio').requestSubmit(); })()`);
   await dorme(800);
 
   // ---- cenario 1 ----
@@ -151,15 +158,25 @@ try {
   await tecla("Enter");
   await dorme(400);
 
-  // ---- foto 2, sem caixa: ilegivel ----
+  // ---- cenario 2: N antes da cena, motivo unico ----
   a = await atual();
   confere("foto 2 aberta", a.arquivo, foto(2));
-  await teclas("1nq");
+  await teclas("n2");
+  a = await atual();
+  confere("N antes da cena nao trava o 2", [a.cena, a.legivel, a.quadro], ["eletromecanico", 0, "sem_quadro"]);
+  await teclas("qw");
+  a = await atual();
+  confere("Q depois W: um motivo so", [a.motivo, await ev(`document.querySelectorAll('.op.mot.sel').length`)], ["foco", 1]);
+  await tecla("w");
+  confere("a mesma tecla nao desmarca", (await atual()).motivo, "foco");
   await tecla("Enter");
   await dorme(400);
 
-  // ---- cenario 2: Voltar ate a foto 1 ----
+  // ---- cenario 3: Voltar numa foto nova preenchida ----
   confere("foto 3 aberta", (await atual()).arquivo, foto(3));
+  await teclas("1as");
+  await teclas("0864");
+  confere("contagem de digitos", await texto("#contagem"), "4 dígitos (3 sem os zeros à esquerda)");
   await clicar("#b-voltar");
   await dorme(300);
   await clicar("#b-voltar");
@@ -174,25 +191,49 @@ try {
   await tecla("Enter");  // regrava a 1 e abre a 2 em correcao
   await dorme(400);
   a = await atual();
-  confere("depois da 1, a correcao segue para a 2", [a.arquivo, a.pos, a.quadro], [foto(2), 1, "sem_quadro"]);
+  confere("depois da 1, a correcao segue para a 2", [a.arquivo, a.pos, a.quadro, a.motivo], [foto(2), 1, "sem_quadro", "foco"]);
+  await tecla("Enter");
+  await dorme(400);
+  a = await atual();
+  confere("de volta a foto nova, o rascunho volta", [a.arquivo, a.pos, a.cena, a.quadro, a.legivel, a.leitura, a.foco],
+          [foto(3), null, "digital", "certo", 1, "0864", "leitura"]);
+  await teclas("203");
   await tecla("Enter");
   await dorme(400);
 
-  // ---- cenario 3: X dentro do campo nao pula ----
-  confere("de volta a foto nova", (await atual()).arquivo, foto(3));
+  // ---- cenario 4: aviso de tamanho e X no campo ----
+  confere("foto 4 aberta", (await atual()).arquivo, foto(4));
   await teclas("1as");
-  await teclas("0864203x");
+  await teclas("123456789012x");
   a = await atual();
-  confere("X no campo nao pula", [a.arquivo, a.leitura], [foto(3), "0864203"]);
+  confere("X no campo nao pula", [a.arquivo, a.leitura], [foto(4), "123456789012"]);
+  confere("contagem com 12", await texto("#contagem"), "12 dígitos");
+  confere("sem aviso antes do Enter", await visivel("#aviso-tamanho"), false);
+  await tecla("Enter");
+  await dorme(300);
+  a = await atual();
+  confere("primeiro Enter so avisa", [a.arquivo, await visivel("#aviso-tamanho")], [foto(4), true]);
+  await tecla("Backspace");
+  confere("editar a leitura tira o aviso", await visivel("#aviso-tamanho"), false);
+  await teclas("2");
+  await tecla("Enter");
+  await dorme(400);
+  confere("segundo Enter com a mesma leitura salva", (await atual()).arquivo, foto(5));
+
+  // ---- cenario 5: sem display ----
+  await teclas("3");
   await tecla("Enter");
   await dorme(500);
   confere("tela final", await ev(`document.querySelector('.tela.ativa').id`), "tela-fim");
 
   const csv = lerCsv();
-  confere("CSV: uma linha por foto, na ordem", csv.map((r) => r.nome_arquivo), [foto(1), foto(2), foto(3)]);
-  confere("CSV foto 1", [csv[0].cena, csv[0].legivel, csv[0].leitura, csv[0].quadro], ["digital", "1", "0031598", "certo"]);
-  confere("CSV foto 2", [csv[1].cena, csv[1].legivel, csv[1].motivo_reflexo, csv[1].quadro], ["digital", "0", "1", "sem_quadro"]);
+  confere("CSV: uma linha por foto, na ordem", csv.map((r) => r.nome_arquivo), [1, 2, 3, 4, 5].map(foto));
+  confere("CSV sem motivo_*, com motivo e esquema", Object.keys(csv[0]).filter((c) => c.startsWith("motivo")).concat([csv[0].esquema]), ["motivo", "v2.1"]);
+  confere("CSV foto 1", [csv[0].cena, csv[0].legivel, csv[0].leitura, csv[0].quadro, csv[0].motivo], ["digital", "1", "0031598", "certo", ""]);
+  confere("CSV foto 2", [csv[1].cena, csv[1].legivel, csv[1].motivo, csv[1].quadro], ["eletromecanico", "0", "foco", "sem_quadro"]);
   confere("CSV foto 3", [csv[2].leitura, csv[2].quadro, csv[2].pulada], ["0864203", "certo", "0"]);
+  confere("CSV foto 4", [csv[3].leitura, csv[3].pulada], ["123456789012", "0"]);
+  confere("CSV foto 5", [csv[4].cena, csv[4].legivel, csv[4].motivo, csv[4].quadro], ["sem_display", "0", "", ""]);
   ws.close();
 } catch (e) {
   falhas++;

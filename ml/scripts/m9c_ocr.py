@@ -330,7 +330,7 @@ def familia(p: dict) -> str:
 
 def descrever(p: dict) -> str:
     partes = [f"loc={p['loc']}", f"motor={p['motor']}"]
-    partes += [f"{k}={v}" for k, v in sorted(p.get("opc", {}).items())]
+    partes += [f"{k}={v}" for k, v in sorted(p.get("opc", {}).items()) if k != "tessdata"]
     if p.get("pre"):
         padrao = pre.Config()
         cfg = pre.Config.da_chave(p["pre"])
@@ -348,7 +348,11 @@ def rodar_pipeline(p: dict, rgb: np.ndarray, loc: dict | None,
             return om.leitura(_achados_de(loc[motor]["achados"])), loc[motor]["seg"], True
         if motor == "vlm":
             t0 = time.perf_counter()
-            texto = om.leitura(_motor("vlm", modelo=opc["modelo"]).achados(rgb))
+            img = rgb
+            if opc.get("ampliar"):
+                img = cv2.resize(rgb, None, fx=opc["ampliar"], fy=opc["ampliar"],
+                                 interpolation=cv2.INTER_CUBIC)
+            texto = om.leitura(_motor("vlm", modelo=opc["modelo"]).achados(img))
             return texto, time.perf_counter() - t0, True
         raise ValueError(f"motor sem modo foto inteira: {motor}")
 
@@ -627,16 +631,17 @@ def dev_motores(args) -> None:
     _mostrar(_tabela_busca(args, dev), 40)
 
 
-def pipelines_vlm(variantes=("foto", "rapid")) -> list[dict]:
+def pipelines_vlm() -> list[dict]:
+    """Variantes de imagem (o prompt e fixo): foto inteira 1x e 2x (o qwen2.5-VL corta a imagem
+    em blocos de 14 px; a 1x o display tem ~4 blocos de altura), recorte justo do detector
+    ampliado 3x e recorte com contexto (margem de 60%) ampliado 2x. Sempre em cor."""
     ps = []
     for modelo in VLMS:
-        for v in variantes:
-            if v == "foto":
-                ps.append({"loc": "foto", "motor": "vlm", "pre": "", "opc": {"modelo": modelo}})
-            else:
-                # recorte em cor ampliado 3x: o VLM recebe RGB, nao o binarizado
-                ps.append({"loc": v, "motor": "vlm", "pre": "", "opc": {"modelo": modelo,
-                                                                         "ampliar": 3}})
+        ps += [{"loc": "foto", "motor": "vlm", "pre": "", "opc": {"modelo": modelo}},
+               {"loc": "rapid", "motor": "vlm", "pre": "", "opc": {"modelo": modelo, "ampliar": 3}},
+               {"loc": "foto", "motor": "vlm", "pre": "", "opc": {"modelo": modelo, "ampliar": 2}},
+               {"loc": "rapid", "motor": "vlm", "pre": "",
+                "opc": {"modelo": modelo, "ampliar": 2, "margem": 0.6}}]
     return ps
 
 

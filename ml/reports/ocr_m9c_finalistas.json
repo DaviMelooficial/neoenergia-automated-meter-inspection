@@ -1,0 +1,117 @@
+{
+ "protocolo": "ml/reports/ocr_m9c_protocolo.md",
+ "semente": 2027,
+ "dev_n": 320,
+ "dev_sha256": "fea2dd0534fc0e5fef23c7b4338c2878e20009556592130a7292c1bbce7c3408",
+ "finalistas": [
+  {
+   "nome": "F1_tesseract",
+   "pipelines": [
+    {
+     "loc": "rapid",
+     "motor": "tesseract",
+     "pre": "canal=contraste|fator=0.5|interp=cubic|clahe=2.0|denoise=bilateral|nitidez=0.5|deskew=True|cisalhamento=0.1|binarizacao=nenhuma|janela=0.5|k=0.2|morfologia=nenhuma|kernel=0.04",
+     "opc": {
+      "lang": "eng",
+      "psm": 6,
+      "tessdata": "/Users/Davim/neoenergia-automated-meter-inspection/Base cliente/_m9c_ocr/tessdata"
+     }
+    }
+   ],
+   "descricao": [
+    "loc=rapid motor=tesseract lang=eng psm=6 pre[canal=contraste,fator=0.5,clahe=2.0,denoise=bilateral,nitidez=0.5,deskew=True,cisalhamento=0.1]"
+   ],
+   "dev_exato": 0.01875
+  },
+  {
+   "nome": "F2_ocr_neural",
+   "pipelines": [
+    {
+     "loc": "easy",
+     "motor": "rapid",
+     "pre": "",
+     "opc": {
+      "det": false
+     }
+    }
+   ],
+   "descricao": [
+    "loc=easy motor=rapid det=False"
+   ],
+   "dev_exato": 0.225
+  },
+  {
+   "nome": "F3_vlm",
+   "pipelines": [
+    {
+     "loc": "foto",
+     "motor": "vlm",
+     "pre": "",
+     "opc": {
+      "modelo": "qwen2.5vl:3b",
+      "ampliar": 2
+     }
+    }
+   ],
+   "descricao": [
+    "loc=foto motor=vlm ampliar=2 modelo=qwen2.5vl:3b"
+   ],
+   "dev_exato": 0.290625
+  },
+  {
+   "nome": "F4_votacao",
+   "pipelines": [
+    {
+     "loc": "foto",
+     "motor": "vlm",
+     "pre": "",
+     "opc": {
+      "modelo": "qwen2.5vl:3b",
+      "ampliar": 2
+     }
+    },
+    {
+     "loc": "easy",
+     "motor": "rapid",
+     "pre": "",
+     "opc": {
+      "det": false
+     }
+    },
+    {
+     "loc": "rapid",
+     "motor": "tesseract",
+     "pre": "canal=contraste|fator=0.5|interp=cubic|clahe=2.0|denoise=bilateral|nitidez=0.5|deskew=True|cisalhamento=0.1|binarizacao=nenhuma|janela=0.5|k=0.2|morfologia=nenhuma|kernel=0.04",
+     "opc": {
+      "lang": "eng",
+      "psm": 6,
+      "tessdata": "/Users/Davim/neoenergia-automated-meter-inspection/Base cliente/_m9c_ocr/tessdata"
+     }
+    }
+   ],
+   "descricao": [
+    "loc=foto motor=vlm ampliar=2 modelo=qwen2.5vl:3b",
+    "loc=easy motor=rapid det=False",
+    "loc=rapid motor=tesseract lang=eng psm=6 pre[canal=contraste,fator=0.5,clahe=2.0,denoise=bilateral,nitidez=0.5,deskew=True,cisalhamento=0.1]"
+   ],
+   "dev_exato": 0.315625
+  },
+  {
+   "nome": "F5_melhor_restante",
+   "pipelines": [
+    {
+     "loc": "easy",
+     "motor": "rapid",
+     "pre": "canal=cinza|fator=2.0|interp=cubic|clahe=0.0|denoise=gauss|nitidez=0.0|deskew=True|cisalhamento=0.0|binarizacao=nenhuma|janela=0.5|k=0.2|morfologia=nenhuma|kernel=0.04",
+     "opc": {
+      "det": false
+     }
+    }
+   ],
+   "descricao": [
+    "loc=easy motor=rapid det=False pre[fator=2.0,denoise=gauss,deskew=True]"
+   ],
+   "dev_exato": 0.221875
+  }
+ ]
+}

@@ -21,15 +21,18 @@ def foto(lote, i):
 
 
 def pool_ficticio():
-    """4 lotes de tamanhos diferentes; ~12% de cada lote no estrato de reforco."""
-    pool, reforco = {}, set()
+    """4 lotes de tamanhos diferentes; ~12% sem display e ~10% eletromecanico em cada lote."""
+    pool, categorias = {}, {}
     for lote, n in (("111111", 900), ("222222", 700), ("333333", 500), ("444444", 400)):
         for i in range(n):
             a = foto(lote, i)
             pool[a] = lote
-            if i % 8 == 0:
-                reforco.add(a)
-    return pool, reforco
+            categorias[a] = "sem_display" if i % 8 == 0 else ("eletromecanico" if i % 10 == 1 else "comum")
+    return pool, categorias
+
+
+PLANO = (("piloto", 200, (("sem_display", 0.25),)),
+         ("principal", 1000, (("sem_display", 0.25), ("eletromecanico", 0.10))))
 
 
 class TestPool(unittest.TestCase):
@@ -67,8 +70,8 @@ class TestPool(unittest.TestCase):
 
 class TestSorteio(unittest.TestCase):
     def setUp(self):
-        self.pool, self.reforco = pool_ficticio()
-        self.amostra = P.sortear(self.pool, self.reforco, (("piloto", 200), ("principal", 1000)), 0.25, 7)
+        self.pool, self.cat = pool_ficticio()
+        self.amostra = P.sortear(self.pool, self.cat, PLANO, 7)
 
     def conj(self, nome):
         return [r for r in self.amostra if r["conjunto"] == nome]
@@ -91,13 +94,23 @@ class TestSorteio(unittest.TestCase):
             for lote, k in por_lote.items():
                 self.assertLessEqual(abs(k - n * tamanho[lote] / len(self.pool)), 1)
 
-    def test_fracao_do_reforco_e_estrato_coerente(self):
-        for nome, n in (("piloto", 200), ("principal", 1000)):
-            linhas = self.conj(nome)
-            self.assertEqual(sum(r["estrato"] == "reforco" for r in linhas), round(n * 0.25))
-            for r in linhas:
-                self.assertEqual(r["estrato"] == "reforco", r["arquivo"] in self.reforco)
-                self.assertEqual(r["lote"], self.pool[r["arquivo"]])
+    def test_fracoes_dos_estratos(self):
+        piloto = Counter(r["estrato"] for r in self.conj("piloto"))
+        self.assertEqual(piloto, Counter({"sem_display": 50, "comum": 150}))
+        principal = Counter(r["estrato"] for r in self.conj("principal"))
+        self.assertEqual(principal, Counter({"sem_display": 250, "eletromecanico": 100, "comum": 650}))
+        for r in self.amostra:
+            self.assertEqual(r["categoria"], self.cat[r["arquivo"]])
+            self.assertEqual(r["lote"], self.pool[r["arquivo"]])
+            if r["conjunto"] == "piloto":  # no piloto o eletromecanico esta dentro do comum
+                self.assertEqual(r["estrato"], "sem_display" if r["categoria"] == "sem_display" else "comum")
+            else:
+                self.assertEqual(r["estrato"], r["categoria"])
+        # estrato de reforco proporcional ao lote dentro do conjunto
+        por_lote = Counter(r["lote"] for r in self.conj("principal") if r["estrato"] == "eletromecanico")
+        cota = Counter(r["lote"] for r in self.conj("principal"))
+        for lote, k in por_lote.items():
+            self.assertLessEqual(abs(k - 100 * cota[lote] / 1000), 1)
 
     def test_peso_e_inverso_da_inclusao(self):
         for nome in ("piloto", "principal"):
@@ -106,33 +119,46 @@ class TestSorteio(unittest.TestCase):
             self.assertAlmostEqual(sum(r["peso"] for r in linhas), len(self.pool), delta=0.01)
             for r in linhas:
                 self.assertAlmostEqual(r["peso"], r["n_celula_pool"] / r["n_celula_amostra"], places=5)
+                n_cat = sum(1 for a in self.pool if self.pool[a] == r["lote"] and self.cat[a] == r["categoria"])
+                self.assertEqual(r["n_categoria_pool"], n_cat)
 
     def test_ordem_e_permutacao(self):
         for nome, n in (("piloto", 200), ("principal", 1000)):
             self.assertEqual(sorted(r["ordem"] for r in self.conj(nome)), list(range(1, n + 1)))
 
     def test_semente_reproduz_e_muda(self):
-        de_novo = P.sortear(self.pool, self.reforco, (("piloto", 200), ("principal", 1000)), 0.25, 7)
-        self.assertEqual(de_novo, self.amostra)
-        outra = P.sortear(self.pool, self.reforco, (("piloto", 200), ("principal", 1000)), 0.25, 8)
+        self.assertEqual(P.sortear(self.pool, self.cat, PLANO, 7), self.amostra)
+        outra = P.sortear(self.pool, self.cat, PLANO, 8)
         self.assertNotEqual([r["arquivo"] for r in outra], [r["arquivo"] for r in self.amostra])
+
+    def test_mudar_o_principal_nao_muda_o_piloto(self):
+        so_sem_display = (PLANO[0], ("principal", 1000, (("sem_display", 0.25),)))
+        outra = P.sortear(self.pool, self.cat, so_sem_display, 7)
+        piloto = [(r["arquivo"], r["ordem"]) for r in self.amostra if r["conjunto"] == "piloto"]
+        self.assertEqual([(r["arquivo"], r["ordem"]) for r in outra if r["conjunto"] == "piloto"], piloto)
 
     def test_estrato_curto_e_completado_pelo_outro(self):
         pool = {foto("111111", i): "111111" for i in range(50)}
-        reforco = {foto("111111", 0)}
-        amostra = P.sortear(pool, reforco, (("piloto", 20),), 0.5, 1)
+        cat = {a: "comum" for a in pool}
+        cat[foto("111111", 0)] = "sem_display"
+        amostra = P.sortear(pool, cat, (("piloto", 20, (("sem_display", 0.5),)),), 1)
         self.assertEqual(len(amostra), 20)
-        self.assertEqual(sum(r["estrato"] == "reforco" for r in amostra), 1)
+        self.assertEqual(sum(r["estrato"] == "sem_display" for r in amostra), 1)
+        # comum curto: completa com o reforco
+        cat = {a: "sem_display" for a in pool}
+        cat[foto("111111", 0)] = "comum"
+        amostra = P.sortear(pool, cat, (("piloto", 20, (("sem_display", 0.25),)),), 1)
+        self.assertEqual(Counter(r["estrato"] for r in amostra), Counter({"sem_display": 19, "comum": 1}))
 
     def test_maiores_restos(self):
         self.assertEqual(P.maiores_restos({"a": 1, "b": 1, "c": 1}, 2), {"a": 1, "b": 1, "c": 0})
         self.assertEqual(sum(P.maiores_restos({"a": 7, "b": 3}, 5).values()), 5)
 
-    def test_reforco_e_so_sem_display(self):
-        self.assertTrue(P.eh_reforco("ocorrencia"))
-        self.assertTrue(P.eh_reforco("nao_medidor"))
-        self.assertFalse(P.eh_reforco("digital"))
-        self.assertFalse(P.eh_reforco("eletromecanico"))
+    def test_categoria(self):
+        self.assertEqual(P.categoria("ocorrencia"), "sem_display")
+        self.assertEqual(P.categoria("nao_medidor"), "sem_display")
+        self.assertEqual(P.categoria("eletromecanico"), "eletromecanico")
+        self.assertEqual(P.categoria("digital"), "comum")
 
 
 class TestEmpacotar(unittest.TestCase):
@@ -151,6 +177,7 @@ class TestEmpacotar(unittest.TestCase):
                 (pasta / a).write_bytes(b"jpg")
                 linhas.append({"arquivo": a, "conjunto": conj, "ordem": i + 1, "lote": "111111",
                                "estrato": "comum", "peso": 1, "n_celula_pool": 1, "n_celula_amostra": 1,
+                               "categoria": "comum", "n_categoria_pool": 1,
                                "cena_modelo": "digital", "p_legivel": "0.9", "x0": 1, "y0": 2, "x1": 3, "y1": 4})
             with open(dados / "amostra.csv", "w", encoding="utf-8", newline="") as f:
                 w = csv.DictWriter(f, fieldnames=P.COLUNAS_AMOSTRA)

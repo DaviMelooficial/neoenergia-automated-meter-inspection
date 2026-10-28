@@ -186,7 +186,7 @@
       <div class="grupo desligado" id="g-leitura">
         <h2>4. Leitura que você vê <small>(só dígitos, com os zeros à esquerda)</small></h2>
         <input id="leitura" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="12" placeholder="digite e Enter">
-        <div class="nota">Parte inteira, sem a casa decimal. Rolete entre dois números: o que já passou (entre 4 e 5 → 4; entre 9 e 0 → 9). <kbd>Esc</kbd> sai do campo.</div>
+        <div class="nota">Parte inteira, sem a casa decimal. Rolete entre dois números: o que já passou (entre 4 e 5 → 4; entre 9 e 0 → 9). <kbd>Esc</kbd> sai do campo; letras não funcionam dentro dele.</div>
       </div>
       <div class="grupo desligado" id="g-motivo">
         <h2>4. Motivo <small>(um ou mais)</small></h2>
@@ -205,7 +205,7 @@
         <button id="b-pular">Pular <kbd>X</kbd></button>
         <button id="b-ajuda">Definições <kbd>?</kbd></button>
       </div>
-      <div class="atalhos-extra">⌫ = Backspace (Mac: <b>delete</b>), fora do campo de leitura.</div>
+      <div class="atalhos-extra">⌫ = Backspace (Mac: <b>delete</b>). Com Legível = Sim ele apaga dígito da leitura; para voltar, use o botão.</div>
     </div>
   </main>
 </section>
@@ -233,7 +233,7 @@
   <h2 style="margin-top:0">Definições <small style="font-weight:400;color:var(--suave)">(<kbd>?</kbd> ou <kbd>Esc</kbd> fecha)</small></h2>
   <h3>Ordem por foto</h3>
   <dl><dd><kbd>1</kbd>/<kbd>2</kbd>/<kbd>3</kbd> cena → <kbd>A</kbd>/<kbd>D</kbd> quadro → <kbd>S</kbd> e digite a leitura, ou <kbd>N</kbd> e os motivos (<kbd>Q</kbd>…<kbd>Y</kbd>) → <kbd>Enter</kbd>.
-  Com o campo de leitura em foco, os números e o Backspace vão para o campo; as letras continuam funcionando como atalho, menos o <kbd>X</kbd> (pular). <kbd>Esc</kbd> sai do campo (para trocar a cena pelo teclado ou pular).</dd></dl>
+  Com o cursor no campo de leitura, só números, Backspace, <kbd>Enter</kbd> (salvar) e <kbd>Esc</kbd> (sair do campo) funcionam; nenhuma letra é atalho ali. Fora do campo, com Legível = Sim, os números continuam indo para a leitura, nunca para a cena. Para trocar a cena depois de marcar Legível, clique no botão da cena.</dd></dl>
   <h3>1. Cena (uma por foto)</h3>
   <dl>
     <dt>1 · Digital</dt><dd>Medidor eletrônico: a leitura aparece num display LCD/LED, com números de sete segmentos.</dd>
@@ -293,7 +293,7 @@ async function api(caminho, corpo) {
   const opts = corpo ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(corpo)} : {};
   const r = await fetch(caminho, opts);
   const j = await r.json();
-  if (!r.ok) throw new Error(j.erro || "erro");
+  if (!r.ok) { const e = new Error(j.erro || "erro"); e.conflito = !!j.conflito; throw e; }
   return j;
 }
 
@@ -377,6 +377,7 @@ function abrir(arquivo, caixa, rotulo) {
     motivos: Object.fromEntries(MOTIVOS.map((m) => [m, !!(ok && rotulo.motivos[m])])),
     legivelAuto: !!(ok && rotulo.cena === "sem_display"),
     segundosAntes: rotulo ? rotulo.segundos : 0,
+    versao: rotulo ? rotulo.versao : null,  // o servidor recusa se outra aba gravou depois
   };
   st.inicio = performance.now();
   const src = "/img/" + encodeURIComponent(arquivo);
@@ -384,8 +385,26 @@ function abrir(arquivo, caixa, rotulo) {
   $("#img-zoom").src = src;
   desenharQuadro();
   $$(".grupo").forEach((g) => g.classList.remove("falta"));
-  $("#leitura").blur();
   desenhar();
+  // Correcao de foto legivel (Voltar): o cursor ja volta para o fim da leitura gravada.
+  if (comDisplay() && st.atual.legivel === 1) focarCampo();
+  else $("#leitura").blur();
+}
+
+function focarCampo() {
+  const c = $("#leitura");
+  c.focus();
+  c.setSelectionRange(c.value.length, c.value.length);
+}
+
+// Tecla de edicao apertada com o cursor fora do campo, com Legivel = Sim: vai para o campo.
+// Sem isto, um clique em "Certo" no meio da digitacao fazia os digitos seguintes trocarem a cena.
+function editarForaDoCampo(k) {
+  const a = st.atual;
+  a.leitura = k === "apagar" ? a.leitura.slice(0, -1) : (a.leitura + k).replace(/\D/g, "").slice(0, 12);
+  $("#g-leitura").classList.remove("falta");
+  desenhar();
+  focarCampo();
 }
 
 // O viewBox vem do tamanho real da foto (naturalWidth/Height) quando ela carrega.
@@ -506,7 +525,8 @@ async function salvar(pulada) {
   st.enviando = true;
   try {
     const segundos = a.segundosAntes + (performance.now() - st.inicio) / 1000;
-    const corpo = {nome: st.nome, conjunto: st.conjunto, arquivo: a.arquivo, pulada: !!pulada, segundos};
+    const corpo = {nome: st.nome, conjunto: st.conjunto, arquivo: a.arquivo, pulada: !!pulada, segundos,
+                   versao: a.versao};
     if (!pulada) {
       Object.assign(corpo, {
         cena: a.cena,
@@ -528,7 +548,13 @@ async function salvar(pulada) {
       else { st.pos = null; await carregarNova(); }
     }
   } catch (err) {
-    alert("Não consegui salvar: " + err.message + "\nConfira se a janela do rotulador continua aberta.");
+    if (err.conflito) {
+      // Outra aba com o mesmo nome gravou esta foto: mostra o que ficou gravado e segue dali.
+      alert(err.message);
+      if (st.pos === null) await carregarNova(); else await abrirDoHistorico();
+    } else {
+      alert("Não consegui salvar: " + err.message + "\nConfira se a janela do rotulador continua aberta.");
+    }
   } finally {
     st.enviando = false;
   }
@@ -593,8 +619,12 @@ $("#b-ajuda").addEventListener("click", () => alternar("#ajuda"));
 $$("#tela-rotular button").forEach((b) => b.addEventListener("mouseup", () => b.blur()));
 
 // ---------- teclado ----------
-// Campo de leitura em foco: digitos, Backspace, setas e Tab sao do campo; Esc sai do campo;
-// Enter salva; letras continuam sendo atalhos (o campo so aceita digitos), menos o X de pular.
+// Cursor no campo de leitura: so digitos, Backspace/Delete, setas, Home/End e Tab editam; Enter
+// salva; Esc sai do campo. Nenhuma letra funciona como atalho ali dentro.
+// Fora do campo, com Legivel = Sim numa cena com display, digitos e Backspace voltam para o campo
+// (nunca trocam a cena). Os atalhos de cena (1/2/3) so valem antes de marcar Legivel, ou em
+// "sem display" (onde o Nao e automatico).
+const TECLAS_DO_CAMPO = ["backspace", "delete", "arrowleft", "arrowright", "home", "end", "tab"];
 document.addEventListener("keydown", (ev) => {
   if (!$("#tela-rotular").classList.contains("ativa") || ev.metaKey || ev.ctrlKey || ev.altKey) return;
   const k = ev.key.toLowerCase();
@@ -604,20 +634,28 @@ document.addEventListener("keydown", (ev) => {
     if (noCampo) { $("#leitura").blur(); ev.preventDefault(); return; }
     $("#zoom").classList.remove("on"); $("#ajuda").classList.remove("on"); return;
   }
-  if (noCampo && (/^[0-9]$/.test(k) || ["backspace", "delete", "arrowleft", "arrowright", "home", "end", "tab"].includes(k))) return;
+  if (noCampo) {
+    if (k === "enter") { ev.preventDefault(); salvar(false); return; }
+    if (/^[0-9]$/.test(k) || TECLAS_DO_CAMPO.includes(k)) return;
+    ev.preventDefault();
+    return;
+  }
   if (k === "z") { ev.preventDefault(); return alternar("#zoom"); }
   if (k === "?" || k === "/") { ev.preventDefault(); return alternar("#ajuda"); }
   if (k === "o") { ev.preventDefault(); return alternarQuadroVisivel(); }
-  if (zoomAberto || ajudaAberta) return;
-  if (TECLA_CENA[k]) escolherCena(TECLA_CENA[k]);
+  if (zoomAberto || ajudaAberta || !st.atual) return;
+  const a = st.atual;
+  const digitando = comDisplay() && a.legivel === 1;
+  if (digitando && /^[0-9]$/.test(k)) editarForaDoCampo(k);
+  else if (digitando && (k === "backspace" || k === "delete")) editarForaDoCampo("apagar");
+  else if (TECLA_CENA[k]) { if (a.legivel === null || a.cena === "sem_display") escolherCena(TECLA_CENA[k]); }
   else if (TECLA_QUADRO[k]) escolherQuadro(TECLA_QUADRO[k]);
   else if (TECLA_MOT[k]) alternarMotivo(TECLA_MOT[k]);
   else if (k === "s") escolherLegivel(1);
   else if (k === "n") escolherLegivel(0);
   else if (k === "enter") salvar(false);
   else if (k === "backspace" || k === "delete") voltar();
-  else if (k === "x" && !noCampo) salvar(true);  // pular nao vale com o cursor no campo (evita pulo sem querer)
-  else if (noCampo && k.length === 1) { /* letra sem atalho: nao entra no campo */ }
+  else if (k === "x") salvar(true);
   else return;
   ev.preventDefault();
 });

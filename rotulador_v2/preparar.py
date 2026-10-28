@@ -13,19 +13,24 @@ Duas etapas, rodadas na maquina do Davi com a pasta "Base cliente" ao lado do re
 `sortear` grava em <dados> (padrao: "Base cliente/_rotulador_v2", fora do git):
     qualidade.csv   cena e p_legivel do qualidade@v1 para cada foto do pool (cache)
     caixas.jsonl    caixa do display achada pelo detector, uma linha por foto (cache)
-    amostra.csv     uma linha por foto sorteada: conjunto, ordem, lote, estrato, peso, caixa
+    amostra.csv     uma linha por foto sorteada: conjunto, ordem, lote, estrato, peso, categoria,
+                    n da categoria no lote do pool (para o peso unido) e caixa
     sorteio.md      semente, exclusoes e contagens por lote e estrato
 
 O pool sao as fotos dos lotes PSP_EXTRATLEITIMPL_* que estao no CSV do lote e no disco, menos
 as 150 do gabarito do M9, as 320 do dev do M9c e todas as ja rotuladas no Lab 2 (o rotulador nao
 pode ter memoria da foto). Fotos que o OpenCV nao abre tambem saem.
 
-Estratificacao: cota por lote proporcional ao pool do lote (maiores restos) nos dois conjuntos, e
-FRACAO_REFORCO de cada conjunto vinda do estrato "reforco": fotos que o qualidade@v1 preve sem
-display (ocorrencia ou nao_medidor), 12% do pool. Ilegivel previsto nao entra no reforco porque
-nao e raro (p_legivel < 0,5 em 47% do pool): com ele o estrato ja passaria de 25% sem reforco. O peso de cada foto e N_celula / n_celula
-(celula = conjunto x lote x estrato), o inverso da probabilidade de inclusao: com ele as
-estimativas do conjunto voltam para a distribuicao do pool.
+Estratificacao: cota por lote proporcional ao pool do lote (maiores restos) nos dois conjuntos e,
+dentro de cada conjunto, uma fracao vinda de categorias raras previstas pelo qualidade@v1 (PLANO):
+    piloto     25% sem display (ocorrencia ou nao_medidor, 12% do pool)
+    principal  25% sem display + 10% eletromecanico (9,9% do pool, so 19 legiveis previstas no
+               sorteio anterior, que nao tinha este estrato)
+O resto do conjunto e o estrato "comum" (no piloto, o eletromecanico esta dentro do comum).
+Ilegivel previsto nao e estrato de reforco: nao e raro (p_legivel < 0,5 em 47% do pool), e 25%
+dele seria sub-amostrar. O peso de cada foto e N_celula / n_celula (celula = conjunto x lote x
+estrato), o inverso da probabilidade de inclusao: com ele as estimativas do conjunto voltam para a
+distribuicao do pool. Para piloto + principal juntos, ver `consolidar.peso_unido`.
 
 O pacote nunca leva leitura declarada, nota de leitura, CSV de lote nem previsao de modelo: o
 manifesto do pacote so tem arquivo, conjunto, ordem e a caixa do detector (a unica ajuda visual).
@@ -44,11 +49,17 @@ from collections import Counter
 from pathlib import Path
 
 SEMENTE = 20261028
-TAMANHOS = (("piloto", 200), ("principal", 1000))  # o piloto sai primeiro; os dois sao disjuntos
-FRACAO_REFORCO = 0.25
-# Estrato "reforco": o qualidade@v1 (esquema do Lab 2) preve uma destas cenas, que no esquema
-# v2 sao "sem display".
+# (conjunto, tamanho, ((categoria de reforco, fracao), ...)); o piloto sai primeiro e os conjuntos
+# sao disjuntos. Mudar o principal nao muda o piloto: o gerador consome as mesmas chamadas ate o
+# fim do piloto.
+PLANO = (
+    ("piloto", 200, (("sem_display", 0.25),)),
+    ("principal", 1000, (("sem_display", 0.25), ("eletromecanico", 0.10))),
+)
+# Categoria prevista pelo qualidade@v1 (esquema do Lab 2): ocorrencia e nao_medidor sao "sem display"
+# no esquema v2.
 CENAS_SEM_DISPLAY = ("ocorrencia", "nao_medidor")
+CATEGORIAS = ("sem_display", "eletromecanico", "comum")
 
 AQUI = Path(__file__).resolve().parent
 REPO = AQUI.parent
@@ -56,7 +67,8 @@ BASE_PADRAO = REPO / "Base cliente"
 ARQUIVOS_APP = ("rotulador.py", "pagina.html", "LEIAME.md", "ABRIR_MAC.command", "ABRIR_WINDOWS.bat")
 COLUNAS_MANIFESTO = ("arquivo", "conjunto", "ordem", "x0", "y0", "x1", "y1")
 COLUNAS_AMOSTRA = ("arquivo", "conjunto", "ordem", "lote", "estrato", "peso", "n_celula_pool",
-                   "n_celula_amostra", "cena_modelo", "p_legivel", "x0", "y0", "x1", "y1")
+                   "n_celula_amostra", "categoria", "n_categoria_pool", "cena_modelo", "p_legivel",
+                   "x0", "y0", "x1", "y1")
 
 
 # ---------------------------------------------------------------------------
@@ -149,22 +161,27 @@ def maiores_restos(pesos, n):
     return cota
 
 
-def eh_reforco(cena_modelo):
-    return cena_modelo in CENAS_SEM_DISPLAY
+def categoria(cena_modelo):
+    """Categoria de reforco de uma foto a partir da cena prevista pelo qualidade@v1."""
+    if cena_modelo in CENAS_SEM_DISPLAY:
+        return "sem_display"
+    return "eletromecanico" if cena_modelo == "eletromecanico" else "comum"
 
 
-def sortear(pool, reforco, tamanhos=TAMANHOS, fracao=FRACAO_REFORCO, semente=SEMENTE):
+def sortear(pool, categorias, plano=PLANO, semente=SEMENTE):
     """Sorteio estratificado por lote e estrato, conjuntos disjuntos.
 
-    pool: {arquivo: lote}; reforco: conjunto de arquivos do estrato de reforco.
-    Para cada conjunto (na ordem de `tamanhos`): cota por lote proporcional ao pool do lote;
-    o total do reforco (round(n * fracao)) dividido entre os lotes proporcionalmente as cotas;
-    amostra aleatoria simples dentro de cada celula entre as fotos ainda nao sorteadas. Falta de
-    foto num estrato e completada pelo outro estrato do mesmo lote. A ordem de apresentacao e um
-    embaralhamento do conjunto com o mesmo gerador.
+    pool: {arquivo: lote}; categorias: {arquivo: 'sem_display' | 'eletromecanico' | 'comum'}.
+    Para cada conjunto (na ordem do plano): cota por lote proporcional ao pool do lote; cada
+    estrato de reforco leva round(n * fracao), dividido entre os lotes proporcionalmente as cotas;
+    o estrato "comum" (todas as categorias que nao sao reforco no conjunto) fica com o resto do lote.
+    Amostra aleatoria simples por celula, entre as fotos ainda nao sorteadas, na ordem: estratos de
+    reforco do plano, depois o comum. Falta de foto num estrato de reforco vai para o comum; falta
+    no comum volta para os reforcos, na ordem do plano. A ordem de apresentacao e um embaralhamento
+    do conjunto com o mesmo gerador.
 
-    Devolve uma lista de dicts: arquivo, conjunto, ordem, lote, estrato, peso, n_celula_pool,
-    n_celula_amostra.
+    Devolve dicts: arquivo, conjunto, ordem, lote, estrato, peso, n_celula_pool, n_celula_amostra,
+    categoria, n_categoria_pool.
     """
     rng = random.Random(semente)
     por_lote = {}
@@ -173,33 +190,40 @@ def sortear(pool, reforco, tamanhos=TAMANHOS, fracao=FRACAO_REFORCO, semente=SEM
     for fotos in por_lote.values():
         fotos.sort()
     tamanho_lote = {lote: len(fotos) for lote, fotos in por_lote.items()}
-    n_celula_pool = Counter((pool[a], "reforco" if a in reforco else "comum") for a in pool)
+    n_categoria_pool = Counter((pool[a], categorias[a]) for a in pool)
 
     usadas, saida = set(), []
-    for conjunto, n in tamanhos:
+    for conjunto, n, reforcos in plano:
+        nomes = [c for c, _ in reforcos]
+
+        def estrato(a, nomes=nomes):
+            return categorias[a] if categorias[a] in nomes else "comum"
+
+        n_celula_pool = Counter((pool[a], estrato(a)) for a in pool)
         cota = maiores_restos(tamanho_lote, n)
-        cota_reforco = maiores_restos(cota, round(n * fracao))
+        cota_estrato = {c: maiores_restos(cota, round(n * f)) for c, f in reforcos}
         escolhidas = []
         for lote in sorted(cota):
             livres = [a for a in por_lote[lote] if a not in usadas]
-            raras = [a for a in livres if a in reforco]
-            comuns = [a for a in livres if a not in reforco]
             if cota[lote] > len(livres):
                 sys.exit("Lote %s sem fotos livres suficientes para o %s." % (lote, conjunto))
-            k_raro = min(cota_reforco[lote], len(raras))
-            k_comum = min(cota[lote] - k_raro, len(comuns))
-            k_raro = cota[lote] - k_comum
-            escolhidas += [(a, lote, "reforco") for a in rng.sample(raras, k_raro)]
-            escolhidas += [(a, lote, "comum") for a in rng.sample(comuns, k_comum)]
+            grupos = {e: [a for a in livres if estrato(a) == e] for e in nomes + ["comum"]}
+            k = {c: min(cota_estrato[c][lote], len(grupos[c])) for c in nomes}
+            k["comum"] = min(cota[lote] - sum(k.values()), len(grupos["comum"]))
+            for c in nomes:  # comum curto: completa com os reforcos
+                k[c] += min(cota[lote] - sum(k.values()), len(grupos[c]) - k[c])
+            for e in nomes + ["comum"]:
+                escolhidas += [(a, lote, e) for a in rng.sample(grupos[e], k[e])]
         rng.shuffle(escolhidas)
-        n_celula = Counter((lote, estrato) for _, lote, estrato in escolhidas)
-        for ordem, (a, lote, estrato) in enumerate(escolhidas, start=1):
+        n_celula = Counter((lote, e) for _, lote, e in escolhidas)
+        for ordem, (a, lote, e) in enumerate(escolhidas, start=1):
             usadas.add(a)
-            npool = n_celula_pool[(lote, estrato)]
-            namostra = n_celula[(lote, estrato)]
+            npool, namostra = n_celula_pool[(lote, e)], n_celula[(lote, e)]
             saida.append({"arquivo": a, "conjunto": conjunto, "ordem": ordem, "lote": lote,
-                          "estrato": estrato, "peso": round(npool / namostra, 6),
-                          "n_celula_pool": npool, "n_celula_amostra": namostra})
+                          "estrato": e, "peso": round(npool / namostra, 6),
+                          "n_celula_pool": npool, "n_celula_amostra": namostra,
+                          "categoria": categorias[a],
+                          "n_categoria_pool": n_categoria_pool[(lote, categorias[a])]})
     return saida
 
 
@@ -320,9 +344,9 @@ def etapa_sortear(args):
     nao_abre = sorted(a for a in pool if q[a]["cena_modelo"] == "ilegivel_arquivo")
     for a in nao_abre:
         del pool[a]
-    reforco = {a for a in pool if eh_reforco(q[a]["cena_modelo"])}
+    categorias = {a: categoria(q[a]["cena_modelo"]) for a in pool}
 
-    amostra = sortear(pool, reforco)
+    amostra = sortear(pool, categorias)
     caixas = detectar_caixas(base, [r["arquivo"] for r in amostra], dados / "caixas.jsonl")
     for r in amostra:
         r["cena_modelo"] = q[r["arquivo"]]["cena_modelo"]
@@ -334,45 +358,67 @@ def etapa_sortear(args):
         w.writeheader()
         w.writerows(amostra)
 
-    md = relatorio_sorteio(pool, reforco, amostra, removidas, orfas, len(nao_abre), q)
+    md = relatorio_sorteio(pool, categorias, amostra, removidas, orfas, len(nao_abre), q)
     (dados / "sorteio.md").write_text(md, encoding="utf-8")
     print(md)
     print("Amostra: %s" % destino)
 
 
-def relatorio_sorteio(pool, reforco, amostra, removidas, orfas, n_nao_abre, q):
+MUDANCA_DE_CRITERIO = (
+    "## Criterio de reforco (mudou em relacao ao pedido original)", "",
+    ("O pedido original era reforcar ~25% de fotos previstas **ilegiveis ou sem display**. Ficou "
+     "**sem display (25%) e, no principal, eletromecanico (10%)**, aprovado pelo Davi em 2026-10-28:"),
+    "",
+    ("- ilegivel previsto (p_legivel < 0,5) e 47% do pool: nao e raro, e fixar o estrato em 25% "
+     "sub-amostraria em vez de reforcar;"),
+    ("- eletromecanico previsto e 9,9% do pool, e o primeiro sorteio do principal (so com o reforco de "
+     "sem display) tinha 74 eletromecanicos, dos quais so 19 previstos legiveis (p_legivel >= 0,5): "
+     "pouco para medir leitura de rolete. O piloto nao mudou (mesmas 200 fotos e mesma ordem)."),
+    "",
+)
+
+
+def relatorio_sorteio(pool, categorias, amostra, removidas, orfas, n_nao_abre, q):
     lotes = sorted(set(pool.values()))
     md = ["# Sorteio do rotulador v2", "",
-          "Semente %d. Reforco: %.0f%% de cada conjunto vindo de fotos que o qualidade@v1 preve "
-          "sem display (%s)." % (SEMENTE, 100 * FRACAO_REFORCO, " ou ".join(CENAS_SEM_DISPLAY)),
-          "Peso = N da celula no pool / n da celula no conjunto (celula = lote x estrato).", "",
-          "## Pool", "",
-          "Fotos no pool: %d. Excluidas: %s. Orfas fora do pool: %s. Arquivo que nao abre: %d." % (
-              len(pool), ", ".join("%s %d" % kv for kv in sorted(removidas.items())) or "nenhuma",
-              ", ".join("%s %d" % kv for kv in sorted(orfas.items())), n_nao_abre), "",
-          "| lote | pool | reforco | % reforco |", "|---|---|---|---|"]
-    for lote in lotes:
-        n = sum(1 for v in pool.values() if v == lote)
-        r = sum(1 for a, v in pool.items() if v == lote and a in reforco)
-        md.append("| %s | %d | %d | %.1f%% |" % (lote, n, r, 100 * r / n))
-    md.append("| total | %d | %d | %.1f%% |" % (len(pool), len(reforco), 100 * len(reforco) / len(pool)))
+          "Semente %d. Plano: %s." % (SEMENTE, "; ".join(
+              "%s %d (%s)" % (c, n, ", ".join("%s %.0f%%" % (e, 100 * f) for e, f in r)) for c, n, r in PLANO)),
+          "Categoria prevista pelo qualidade@v1: sem_display = %s; eletromecanico; comum = o resto." % (
+              " ou ".join(CENAS_SEM_DISPLAY)),
+          ("Peso = N da celula no pool / n da celula no conjunto (celula = lote x estrato do conjunto; no "
+           "piloto o eletromecanico esta no comum)."),
+          ("Peso de piloto + principal juntos: N de lote x categoria no pool / (n do piloto + n do principal "
+           "na mesma celula); `consolidar.peso_unido`."), ""]
+    md += list(MUDANCA_DE_CRITERIO)
+    md += ["## Pool", "",
+           "Fotos no pool: %d. Excluidas: %s. Orfas fora do pool: %s. Arquivo que nao abre: %d." % (
+               len(pool), ", ".join("%s %d" % kv for kv in sorted(removidas.items())) or "nenhuma",
+               ", ".join("%s %d" % kv for kv in sorted(orfas.items())), n_nao_abre), "",
+           "| lote | pool | sem_display | eletromecanico | comum |", "|---|---|---|---|---|"]
+    for lote in lotes + ["total"]:
+        no = [a for a, v in pool.items() if lote in ("total", v)]
+        c = Counter(categorias[a] for a in no)
+        md.append("| %s | %d | %s |" % (lote, len(no), " | ".join(
+            "%d (%.1f%%)" % (c[k], 100 * c[k] / len(no)) for k in CATEGORIAS)))
     cena_pool = Counter(q[a]["cena_modelo"] for a in pool)
     md += ["", "Cena prevista no pool: " + ", ".join("%s %d" % kv for kv in sorted(cena_pool.items())), ""]
-    for conjunto, _ in TAMANHOS:
+    for conjunto, _, reforcos in PLANO:
         linhas = [r for r in amostra if r["conjunto"] == conjunto]
+        estratos = [e for e, _ in reforcos] + ["comum"]
         sem_caixa = sum(1 for r in linhas if r["x0"] == "")
         md += ["## %s (%d fotos)" % (conjunto, len(linhas)), "",
-               "| lote | comum | reforco | total | peso comum | peso reforco |", "|---|---|---|---|---|---|"]
-        for lote in lotes:
-            c = [r for r in linhas if r["lote"] == lote]
-            com = [r for r in c if r["estrato"] == "comum"]
-            ref = [r for r in c if r["estrato"] == "reforco"]
-            md.append("| %s | %d | %d | %d | %s | %s |" % (
-                lote, len(com), len(ref), len(c), com[0]["peso"] if com else "-", ref[0]["peso"] if ref else "-"))
-        md.append("| total | %d | %d | %d | | |" % (
-            sum(r["estrato"] == "comum" for r in linhas), sum(r["estrato"] == "reforco" for r in linhas), len(linhas)))
+               "| lote | " + " | ".join(estratos) + " | total | " + " | ".join("peso " + e for e in estratos) + " |",
+               "|---|" + "---|" * (2 * len(estratos) + 1)]
+        for lote in lotes + ["total"]:
+            c = [r for r in linhas if lote in ("total", r["lote"])]
+            por = {e: [r for r in c if r["estrato"] == e] for e in estratos}
+            pesos = ["" if lote == "total" else (str(por[e][0]["peso"]) if por[e] else "-") for e in estratos]
+            md.append("| %s | %s | %d | %s |" % (lote, " | ".join(str(len(por[e])) for e in estratos), len(c),
+                                                 " | ".join(pesos)))
         cena = Counter(r["cena_modelo"] for r in linhas)
+        leg_el = sum(1 for r in linhas if r["categoria"] == "eletromecanico" and float(r["p_legivel"]) >= 0.5)
         md += ["", "Cena prevista: " + ", ".join("%s %d" % kv for kv in sorted(cena.items())) + ".",
+               "Eletromecanico previsto legivel (p_legivel >= 0,5): %d." % leg_el,
                "Sem caixa do detector: %d de %d (%.1f%%)." % (sem_caixa, len(linhas), 100 * sem_caixa / len(linhas)), ""]
     return "\n".join(md)
 

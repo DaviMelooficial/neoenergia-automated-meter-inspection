@@ -21,11 +21,14 @@ unica ajuda visual, e quem rotula julga se ela esta certa.
 
 import csv
 import json
+import math
 import os
 import re
 import sys
 import threading
+import time
 import unicodedata
+import uuid
 import webbrowser
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -40,6 +43,11 @@ PAGINA = os.path.join(AQUI, "pagina.html")
 
 PORTA_PADRAO = 8765
 TENTATIVAS_PORTA = 20
+# No Windows o os.replace falha enquanto outro programa (Excel, antivirus, backup) le o CSV:
+# algumas tentativas curtas antes de desistir.
+TENTATIVAS_GRAVAR = 5
+ESPERA_GRAVAR = 0.2
+MAX_SEGUNDOS = 86400.0
 
 NOMES_CONJUNTO = {"piloto": "Piloto", "principal": "Principal"}
 CENAS = ("digital", "eletromecanico", "sem_display")
@@ -111,14 +119,25 @@ def gravar_rotulos(nome, conjunto, rotulos):
     pasta = os.path.join(PASTA_ROTULOS, nome)
     os.makedirs(pasta, exist_ok=True)
     caminho = arquivo_csv(nome, conjunto)
-    tmp = caminho + ".tmp"
+    tmp = "%s.%d.%s.tmp" % (caminho, os.getpid(), uuid.uuid4().hex[:8])
     indice = {a: i for i, a in enumerate(ORDEM.get(conjunto, []))}
-    with open(tmp, "w", encoding="utf-8", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=COLUNAS)
-        w.writeheader()
-        for arquivo in sorted(rotulos, key=lambda a: indice.get(a, len(indice))):
-            w.writerow(rotulos[arquivo])
-    os.replace(tmp, caminho)
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=COLUNAS)
+            w.writeheader()
+            for arquivo in sorted(rotulos, key=lambda a: indice.get(a, len(indice))):
+                w.writerow(rotulos[arquivo])
+        for tentativa in range(TENTATIVAS_GRAVAR):
+            try:
+                os.replace(tmp, caminho)
+                return
+            except OSError:
+                if tentativa == TENTATIVAS_GRAVAR - 1:
+                    raise
+                time.sleep(ESPERA_GRAVAR)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
 
 
 def estado(nome, conjunto):
@@ -132,6 +151,40 @@ def proxima(nome, conjunto):
     """Primeira foto do conjunto, na ordem do manifesto (igual para todos), ainda nao gravada."""
     feitos = ler_rotulos(nome, conjunto)
     return next((a for a in ORDEM[conjunto] if a not in feitos), None)
+
+
+class Conflito(Exception):
+    """A foto ja tem rotulo gravado por outra aba ou sessao com o mesmo nome."""
+
+
+def _segundos(valor):
+    """Numero finito entre 0 e MAX_SEGUNDOS; qualquer outra coisa vira 0."""
+    try:
+        v = float(valor)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(v):
+        return 0.0
+    return round(min(max(v, 0.0), MAX_SEGUNDOS), 1)
+
+
+def _pulada(valor):
+    if valor is True or (type(valor) is int and valor == 1):
+        return True
+    if valor in (None, False) or (type(valor) is int and valor == 0):
+        return False
+    raise ValueError("pulada deve ser true ou 1")
+
+
+def conferir_versao(existente, dados):
+    """Conflito se a foto ja tem rotulo e a pagina nao estava editando exatamente essa versao.
+
+    A pagina manda `versao` = gravado_em do rotulo que ela carregou (null para foto nova). Duas
+    abas com o mesmo nome e conjunto receberiam a mesma foto nova; a segunda a salvar seria
+    sobrescrita em silencio sem esta conferencia."""
+    if existente is not None and dados.get("versao") != existente["gravado_em"]:
+        raise Conflito("Esta foto ja foi rotulada em outra aba ou janela com o mesmo nome. Use uma "
+                       "aba so; o rotulo gravado foi mantido.")
 
 
 def _binario(valor, campo):
@@ -151,16 +204,13 @@ def montar_linha(nome, conjunto, dados):
     arquivo = str(dados.get("arquivo", ""))
     if CONJUNTO_DE.get(arquivo) != conjunto:
         raise ValueError("foto desconhecida neste conjunto")
-    try:
-        segundos = max(0.0, round(float(dados.get("segundos", 0)), 1))
-    except (TypeError, ValueError):
-        segundos = 0.0
+    segundos = _segundos(dados.get("segundos", 0))
     linha = {"nome_arquivo": arquivo, "lote": lote_do_arquivo(arquivo), "conjunto": conjunto,
              "rotulador": nome, "segundos_na_foto": segundos,
-             "gravado_em": datetime.now().isoformat(timespec="seconds"),
+             "gravado_em": datetime.now().isoformat(timespec="milliseconds"),
              "cena": "", "legivel": "", "leitura": "", "quadro": "", "pulada": 0}
     linha.update({"motivo_" + m: "" for m in MOTIVOS})
-    if dados.get("pulada"):
+    if _pulada(dados.get("pulada")):
         linha["pulada"] = 1
         return linha
 
@@ -215,7 +265,8 @@ def rotulo_para_pagina(linha):
             "motivos": {m: linha["motivo_" + m] == "1" for m in MOTIVOS},
             "quadro": linha["quadro"] or None,
             "pulada": linha["pulada"] == "1",
-            "segundos": float(linha["segundos_na_foto"] or 0)}
+            "segundos": float(linha["segundos_na_foto"] or 0),
+            "versao": linha["gravado_em"]}
 
 
 class Servidor(ThreadingMixIn, HTTPServer):
@@ -254,8 +305,16 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("conjunto desconhecido")
         return nome, conjunto
 
+    def host_permitido(self):
+        """So o proprio endereco local: outro dominio apontado para 127.0.0.1 (DNS rebinding)
+        chega com outro Host e nao le fotos nem rotulos."""
+        porta = self.server.server_address[1]
+        return self.headers.get("Host") in ("127.0.0.1:%d" % porta, "localhost:%d" % porta)
+
     # -- rotas -------------------------------------------------------------
     def do_GET(self):
+        if not self.host_permitido():
+            return self.erro(403, "host nao permitido")
         url = urlparse(self.path)
         query = parse_qs(url.query)
 
@@ -287,9 +346,16 @@ class Handler(BaseHTTPRequestHandler):
         self.erro(404, "nao encontrado")
 
     def do_POST(self):
+        if not self.host_permitido():
+            return self.erro(403, "host nao permitido")
         url = urlparse(self.path)
         try:
-            tamanho = int(self.headers.get("Content-Length", 0))
+            try:
+                tamanho = int(self.headers.get("Content-Length"))
+            except (TypeError, ValueError):
+                return self.erro(411, "Content-Length obrigatorio")
+            if tamanho < 0:
+                return self.erro(400, "Content-Length invalido")
             if tamanho > 100000:
                 return self.erro(413, "corpo grande demais")
             # Outro site aberto no navegador nao pode gravar aqui (so a propria pagina).
@@ -310,15 +376,19 @@ class Handler(BaseHTTPRequestHandler):
                 linha = montar_linha(nome, conjunto, dados)
                 with TRAVA:
                     rotulos = ler_rotulos(nome, conjunto)
+                    conferir_versao(rotulos.get(linha["nome_arquivo"]), dados)
                     rotulos[linha["nome_arquivo"]] = linha
                     gravar_rotulos(nome, conjunto, rotulos)
-                return self.json({"ok": True, **estado(nome, conjunto)})
+                return self.json({"ok": True, "versao": linha["gravado_em"], **estado(nome, conjunto)})
+        except Conflito as e:
+            return self.json({"erro": str(e), "conflito": True}, 409)
         except ValueError as e:
             return self.erro(400, str(e))
         except OSError:
-            # No Windows o Excel trava o arquivo aberto e o os.replace falha.
-            return self.erro(409, "Nao consegui gravar o CSV de rotulos. Feche o arquivo "
-                                  "(ex.: Excel) e tente de novo.")
+            # No Windows o os.replace falha enquanto outro programa le o CSV.
+            return self.erro(409, "Nao consegui gravar o CSV de rotulos: outro programa esta com ele "
+                                  "aberto (Excel, editor, antivirus, backup ou sincronizacao de nuvem). "
+                                  "Feche-o ou espere alguns segundos e tente de novo.")
         self.erro(404, "nao encontrado")
 
     def servir_imagem(self, nome_arquivo):

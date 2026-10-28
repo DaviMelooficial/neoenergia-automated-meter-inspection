@@ -66,6 +66,21 @@ class TestComparacao(unittest.TestCase):
         c = rot("digital", "1", LEITURA_B, quadro="certo")
         self.assertEqual(C.campos_em_desacordo(b, c), ["leitura", "quadro"])
 
+    def test_legivel_so_com_display_nos_dois(self):
+        self.assertFalse(C.comparaveis("legivel", rot("sem_display", "0"), rot("digital", "0", quadro="certo", foco=1)))
+        self.assertTrue(C.comparaveis("legivel", rot("digital", "1", LEITURA_A, "certo"),
+                                      rot("eletromecanico", "0", quadro="errado", foco=1)))
+        self.assertTrue(C.comparaveis("cena", rot("sem_display", "0"), rot("digital", "1", LEITURA_A, "certo")))
+
+    def test_peso_unido(self):
+        # lote L, categoria comum com N = 100 no pool: 3 no piloto + 2 no principal -> 100 / 5
+        amostra = {"p%d" % i: {"lote": "L", "categoria": "comum", "n_categoria_pool": "100"} for i in range(5)}
+        amostra["e"] = {"lote": "L", "categoria": "eletromecanico", "n_categoria_pool": "30"}
+        pesos = C.peso_unido(amostra)
+        self.assertAlmostEqual(pesos["p0"], 20.0)
+        self.assertAlmostEqual(pesos["e"], 30.0)
+        self.assertAlmostEqual(sum(pesos.values()), 130.0)
+
     def test_consolidar_foto(self):
         votos = [rot("digital", "1", LEITURA_A, "certo"), rot("digital", "1", LEITURA_A, "certo"),
                  rot("digital", "0", quadro="errado", foco=1)]
@@ -97,10 +112,17 @@ class TestPontaAPonta(unittest.TestCase):
             gravar("bia", "piloto", [rot("digital", "1", LEITURA_A, "certo"), rot("digital", "0", quadro="certo", foco=1),
                                      rot("digital", "0", quadro="errado", reflexo=1)])
             gravar("ana", "principal", [rot("eletromecanico", "1", LEITURA_B, "sem_quadro")])
+            with open(tmp / "rotulos_v2" / "bia" / "piloto.csv", "a", encoding="utf-8", newline="") as f:
+                csv.writer(f).writerow(["f9.jpg", "111111", "piloto", "bia"] + [""] * 10 + ["1", "1", ""])
+            with open(tmp / "manifesto.csv", "w", encoding="utf-8", newline="") as f:
+                w = csv.writer(f)
+                w.writerow(["arquivo", "conjunto", "ordem", "x0", "y0", "x1", "y1"])
+                w.writerows([["f0.jpg", "piloto", 1, 1, 1, 9, 9], ["f1.jpg", "piloto", 2, "", "", "", ""],
+                             ["f2.jpg", "piloto", 3, 1, 1, 9, 9]])
             saida = tmp / "saida_v2"
             argv = sys.argv
             sys.argv = ["consolidar.py", "--rotulos", str(tmp / "rotulos_v2"), "--saida", str(saida),
-                        "--reamostras", "200"]
+                        "--reamostras", "200", "--manifesto", str(tmp / "manifesto.csv")]
             try:
                 C.main()
             finally:
@@ -108,6 +130,13 @@ class TestPontaAPonta(unittest.TestCase):
             md = (saida / "piloto_concordancia.md").read_text(encoding="utf-8")
             self.assertIn("ana x bia (3 fotos em comum)", md)
             self.assertIn("nas 1 fotos em que os dois marcaram legivel: 1 = 100.0%", md)
+            self.assertIn("Puladas por rotulador: ana 0, bia 1.", md)
+            self.assertIn("Fora do par: 1 fotos (pulada por ana: 0; pulada por bia: 1; rotulada so por um: 0)", md)
+            self.assertIn("| cena, com caixa | 2 |", md)
+            self.assertIn("| cena, sem caixa | 1 |", md)
+            self.assertIn("| legivel, com caixa | 2 |", md)
+            self.assertIn("| legivel, sem caixa | 0 |", md)  # f1: ana marcou sem display
+            self.assertIn("| legivel | 2 |", md)
             with open(saida / "piloto_desacordos.csv", encoding="utf-8") as f:
                 des = list(csv.DictReader(f))
             self.assertEqual([d["nome_arquivo"] for d in des], ["f1.jpg"])

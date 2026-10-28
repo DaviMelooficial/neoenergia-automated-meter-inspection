@@ -18,25 +18,26 @@ Sem Python? Instale em <https://www.python.org/downloads/> (no Windows, marque *
 1. Digite seu nome (sempre o mesmo, para continuar de onde parou), escolha o **conjunto** (Piloto ou Principal, quando houver os dois) e quantas fotos quer fazer agora.
 2. Para cada foto, siga a ordem da tela: **cena** → **quadro amarelo** → **legível?** → **leitura** (se Sim) ou **motivos** (se Não) → `Enter`.
 3. Tudo é salvo a cada foto. Pode fechar e voltar outro dia: o app continua de onde parou, e cada conjunto tem o próprio progresso.
-4. **Não abra os CSVs de `rotulos_v2/` no Excel com o app aberto.** O Excel trava o arquivo e o app não consegue salvar.
+4. **Nunca abra e salve os CSVs de `rotulos_v2/` pelo Excel:** ele apaga os zeros à esquerda das leituras. E com o app aberto, nem abra: o Excel trava o arquivo e o app não consegue salvar.
+5. **Use uma aba só.** Se abrir o rotulador em duas abas com o mesmo nome, a segunda a salvar uma foto recebe um aviso e o rótulo já gravado é mantido.
 
 | tecla | o quê |
 |---|---|
-| `1` `2` `3` | cena: digital · eletromecânico · sem display |
+| `1` `2` `3` | cena: digital · eletromecânico · sem display (antes de marcar Legível; depois, clique no botão) |
 | `A` / `D` | quadro amarelo: certo / errado |
 | `S` | legível: sim (o campo de leitura abre e recebe o cursor) |
-| números | a leitura, dentro do campo |
+| números | a leitura (com Legível = Sim, os números sempre vão para a leitura, mesmo com o cursor fora do campo) |
 | `N` | legível: não (os motivos aparecem) |
 | `Q` `W` `E` `R` `T` `Y` | motivos (liga/desliga): reflexo · foco · obstrução/tampa · enquadramento · display apagado · outro |
 | `Enter` | salvar e ir para a próxima (funciona também dentro do campo) |
-| `Esc` | sair do campo de leitura (para usar `1` `2` `3` de novo) |
-| `Backspace` (Mac: `delete`) | fora do campo: voltar e corrigir a anterior; dentro: apagar dígito |
+| `Esc` | sair do campo de leitura (para usar `A` `D` `N` `X`) |
+| `Backspace` (Mac: `delete`) | voltar e corrigir a anterior; com Legível = Sim, apaga dígito da leitura (use o botão Voltar) |
 | `X` | pular a foto (fica registrado como pulada) |
 | `Z` ou clique na foto | ampliar (clique de novo na foto ampliada para aproximar) |
 | `O` | mostrar/ocultar o quadro amarelo |
 | `?` | mostrar as definições |
 
-Com o cursor no campo de leitura, os números e o Backspace vão para o campo; as letras continuam funcionando como atalho (o campo só aceita dígitos), menos o `X`: para pular, saia do campo com `Esc` antes. Fluxo típico de uma foto legível: `1` `A` `S`, digita a leitura, `Enter`. De uma ilegível: `1` `D` `N` `Q`, `Enter`. De uma sem display: `3` `Enter`.
+Com o cursor no campo de leitura, só números, Backspace, `Enter` e `Esc` funcionam: nenhuma letra é atalho ali dentro (saia com `Esc` para usar `A`, `D`, `N` ou `X`). Fluxo típico de uma foto legível: `1` `A` `S`, digita a leitura, `Enter`. De uma ilegível: `1` `D` `N` `Q`, `Enter`. De uma sem display: `3` `Enter`.
 
 ## 3. Definições
 

@@ -4,7 +4,7 @@
 Copie a pasta de cada pessoa para rotulos_v2/<nome>/ e rode:
 
     python3 consolidar.py
-    python3 consolidar.py --amostra "../Base cliente/_rotulador_v2/amostra.csv"   # + estrato e peso
+    python3 consolidar.py --amostra "../Base cliente/_rotulador_v2/amostra.csv"   # + estrato e pesos
 
 Saidas em saida_v2/ (fora do git; tem leituras digitadas):
     todos_os_rotulos.csv           todas as linhas validas (sem as puladas), todos os conjuntos
@@ -15,10 +15,16 @@ Saidas em saida_v2/ (fora do git; tem leituras digitadas):
 Kappa de Cohen por par de rotuladores. IC95% por bootstrap percentil de fotos (2.000
 reamostras, semente fixa); reamostra em que o kappa fica indefinido e descartada e a contagem das
 validas vai no relatorio. Cada campo e comparado so onde faz sentido para os dois:
-    cena, legivel      todas as fotos em comum
+    cena               todas as fotos em comum
+    legivel            os dois marcaram cena com display (em "sem display" o Nao e automatico)
     motivo_*           os dois marcaram cena com display e legivel = Nao
     quadro             os dois marcaram cena com display e o detector achou caixa
     leitura            os dois marcaram legivel = Sim (concordancia exata, IC de Wilson)
+Cena e legivel saem tambem separados por foto com e sem caixa do detector (caixa lida da amostra
+ou do manifesto.csv): "sem quadro" na tela pode induzir a resposta, e isso precisa ser medido.
+
+Pesos (com --amostra): `peso` e o do conjunto (N/n da celula lote x estrato do conjunto);
+`peso_unido` e o de piloto + principal tratados como uma amostra so (ver `peso_unido`).
 """
 
 import argparse
@@ -41,8 +47,9 @@ LIMIAR_KAPPA = 0.6
 
 
 def ler_todos(pasta_rotulos):
-    """{conjunto: [linhas validas]}, {conjunto: n puladas}. Mesma pessoa em duas pastas para."""
-    linhas, puladas, pasta_de = defaultdict(list), Counter(), {}
+    """{conjunto: [linhas validas]}, {conjunto: {rotulador: fotos puladas}}. Mesma pessoa em duas
+    pastas para o script."""
+    linhas, puladas, pasta_de = defaultdict(list), defaultdict(lambda: defaultdict(set)), {}
     for caminho in sorted(glob.glob(os.path.join(pasta_rotulos, "*", "*.csv"))):
         conjunto = os.path.splitext(os.path.basename(caminho))[0]
         if conjunto not in CONJUNTOS:
@@ -56,7 +63,7 @@ def ler_todos(pasta_rotulos):
                     raise SystemExit("Rotulador '%s' aparece nas pastas '%s' e '%s'. Deixe so uma." % (
                         r["rotulador"], pasta_de[r["rotulador"]], pasta))
                 if r["pulada"] == "1":
-                    puladas[conjunto] += 1
+                    puladas[conjunto][r["rotulador"]].add(r["nome_arquivo"])
                     continue
                 linhas[conjunto].append(r)
     return linhas, puladas
@@ -110,9 +117,11 @@ def sem_zeros(leitura):
 
 def comparaveis(campo, ra, rb):
     """A foto entra na comparacao deste campo para o par (ra, rb)?"""
-    if campo in ("cena", "legivel"):
+    if campo == "cena":
         return True
     ambos_display = ra["cena"] in COM_DISPLAY and rb["cena"] in COM_DISPLAY
+    if campo == "legivel":
+        return ambos_display
     if campo in CAMPOS_MOTIVO:
         return ambos_display and ra["legivel"] == "0" and rb["legivel"] == "0"
     if campo == "quadro":
@@ -140,7 +149,18 @@ def fmt(v):
     return "n/d" if v is None else "%.2f" % v
 
 
-def concordancia_piloto(linhas, saida, reamostras):
+def linha_kappa(rotulo, va, vb, reamostras):
+    k, lo, hi, nv = kappa_ic(va, vb, reamostras)
+    conc = sum(x == y for x, y in zip(va, vb)) / len(va) if va else None
+    alerta = "sem dado" if k is None else ("kappa < %.1f" % LIMIAR_KAPPA if k < LIMIAR_KAPPA else "")
+    ic = "%s a %s" % (fmt(lo), fmt(hi)) if lo is not None else "n/d"
+    return "| %s | %d | %s | %s | %d | %s | %s |" % (
+        rotulo, len(va), fmt(k), ic, nv, "n/d" if conc is None else "%.1f%%" % (100 * conc), alerta)
+
+
+def concordancia_piloto(linhas, saida, reamostras, puladas=None, tem_caixa=None):
+    """Relatorio do piloto. puladas: {rotulador: fotos puladas}; tem_caixa: {arquivo: bool}."""
+    puladas = puladas or {}
     por_foto = defaultdict(dict)
     for r in linhas:
         por_foto[r["nome_arquivo"]][r["rotulador"]] = r
@@ -148,11 +168,21 @@ def concordancia_piloto(linhas, saida, reamostras):
     md = ["# Piloto: concordancia entre rotuladores", "",
           "Rotuladores: %s. Fotos com rotulo valido: %d." % (", ".join(rotuladores), len(por_foto)),
           "Kappa de Cohen; IC95%% por bootstrap percentil de fotos (%d reamostras, semente 2026). "
-          "Leitura: concordancia exata com IC de Wilson." % reamostras, ""]
+          "Leitura: concordancia exata com IC de Wilson." % reamostras, "",
+          "Puladas por rotulador: %s." % (", ".join(
+              "%s %d" % (r, len(puladas.get(r, ()))) for r in sorted(set(rotuladores) | set(puladas))) or "nenhuma"),
+          ""]
     desacordos = []
     for a, b in combinations(rotuladores, 2):
         comuns = sorted(f for f, v in por_foto.items() if a in v and b in v)
+        vistas = ({f for f, v in por_foto.items() if a in v or b in v}
+                  | set(puladas.get(a, ())) | set(puladas.get(b, ())))
+        pa, pb = set(puladas.get(a, ())), set(puladas.get(b, ()))
+        so_um = {f for f in vistas - pa - pb if (a in por_foto.get(f, {})) != (b in por_foto.get(f, {}))}
         md += ["## %s x %s (%d fotos em comum)" % (a, b, len(comuns)), "",
+               "Fora do par: %d fotos (pulada por %s: %d; pulada por %s: %d; rotulada so por um: %d). "
+               "Por campo, o n abaixo ja exclui as fotos em que o campo nao se aplica aos dois." % (
+                   len(vistas) - len(comuns), a, len(pa), b, len(pb), len(so_um)), "",
                "| campo | n | kappa | IC95% | reamostras validas | concordancia | alerta |",
                "|---|---|---|---|---|---|---|"]
         matrizes = []
@@ -160,12 +190,7 @@ def concordancia_piloto(linhas, saida, reamostras):
             fotos = [f for f in comuns if comparaveis(campo, por_foto[f][a], por_foto[f][b])]
             va = [por_foto[f][a][campo] for f in fotos]
             vb = [por_foto[f][b][campo] for f in fotos]
-            k, lo, hi, nv = kappa_ic(va, vb, reamostras)
-            conc = sum(x == y for x, y in zip(va, vb)) / len(fotos) if fotos else None
-            alerta = "sem dado" if k is None else ("kappa < %.1f" % LIMIAR_KAPPA if k < LIMIAR_KAPPA else "")
-            ic = "%s a %s" % (fmt(lo), fmt(hi)) if lo is not None else "n/d"
-            md.append("| %s | %d | %s | %s | %d | %s | %s |" % (
-                campo, len(fotos), fmt(k), ic, nv, "n/d" if conc is None else "%.1f%%" % (100 * conc), alerta))
+            md.append(linha_kappa(campo, va, vb, reamostras))
             if fotos:
                 matrizes += ["", "**%s** (n = %d)" % (campo, len(fotos)), ""] + matriz(va, vb, a, b)
         fotos = [f for f in comuns if comparaveis("leitura", por_foto[f][a], por_foto[f][b])]
@@ -177,7 +202,20 @@ def concordancia_piloto(linhas, saida, reamostras):
             md.append("Leitura, %s, nas %d fotos em que os dois marcaram legivel: %d = %s (IC95%% %s a %s)." % (
                 rotulo, len(fotos), x, "n/d" if not fotos else "%.1f%%" % (100 * x / len(fotos)),
                 "n/d" if lo is None else "%.1f%%" % (100 * lo), "n/d" if hi is None else "%.1f%%" % (100 * hi)))
-        md += ["", "### Matrizes de confusao (linhas: %s; colunas: %s)" % (a, b)] + matrizes + [""]
+        md += ["", "### Com e sem caixa do detector (%s x %s)" % (a, b), ""]
+        if tem_caixa is None:
+            md += ["Sem a amostra nem o manifesto.csv: nao sei quais fotos tinham caixa.", ""]
+        else:
+            md += ["| campo, fotos | n | kappa | IC95% | reamostras validas | concordancia | alerta |",
+                   "|---|---|---|---|---|---|---|"]
+            for campo in ("cena", "legivel"):
+                for rotulo, com in (("com caixa", True), ("sem caixa", False)):
+                    fotos = [f for f in comuns if tem_caixa.get(f) is com
+                             and comparaveis(campo, por_foto[f][a], por_foto[f][b])]
+                    md.append(linha_kappa("%s, %s" % (campo, rotulo), [por_foto[f][a][campo] for f in fotos],
+                                          [por_foto[f][b][campo] for f in fotos], reamostras))
+            md.append("")
+        md += ["### Matrizes de confusao (linhas: %s; colunas: %s)" % (a, b)] + matrizes + [""]
         for f in comuns:
             campos = campos_em_desacordo(por_foto[f][a], por_foto[f][b])
             if campos:
@@ -253,6 +291,28 @@ def consolidar_foto(votos):
     return saida
 
 
+def peso_unido(amostra):
+    """Peso de cada foto quando piloto e principal sao analisados juntos, como uma amostra so.
+
+    peso_unido = N da celula no pool / (n do piloto + n do principal na celula), com a celula =
+    lote x categoria prevista (sem_display, eletromecanico, comum): a particao mais fina comum aos
+    dois sorteios (no piloto o eletromecanico estava dentro do comum). Usa as colunas lote,
+    categoria e n_categoria_pool da amostra.csv. {arquivo: peso}.
+    """
+    n = Counter((r["lote"], r["categoria"]) for r in amostra.values())
+    return {a: int(r["n_categoria_pool"]) / n[(r["lote"], r["categoria"])] for a, r in amostra.items()}
+
+
+def ler_caixas(amostra, manifesto):
+    """{arquivo: tem caixa do detector}, da amostra (x0) ou do manifesto.csv; None sem nenhum dos dois."""
+    if amostra:
+        return {a: bool(r["x0"]) for a, r in amostra.items()}
+    if manifesto and os.path.exists(manifesto):
+        with open(manifesto, encoding="utf-8", newline="") as f:
+            return {r["arquivo"]: bool(r.get("x0")) for r in csv.DictReader(f)}
+    return None
+
+
 def ler_amostra(caminho):
     if not caminho:
         return {}
@@ -265,7 +325,8 @@ def consolidar_conjunto(conjunto, linhas, amostra, saida):
     for r in linhas:
         por_foto[r["nome_arquivo"]].append(r)
     cols = (["nome_arquivo", "lote", "conjunto", "n_rotuladores", "cena", "legivel", "leitura"]
-            + CAMPOS_MOTIVO + ["quadro", "empate"] + (["estrato", "peso"] if amostra else []))
+            + CAMPOS_MOTIVO + ["quadro", "empate"] + (["estrato", "peso", "peso_unido"] if amostra else []))
+    unido = peso_unido(amostra) if amostra else {}
     caminho = os.path.join(saida, "%s_consolidado.csv" % conjunto)
     with open(caminho, "w", encoding="utf-8", newline="") as f:
         w = csv.DictWriter(f, fieldnames=cols)
@@ -277,6 +338,7 @@ def consolidar_conjunto(conjunto, linhas, amostra, saida):
             if amostra:
                 linha["estrato"] = amostra.get(foto, {}).get("estrato", "")
                 linha["peso"] = amostra.get(foto, {}).get("peso", "")
+                linha["peso_unido"] = "%.6f" % unido[foto] if foto in unido else ""
             w.writerow(linha)
     return caminho, len(por_foto)
 
@@ -285,7 +347,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--rotulos", default=os.path.join(AQUI, "rotulos_v2"))
     ap.add_argument("--saida", default=os.path.join(AQUI, "saida_v2"))
-    ap.add_argument("--amostra", default="", help="amostra.csv do preparar.py (estrato e peso)")
+    ap.add_argument("--amostra", default="", help="amostra.csv do preparar.py (estrato, pesos e caixa)")
+    ap.add_argument("--manifesto", default=os.path.join(AQUI, "manifesto.csv"),
+                    help="sem --amostra, de onde vem a caixa do detector (com/sem caixa no kappa)")
     ap.add_argument("--reamostras", type=int, default=2000)
     args = ap.parse_args()
 
@@ -305,9 +369,11 @@ def main():
         if conjunto not in linhas:
             continue
         caminho, n = consolidar_conjunto(conjunto, linhas[conjunto], amostra, args.saida)
-        print("%s: %d fotos consolidadas, %d puladas -> %s" % (conjunto, n, puladas[conjunto], caminho))
+        n_pul = sum(len(v) for v in puladas[conjunto].values())
+        print("%s: %d fotos consolidadas, %d puladas -> %s" % (conjunto, n, n_pul, caminho))
     if "piloto" in linhas:
-        md = concordancia_piloto(linhas["piloto"], args.saida, args.reamostras)
+        md = concordancia_piloto(linhas["piloto"], args.saida, args.reamostras, puladas["piloto"],
+                                 ler_caixas(amostra, args.manifesto))
         # No terminal so o resumo (sem as matrizes, que ficam no relatorio).
         resumo, nas_matrizes = [], False
         for linha in md:

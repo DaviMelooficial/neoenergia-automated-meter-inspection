@@ -107,6 +107,50 @@ class TestValidacao(Base):
     def test_pulada_registra(self):
         l = self.linha(pulada=True)
         self.assertEqual((l["pulada"], l["cena"], l["legivel"]), (1, "", ""))
+        self.assertEqual(self.linha(pulada=1)["pulada"], 1)
+        for invalido in ("sim", 2, [1], 1.0):
+            with self.assertRaises(ValueError):
+                self.linha(pulada=invalido)
+
+    def test_segundos_finitos_e_limitados(self):
+        base = {"cena": "sem_display"}
+        self.assertEqual(self.linha(segundos=float("inf"), **base)["segundos_na_foto"], 0.0)
+        self.assertEqual(self.linha(segundos=float("nan"), **base)["segundos_na_foto"], 0.0)
+        self.assertEqual(self.linha(segundos=1e12, **base)["segundos_na_foto"], 86400.0)
+        self.assertEqual(self.linha(segundos=-5, **base)["segundos_na_foto"], 0.0)
+        self.assertEqual(self.linha(segundos="abc", **base)["segundos_na_foto"], 0.0)
+
+    def test_tmp_unico_e_limpo(self):
+        self.app.gravar_rotulos("ana", "piloto", {})
+        self.assertEqual([p.name for p in (self.tmp / "rotulos_v2" / "ana").iterdir()], ["piloto.csv"])
+
+    def test_replace_tenta_de_novo_antes_de_desistir(self):
+        real, chamadas = self.app.os.replace, []
+
+        def falha_duas(a, b):
+            chamadas.append(1)
+            if len(chamadas) <= 2:
+                raise PermissionError("em uso")
+            return real(a, b)
+
+        self.app.ESPERA_GRAVAR = 0
+        self.app.os.replace = falha_duas
+        try:
+            self.app.gravar_rotulos("ana", "piloto", {})
+        finally:
+            self.app.os.replace = real
+        self.assertEqual(len(chamadas), 3)
+
+        def sempre_falha(a, b):
+            raise PermissionError("em uso")
+
+        self.app.os.replace = sempre_falha
+        try:
+            with self.assertRaises(OSError):
+                self.app.gravar_rotulos("ana", "piloto", {})
+        finally:
+            self.app.os.replace = real
+        self.assertEqual([p.name for p in (self.tmp / "rotulos_v2" / "ana").iterdir()], ["piloto.csv"])
 
 
 class TestServidor(Base):
@@ -121,8 +165,8 @@ class TestServidor(Base):
         self.srv.server_close()
         super().tearDown()
 
-    def get(self, caminho):
-        with urllib.request.urlopen(self.url + caminho) as r:
+    def get(self, caminho, cabecalhos=None):
+        with urllib.request.urlopen(urllib.request.Request(self.url + caminho, headers=cabecalhos or {})) as r:
             return r.read()
 
     def post(self, caminho, corpo):
@@ -158,8 +202,10 @@ class TestServidor(Base):
         # correcao da anterior: o rotulo volta para a pagina e regrava sem duplicar
         r = json.loads(self.get("/api/rotulo?nome=ana_teste&conjunto=piloto&arquivo=" + foto(1)))
         self.assertEqual(r["rotulo"]["leitura"], LEITURA_A)
-        self.post("/api/rotulo", {"nome": "Ana Teste", "conjunto": "piloto", "arquivo": foto(1),
-                                  "cena": "digital", "quadro": "errado", "legivel": 0, "motivos": {"reflexo": 1}})
+        st, _ = self.post("/api/rotulo", {"nome": "Ana Teste", "conjunto": "piloto", "arquivo": foto(1),
+                                          "cena": "digital", "quadro": "errado", "legivel": 0,
+                                          "motivos": {"reflexo": 1}, "versao": r["rotulo"]["versao"]})
+        self.assertEqual(st, 200)
         with open(self.tmp / "rotulos_v2" / "ana_teste" / "piloto.csv", encoding="utf-8") as f:
             linhas = list(csv.DictReader(f))
         self.assertEqual([l["nome_arquivo"] for l in linhas], [foto(1), foto(2)])
@@ -167,6 +213,41 @@ class TestServidor(Base):
         self.assertEqual((linhas[0]["legivel"], linhas[0]["leitura"], linhas[0]["motivo_reflexo"]), ("0", "", "1"))
         self.assertEqual(linhas[1]["pulada"], "1")
         self.assertFalse((self.tmp / "rotulos_v2" / "ana_teste" / "principal.csv").exists())
+
+    def test_segunda_aba_nao_sobrescreve_em_silencio(self):
+        corpo = {"nome": "ana", "conjunto": "piloto", "arquivo": foto(1), "cena": "digital",
+                 "quadro": "certo", "legivel": 1, "leitura": LEITURA_A, "versao": None}
+        self.assertEqual(self.post("/api/rotulo", corpo)[0], 200)
+        # outra aba recebeu a mesma foto como nova (versao null) e salva outra leitura
+        st, r = self.post("/api/rotulo", dict(corpo, leitura=LEITURA_B))
+        self.assertEqual((st, r.get("conflito")), (409, True))
+        gravado = json.loads(self.get("/api/rotulo?nome=ana&conjunto=piloto&arquivo=" + foto(1)))["rotulo"]
+        self.assertEqual(gravado["leitura"], LEITURA_A)
+        # com a versao certa (correcao pela mesma aba) grava
+        st, _ = self.post("/api/rotulo", dict(corpo, leitura=LEITURA_B, versao=gravado["versao"]))
+        self.assertEqual(st, 200)
+
+    def test_host_estranho_recusado(self):
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            self.get("/img/" + foto(1), {"Host": "rebind.example:%d" % self.porta})
+        e.exception.close()
+        self.assertEqual(e.exception.code, 403)
+        self.assertTrue(self.get("/img/" + foto(1), {"Host": "localhost:%d" % self.porta}))
+
+    def test_content_length_ausente_ou_negativo(self):
+        import http.client
+
+        for cab in ({}, {"Content-Length": "-1"}):
+            c = http.client.HTTPConnection("127.0.0.1", self.porta)
+            c.putrequest("POST", "/api/sessao", skip_accept_encoding=True)
+            c.putheader("Content-Type", "application/json")
+            for k, v in cab.items():
+                c.putheader(k, v)
+            c.endheaders()
+            r = c.getresponse()
+            r.read()
+            c.close()
+            self.assertIn(r.status, (400, 411))
 
     def test_origem_estranha_recusada(self):
         req = urllib.request.Request(self.url + "/api/sessao", json.dumps({"nome": "x", "conjunto": "piloto"}).encode(),

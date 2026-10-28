@@ -15,10 +15,14 @@ python3 rotulador_v2/preparar.py empacotar --destino rotulador_v2_pacotes/rotula
 python3 rotulador_v2/consolidar.py --amostra "Base cliente/_rotulador_v2/amostra.csv"
 # testes (biblioteca padrão)
 python3 -m unittest discover -s rotulador_v2/testes
+# teste de front (Chrome headless; Node 20/21 precisa da flag, Node 22+ nao)
+node --experimental-websocket rotulador_v2/testes/front_e2e.mjs
 ```
 
 - **Pool:** fotos dos 4 lotes que estão no CSV do lote e no disco, menos as 150 do gabarito do M9, as 320 do dev do M9c e todas as do Lab 2 (manifesto e rótulos). Semente `20261028` em `preparar.py`.
-- **Estratos:** cota por lote proporcional ao pool; 25% de cada conjunto vem de fotos que o `qualidade@v1` prevê sem display (ocorrência ou não é medidor). `peso` = N da célula no pool / n da célula no conjunto (célula = lote × estrato); use-o para voltar estimativas à distribuição do pool.
+- **Estratos:** cota por lote proporcional ao pool. Piloto: 25% de fotos que o `qualidade@v1` prevê sem display (ocorrência ou não é medidor). Principal: 25% sem display + 10% eletromecânico previsto. O resto é o estrato `comum` (no piloto, o eletromecânico está dentro dele). O pedido original era reforçar "ilegíveis ou sem display"; mudou porque ilegível previsto é 47% do pool (não é raro) e o primeiro principal tinha só 19 eletromecânicos previstos legíveis (registro em `sorteio.md`). O piloto não muda quando o principal muda: o gerador consome as mesmas chamadas até o fim dele.
+- **Peso de um conjunto:** `peso` = N da célula no pool / n da célula no conjunto (célula = lote × estrato do conjunto). Soma N do pool.
+- **Peso de piloto + principal juntos:** `peso_unido` = N da célula no pool / (n do piloto + n do principal na célula), com a célula = lote × categoria prevista (`sem_display`, `eletromecanico`, `comum`), a partição mais fina comum aos dois sorteios. Vem das colunas `categoria` e `n_categoria_pool` da `amostra.csv`; o `consolidar.py --amostra` grava as duas colunas (`peso`, `peso_unido`) nos consolidados (função `consolidar.peso_unido`). No piloto o eletromecânico foi sorteado dentro do comum, então nas células comum e eletromecânico o peso unido é uma pós-estratificação, não o inverso exato da probabilidade de inclusão.
 - **Quadro:** caixa do detector CRAFT (EasyOCR) na foto inteira, escolhida por `ocr_motores.escolher_caixa`, o localizador da F4 do M9c.
 - **Cegueira:** o manifesto do pacote só tem `arquivo, conjunto, ordem, x0, y0, x1, y1`. Leitura declarada, nota, CSV de lote e previsão do modelo ficam em `Base cliente/` e nunca vão no pacote.
 - `imagens/`, `manifesto.csv`, `rotulos_v2/` e `saida_v2/` ficam fora do git. O rotulador do Lab 2 continua em `rotulador/`, intacto (o `ml/` lê o `consolidar.py` dele).

@@ -134,3 +134,12 @@ def test_metricas_wilson_e_cer():
 def test_confusoes_digito_a_digito_so_no_mesmo_comprimento():
     assert m9c.confusoes("9071345", "1071345") == [("1", "9")] + [(d, d) for d in "071345"]
     assert m9c.confusoes("19071345", "9071345") == []
+
+
+def test_tipo_erro():
+    assert m9c.tipo_erro("0007350298", "7350298") == "exato"
+    assert m9c.tipo_erro("", "7350298") == "sem_leitura"
+    assert m9c.tipo_erro("1350298", "7350298") == "1_troca"
+    assert m9c.tipo_erro("1350299", "7350298") == "2+_trocas"
+    assert m9c.tipo_erro("73502981", "7350298") == "digito_a_mais_no_fim"
+    assert m9c.tipo_erro("350298", "7350298") == "outro_comprimento"

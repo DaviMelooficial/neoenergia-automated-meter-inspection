@@ -828,6 +828,34 @@ def confusoes(previsto: str, rotulo: str) -> list[tuple[str, str]]:
     return [(a, b) for a, b in zip(r, p, strict=True)]
 
 
+def tipo_erro(previsto: str, rotulo: str) -> str:
+    """Classe do resultado de uma foto: exato, sem_leitura, 1_troca / 2+_trocas (mesmo
+    comprimento), digito_a_mais_no_fim (casa decimal colada), outro_comprimento."""
+    p, r = ocr.normalizar_leitura(previsto), ocr.normalizar_leitura(rotulo)
+    if p == r:
+        return "exato"
+    if not p:
+        return "sem_leitura"
+    if len(p) == len(r):
+        return "1_troca" if sum(a != b for a, b in zip(p, r, strict=True)) == 1 else "2+_trocas"
+    if len(p) == len(r) + 1 and p.startswith(r):
+        return "digito_a_mais_no_fim"
+    return "outro_comprimento"
+
+
+BUSCA_CSV = REPORTS / "ocr_m9c_busca.csv"
+TIPOS_CSV = REPORTS / "ocr_m9c_erros_tipo.csv"
+
+
+def _salvar_busca(args) -> None:
+    """Agregado versionado do subconjunto busca (160 fotos do dev): as 10 melhores de cada
+    familia, inclusive as variantes que nao foram ao dev inteiro (ssocr, recortes do VLM)."""
+    dev = _dev(args)
+    t = tabela(_dados(args), "dev", _rotulos_dev(_busca(dev)), por_cena=False, n_boot=2000)
+    top = [k for fam in FAMILIAS for k in ranking(t, fam, 10)]
+    t[t["pid"].isin(top)].to_csv(BUSCA_CSV, index=False, float_format="%.4f")
+
+
 def relatorio(args) -> None:
     """Tabela do teste (finalistas x localizacao x cena) e analise de erros agregada."""
     dados = _dados(args)
@@ -836,7 +864,7 @@ def relatorio(args) -> None:
     finalistas = json.loads(FINALISTAS.read_text())
     te = conjunto_teste(_gabarito(args))
     rot = te.rename(columns={"leitura_conferida": "rotulo"})[["arquivo", "rotulo", "cena"]]
-    linhas, erros, por_foto = [], [], []
+    linhas, erros, por_foto, tipos = [], [], [], []
     for nome, loc, ps in pipelines_teste(finalistas):
         textos, segs = _texto_medida(dados, "teste", ps, list(rot["arquivo"]))
         df = rot.assign(texto=textos, seg=segs)
@@ -848,6 +876,8 @@ def relatorio(args) -> None:
                              "cena": r.cena, "rotulo": ocr.normalizar_leitura(r.rotulo),
                              "previsto": c["previsto_norm"], "exato": c["exato"],
                              "distancia": c["distancia"]})
+            tipos.append({"finalista": nome, "localizacao": loc, "cena": r.cena,
+                          "tipo": tipo_erro(r.texto, r.rotulo)})
             for a, b in confusoes(r.texto, r.rotulo):
                 erros.append({"finalista": nome, "localizacao": loc, "rotulo": a, "previsto": b})
     tab = pd.DataFrame(linhas)
@@ -859,11 +889,17 @@ def relatorio(args) -> None:
               .groupby(["finalista", "localizacao", "rotulo", "previsto"]).size()
               .rename("n").reset_index().sort_values("n", ascending=False))
     er.to_csv(ERROS_CSV, index=False)
+    tp = (pd.DataFrame(tipos).groupby(["finalista", "localizacao", "tipo"]).size()
+          .rename("n").reset_index())
+    tp.to_csv(TIPOS_CSV, index=False)
+    _salvar_busca(args)
     cols = ["finalista", "localizacao", "cena", "n", "exato_n", "exato", "exato_ic95_inf",
             "exato_ic95_sup", "ultimos4", "cer", "sem_leitura", "seg_p50", "seg_p95"]
     with pd.option_context("display.width", 250, "display.max_rows", 200):
         print(tab[cols].round(3).to_string(index=False))
         print(er.head(30).to_string(index=False))
+        print(tp.pivot_table(index=["finalista", "localizacao"], columns="tipo", values="n",
+                             fill_value=0).to_string())
     print(f"-> {TESTE_CSV}, {ERROS_CSV}; por foto em {dados / 'teste_por_foto.csv'} (fora do git)")
 
 

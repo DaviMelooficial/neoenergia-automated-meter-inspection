@@ -70,6 +70,10 @@ SSOCR_OPCOES = ["-d -1 -T", "-d -1 -t 40", "-d -1 -t 55", "-d -1 -T -C -c digits
 # por foto). Ver o relatorio.
 VLMS = ("qwen2.5vl:3b",)
 FAMILIAS = ("tesseract", "ssocr", "rapid", "easy", "vlm")
+# Pontos de partida do passo guloso por familia. O protocolo previa as 5 melhores de cada; com a
+# maquina compartilhada (load 60-85) isso dava ~600 pipelines x 160 fotos. Ficaram mais pontos
+# onde o pre-processamento pesa (Tesseract, PP-OCRv4) e um nas demais (desvio declarado).
+GULOSA_TOP = {"tesseract": 3, "rapid": 2, "easy": 1, "ssocr": 1}
 # A receita do M9 (`ocr.preparar_tesseract`): cinza, ampliar, CLAHE 2, blur 3x3, Otsu. O M9
 # ampliava ate 120 px de altura; aqui o mais perto e 2x (mediana do recorte: 56 px).
 RECEITA_M9 = pre.Config(fator=2.0, clahe=2.0, denoise="gauss", binarizacao="otsu")
@@ -356,7 +360,8 @@ def rodar_pipeline(p: dict, rgb: np.ndarray, loc: dict | None,
         seg_loc = loc[p["loc"]]["seg"]
     achou = caixa is not None
     t0 = time.perf_counter()
-    recorte = (ocr.recortar_caixa(rgb, caixa) if achou else ocr.recorte_central(rgb, 0.5))
+    recorte = (ocr.recortar_caixa(rgb, caixa, margem=opc.get("margem", 0.1)) if achou
+               else ocr.recorte_central(rgb, 0.5))
     img = pre.aplicar(recorte, pre.Config.da_chave(p["pre"])) if p.get("pre") else recorte
     if opc.get("ampliar"):
         img = cv2.resize(img, None, fx=opc["ampliar"], fy=opc["ampliar"],
@@ -592,8 +597,8 @@ def dev_gulosa(args) -> None:
     t = _tabela_busca(args, dev)
     idx = _indice(args)
     novos = []
-    for fam in ("tesseract", "ssocr", "rapid", "easy"):
-        for k in ranking(t, fam, top=5):
+    for fam, top in GULOSA_TOP.items():
+        for k in ranking(t, fam, top=top):
             p = idx[k]
             if not p.get("pre"):
                 continue

@@ -278,8 +278,10 @@ def _gravar_json(destino: Path, obj) -> None:
 
 
 def _init_worker() -> None:
+    """Um nucleo por processo: Tesseract (OpenMP), OpenCV e torch sem threads proprias."""
     os.environ["OMP_THREAD_LIMIT"] = "1"
     os.environ["OMP_NUM_THREADS"] = "1"
+    cv2.setNumThreads(1)
 
 
 def _loc_tarefa(tarefa) -> str:

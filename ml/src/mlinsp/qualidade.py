@@ -32,7 +32,7 @@ import cv2
 import numpy as np
 import pandas as pd
 import torch
-from sklearn.metrics import f1_score
+from sklearn.metrics import f1_score, roc_auc_score
 
 from mlinsp import degradacao, modelo
 from mlinsp.dados import CENAS, DEFEITOS, carregar_consolidar, carregar_imagem, ler_manifesto
@@ -254,6 +254,20 @@ def prever(m: modelo.ModeloTriagem, imagens: torch.Tensor, device, lote: int = 6
     return {k: np.concatenate(v) for k, v in partes.items()}
 
 
+CRITERIOS_PARADA = ("f1", "auroc", "perda")
+
+
+def pontuar_validacao(logit_legivel: np.ndarray, y: np.ndarray, criterio: str) -> float:
+    """Nota da epoca na validacao (maior e melhor) para os criterios fora do M7."""
+    ok = ~np.isnan(y)
+    z, yy = logit_legivel[ok].astype(np.float64), y[ok].astype(np.float64)
+    if criterio == "auroc":
+        return float(roc_auc_score(yy.astype(int), z))
+    if criterio == "perda":
+        return -float(np.mean(np.logaddexp(0.0, z) - yy * z))
+    raise ValueError(f"criterio de parada desconhecido: {criterio}")
+
+
 def macro_f1_legivel(logit_legivel: np.ndarray, y: np.ndarray, limiar: float = 0.5) -> float:
     ok = ~np.isnan(y)
     p = 1 / (1 + np.exp(-logit_legivel[ok]))
@@ -265,15 +279,27 @@ def treinar(seed: int, cfg: Config, sint: Sintetico, img_tr: torch.Tensor,
             alvos_tr: dict, img_va: torch.Tensor, y_va_legivel: np.ndarray, device,
             pretreinado: bool = True) -> tuple:
     """Os dois estagios para uma semente. Devolve (modelo no melhor epoch, historico)."""
-    modelo.semear(seed)
-    g = torch.Generator().manual_seed(seed)
-    m = modelo.ModeloTriagem(pretreinado=pretreinado).to(device)
-    hist: dict[str, list] = {"estagio1_perda": [], "estagio2_perda": [], "estagio2_val_f1": []}
+    m, g, hist = estagio1(seed, cfg, sint, device, pretreinado)
+    return estagio2(m, g, hist, cfg, sint, img_tr, alvos_tr, img_va, y_va_legivel, device)
+
+
+def _pesos_sinteticos(sint: Sintetico, device) -> tuple[dict, torch.Tensor]:
     a_sint = _alvos_sinteticos(sint.defeitos)
     _, pw_sint, _ = modelo.pesos_desbalanceamento(
         {"cena": a_sint["cena"].numpy(), "defeitos": sint.defeitos,
          "legivel": a_sint["legivel"].numpy()})
-    pw_sint = pw_sint.to(device)
+    return a_sint, pw_sint.to(device)
+
+
+def estagio1(seed: int, cfg: Config, sint: Sintetico, device,
+             pretreinado: bool = True) -> tuple:
+    """Pre-treino sintetico (nao depende de rotulo humano). Devolve (modelo, gerador,
+    historico); o gerador segue para o estagio 2, que continua a mesma sequencia."""
+    modelo.semear(seed)
+    g = torch.Generator().manual_seed(seed)
+    m = modelo.ModeloTriagem(pretreinado=pretreinado).to(device)
+    hist: dict[str, list] = {"estagio1_perda": [], "estagio2_perda": [], "estagio2_val_f1": []}
+    a_sint, pw_sint = _pesos_sinteticos(sint, device)
 
     # Estagio 1: so a cabeca de defeitos tem alvo; o extrator inteiro treina.
     opt = torch.optim.AdamW(m.parameters(), lr=cfg.lr_1, weight_decay=cfg.weight_decay)
@@ -292,7 +318,26 @@ def treinar(seed: int, cfg: Config, sint: Sintetico, img_tr: torch.Tensor,
             sched.step()
             soma += perda.item() * len(idx)
         hist["estagio1_perda"].append(soma / len(sint.imagens))
+    return m, g, hist
 
+
+def estagio2(m: modelo.ModeloTriagem, g: torch.Generator, hist: dict, cfg: Config,
+             sint: Sintetico, img_tr: torch.Tensor, alvos_tr: dict, img_va: torch.Tensor,
+             y_va_legivel: np.ndarray, device, passos_por_epoca: int | None = None,
+             criterio: str = "f1") -> tuple:
+    """Ajuste fino com os rotulos humanos a partir do fim do estagio 1. Devolve (modelo no
+    melhor epoch, historico).
+
+    `passos_por_epoca` (so a curva de aprendizado usa): cada epoca passa a ter esse numero
+    de lotes cheios, emendando permutacoes do treino, para comparar tamanhos de treino com o
+    mesmo orcamento de passos. None = uma passada pelo treino, o M7.
+
+    `criterio` (so a curva usa): o que escolhe a epoca na validacao. "f1" = macro-F1 de
+    legivel a 0,5, o M7; "auroc" = AUROC de legivel; "perda" = BCE de legivel (menor e
+    melhor). Paciencia, minimo e teto sao os da Config nos tres."""
+    if criterio not in CRITERIOS_PARADA:
+        raise ValueError(f"criterio de parada desconhecido: {criterio}")
+    a_sint, pw_sint = _pesos_sinteticos(sint, device)
     # Estagio 2: rotulos humanos (cena + legivel) com lotes sinteticos intercalados.
     peso_cena, _, pw_leg = (t.to(device) for t in modelo.pesos_desbalanceamento(alvos_tr))
     a_tr = {k: torch.tensor(v) for k, v in alvos_tr.items()}
@@ -300,12 +345,20 @@ def treinar(seed: int, cfg: Config, sint: Sintetico, img_tr: torch.Tensor,
         {"params": m.extrator.parameters(), "lr": cfg.lr_2_extrator},
         {"params": m.cabecas.parameters(), "lr": cfg.lr_2_cabecas},
     ], weight_decay=cfg.weight_decay)
-    melhor, melhor_f1, sem_melhora = copy.deepcopy(m.state_dict()), -1.0, 0
+    # A sentinela -1 e a do M7 (macro-F1 >= 0); -BCE pode ficar abaixo de -1.
+    piso = -1.0 if criterio == "f1" else -np.inf
+    melhor, melhor_f1, sem_melhora = copy.deepcopy(m.state_dict()), piso, 0
     for _ in range(cfg.epocas_2):
         m.train()
         soma, n = 0.0, 0
         ordem_sint = torch.randperm(len(sint.imagens), generator=g).split(cfg.lote)
-        for j, idx in enumerate(torch.randperm(len(img_tr), generator=g).split(cfg.lote)):
+        ordem = torch.randperm(len(img_tr), generator=g)
+        if passos_por_epoca is not None:
+            voltas = -(-passos_por_epoca * cfg.lote // len(img_tr))
+            ordem = torch.cat([ordem] + [torch.randperm(len(img_tr), generator=g)
+                                         for _ in range(voltas - 1)])
+            ordem = ordem[: passos_por_epoca * cfg.lote]
+        for j, idx in enumerate(ordem.split(cfg.lote)):
             opt.zero_grad()
             saida = m(_entrada(img_tr[idx], device, cfg, g))
             perda = modelo.perda_triagem(
@@ -320,17 +373,27 @@ def treinar(seed: int, cfg: Config, sint: Sintetico, img_tr: torch.Tensor,
             soma += perda.item() * len(idx)
             n += len(idx)
         hist["estagio2_perda"].append(soma / n)
-        f1 = macro_f1_legivel(prever(m, img_va, device)["legivel"], y_va_legivel)
+        logit_va = prever(m, img_va, device)["legivel"]
+        f1 = macro_f1_legivel(logit_va, y_va_legivel)
         hist["estagio2_val_f1"].append(f1)
-        if f1 > melhor_f1:
-            melhor, melhor_f1, sem_melhora = copy.deepcopy(m.state_dict()), f1, 0
+        nota = f1
+        if criterio != "f1":
+            nota = pontuar_validacao(logit_va, y_va_legivel, criterio)
+            hist.setdefault("estagio2_val_criterio", []).append(nota)
+        if nota > melhor_f1:
+            melhor, melhor_f1, sem_melhora = copy.deepcopy(m.state_dict()), nota, 0
         else:
             sem_melhora += 1
             if sem_melhora >= cfg.paciencia and len(hist["estagio2_val_f1"]) >= cfg.min_epocas_2:
                 break
     m.load_state_dict(melhor)
-    hist["melhor_epoca_2"] = int(np.argmax(hist["estagio2_val_f1"])) + 1
-    hist["melhor_val_f1"] = melhor_f1
+    notas = hist["estagio2_val_f1"] if criterio == "f1" else hist["estagio2_val_criterio"]
+    hist["melhor_epoca_2"] = int(np.argmax(notas)) + 1
+    if criterio == "f1":
+        hist["melhor_val_f1"] = melhor_f1
+    else:
+        hist["melhor_val_f1"] = hist["estagio2_val_f1"][hist["melhor_epoca_2"] - 1]
+        hist["melhor_val_criterio"] = melhor_f1
     return m.eval(), hist
 
 

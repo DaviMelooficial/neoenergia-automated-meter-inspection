@@ -1,0 +1,1953 @@
+{
+ "desenho": "b3a7e90242ba",
+ "n_boot": 2000,
+ "alvo_precisao": 0.95,
+ "limiares": {
+  "v1": [
+   {
+    "precisao95": 0.740812216896481,
+    "youden": 0.5088980618451725
+   }
+  ],
+  "v1_politica": [
+   {
+    "precisao95": 0.7452361048653405,
+    "youden": 0.49315373703596466
+   }
+  ],
+  "heuristica": [
+   {
+    "precisao95": 0.6335548855355448,
+    "youden": 0.05079863288752458
+   }
+  ],
+  "v2": [
+   {
+    "precisao95": 0.8054128777688948,
+    "youden": 0.4501454921097039
+   },
+   {
+    "precisao95": 0.8158208092176262,
+    "youden": 0.56506340822766
+   },
+   {
+    "precisao95": 0.6122442436790925,
+    "youden": 0.6122442436790925
+   }
+  ],
+  "v2+lab2": [
+   {
+    "precisao95": 0.8117968178289421,
+    "youden": 0.30655702689709763
+   },
+   {
+    "precisao95": 0.7217288453980961,
+    "youden": 0.578146739943195
+   },
+   {
+    "precisao95": 0.8336392302622939,
+    "youden": 0.6610086672641082
+   }
+  ]
+ },
+ "ponto": {
+  "v1": {
+   "auroc_rota": 0.9079904510821589,
+   "auroc_legivel": 0.8690151885400863,
+   "precisao95_reprovar_precisao": 0.8727656939172036,
+   "precisao95_reprovar_recall": 0.6353265470463133,
+   "precisao95_confirmar_precisao": 0.720902853681341,
+   "precisao95_confirmar_recall": 0.9104746698599606,
+   "precisao95_cobertura_reprovar": 0.35778970799166465,
+   "youden_reprovar_precisao": 0.8146223757712331,
+   "youden_reprovar_recall": 0.8260377306546083,
+   "youden_confirmar_precisao": 0.8295409329709532,
+   "youden_confirmar_recall": 0.8183048930579115,
+   "youden_cobertura_reprovar": 0.4983931422694921,
+   "cena_acuracia": 0.7823882455474681,
+   "cena_recall_digital": 0.9374401631245862,
+   "cena_precisao_digital": 0.8378378378378378,
+   "cena_recall_eletromecanico": 0.21756650375792128,
+   "cena_precisao_eletromecanico": 0.375,
+   "cena_recall_sem_display": 0.6627318856929064,
+   "cena_precisao_sem_display": 0.7397277281269224,
+   "motivo_top1": 0.2708126271119251,
+   "motivo_top2": 0.4804219710731258
+  },
+  "v1_politica": {
+   "auroc_rota": 0.899323502173538,
+   "auroc_legivel": 0.8690151885400863,
+   "precisao95_reprovar_precisao": 0.8639069521500101,
+   "precisao95_reprovar_recall": 0.5879421414040621,
+   "precisao95_confirmar_precisao": 0.695674283730214,
+   "precisao95_confirmar_recall": 0.9104746698599606,
+   "precisao95_cobertura_reprovar": 0.3345000052468824,
+   "youden_reprovar_precisao": 0.8330315766785216,
+   "youden_reprovar_recall": 0.7980116041378456,
+   "youden_confirmar_precisao": 0.8123837287355439,
+   "youden_confirmar_recall": 0.8453946711904998,
+   "youden_cobertura_reprovar": 0.47084314362263535
+  },
+  "heuristica": {
+   "auroc_rota": 0.6231590570650699,
+   "auroc_legivel": 0.6564083598506472,
+   "precisao95_reprovar_precisao": 1.0,
+   "precisao95_reprovar_recall": 0.027617662662512914,
+   "precisao95_confirmar_precisao": 0.5154917647967844,
+   "precisao95_confirmar_recall": 1.0,
+   "precisao95_cobertura_reprovar": 0.013574237034263246,
+   "youden_reprovar_precisao": 0.6300536431120504,
+   "youden_reprovar_recall": 0.47787995460826016,
+   "youden_confirmar_precisao": 0.5908437454853156,
+   "youden_confirmar_recall": 0.7287795629178724,
+   "youden_cobertura_reprovar": 0.3727947560448228
+  },
+  "v2": {
+   "auroc_rota": 0.9084610109207513,
+   "auroc_legivel": 0.865155678214883,
+   "precisao95_reprovar_precisao": 0.9066133853787317,
+   "precisao95_reprovar_recall": 0.571944137651757,
+   "precisao95_confirmar_precisao": 0.6952000221183142,
+   "precisao95_confirmar_recall": 0.942960893235317,
+   "precisao95_cobertura_reprovar": 0.3101178348528121,
+   "youden_reprovar_precisao": 0.8621285062392131,
+   "youden_reprovar_recall": 0.7111800967418827,
+   "youden_confirmar_precisao": 0.7646071467847917,
+   "youden_confirmar_recall": 0.8860293383893821,
+   "youden_cobertura_reprovar": 0.40750246879623814,
+   "cena_acuracia": 0.7210130459588237,
+   "cena_recall_digital": 0.7736162053443859,
+   "cena_precisao_digital": 0.8870144829223006,
+   "cena_recall_eletromecanico": 0.37014331784337795,
+   "cena_precisao_eletromecanico": 0.3167812117865663,
+   "cena_recall_sem_display": 0.8289756445105086,
+   "cena_precisao_sem_display": 0.6138007265327983,
+   "motivo_top1": 0.4395271016604838,
+   "motivo_top2": 0.8106990697768817
+  },
+  "v2+lab2": {
+   "auroc_rota": 0.9233152872304754,
+   "auroc_legivel": 0.886647246213038,
+   "precisao95_reprovar_precisao": 0.9005211089640759,
+   "precisao95_reprovar_recall": 0.6737179354820948,
+   "precisao95_confirmar_precisao": 0.7494602331584451,
+   "precisao95_confirmar_recall": 0.9285345219483528,
+   "precisao95_cobertura_reprovar": 0.3674759591531127,
+   "youden_reprovar_precisao": 0.8489893953745199,
+   "youden_reprovar_recall": 0.7980116041378457,
+   "youden_confirmar_precisao": 0.8206528048224367,
+   "youden_confirmar_recall": 0.858058078036124,
+   "youden_cobertura_reprovar": 0.46440387269627353,
+   "cena_acuracia": 0.7550023155320423,
+   "cena_recall_digital": 0.8179522052007767,
+   "cena_precisao_digital": 0.9063658307016066,
+   "cena_recall_eletromecanico": 0.4031698630413336,
+   "cena_precisao_eletromecanico": 0.4331866095225454,
+   "cena_recall_sem_display": 0.8207174076033249,
+   "cena_precisao_sem_display": 0.5803835806394936,
+   "motivo_top1": 0.44823240232175415,
+   "motivo_top2": 0.8441252443680902
+  },
+  "v2-v1": {
+   "auroc_rota": 0.00047055983859234374,
+   "auroc_legivel": -0.0038595103252032636,
+   "precisao95_reprovar_precisao": 0.03384769146152811,
+   "precisao95_reprovar_recall": -0.0633824093945563,
+   "precisao95_confirmar_precisao": -0.025702831563026773,
+   "precisao95_confirmar_recall": 0.03248622337535634,
+   "precisao95_cobertura_reprovar": -0.04767187313885257,
+   "youden_reprovar_precisao": 0.04750613046798002,
+   "youden_reprovar_recall": -0.11485763391272563,
+   "youden_confirmar_precisao": -0.06493378618616152,
+   "youden_confirmar_recall": 0.0677244453314706,
+   "youden_cobertura_reprovar": -0.09089067347325397,
+   "cena_acuracia": -0.06137519958864446,
+   "cena_recall_digital": -0.1638239577802003,
+   "cena_precisao_digital": 0.04917664508446273,
+   "cena_recall_eletromecanico": 0.15257681408545667,
+   "cena_precisao_eletromecanico": -0.05821878821343368,
+   "cena_recall_sem_display": 0.16624375881760223,
+   "cena_precisao_sem_display": -0.12592700159412418,
+   "motivo_top1": 0.1687144745485587,
+   "motivo_top2": 0.3302770987037559
+  },
+  "v2-v1_politica": {
+   "auroc_rota": 0.009137508747213308,
+   "auroc_legivel": -0.0038595103252032636,
+   "precisao95_reprovar_precisao": 0.042706433228721585,
+   "precisao95_reprovar_recall": -0.01599800375230509,
+   "precisao95_confirmar_precisao": -0.00047426161189978444,
+   "precisao95_confirmar_recall": 0.03248622337535634,
+   "precisao95_cobertura_reprovar": -0.024382170394070313,
+   "youden_reprovar_precisao": 0.029096929560691542,
+   "youden_reprovar_recall": -0.0868315073959629,
+   "youden_confirmar_precisao": -0.047776581950752184,
+   "youden_confirmar_recall": 0.04063466719888231,
+   "youden_cobertura_reprovar": -0.06334067482639721
+  },
+  "v2-heuristica": {
+   "auroc_rota": 0.28530195385568136,
+   "auroc_legivel": 0.20874731836423588,
+   "precisao95_reprovar_precisao": -0.0933866146212683,
+   "precisao95_reprovar_recall": 0.5443264749892441,
+   "precisao95_confirmar_precisao": 0.17970825732152984,
+   "precisao95_confirmar_recall": -0.057039106764683045,
+   "precisao95_cobertura_reprovar": 0.29654359781854883,
+   "youden_reprovar_precisao": 0.23207486312716274,
+   "youden_reprovar_recall": 0.2333001421336225,
+   "youden_confirmar_precisao": 0.1737634012994761,
+   "youden_confirmar_recall": 0.15724977547150976,
+   "youden_cobertura_reprovar": 0.03470771275141532
+  },
+  "v2+lab2-v2": {
+   "auroc_rota": 0.014854276309724135,
+   "auroc_legivel": 0.021491567998154992,
+   "precisao95_reprovar_precisao": -0.006092276414655817,
+   "precisao95_reprovar_recall": 0.1017737978303378,
+   "precisao95_confirmar_precisao": 0.0542602110401309,
+   "precisao95_confirmar_recall": -0.014426371286964113,
+   "precisao95_cobertura_reprovar": 0.05735812430030063,
+   "youden_reprovar_precisao": -0.013139110864693215,
+   "youden_reprovar_recall": 0.08683150739596301,
+   "youden_confirmar_precisao": 0.05604565803764505,
+   "youden_confirmar_recall": -0.027971260353258143,
+   "youden_cobertura_reprovar": 0.0569014039000354,
+   "cena_acuracia": 0.03398926957321868,
+   "cena_recall_digital": 0.044335999856390806,
+   "cena_precisao_digital": 0.019351347779306027,
+   "cena_recall_eletromecanico": 0.03302654519795567,
+   "cena_precisao_eletromecanico": 0.11640539773597908,
+   "cena_recall_sem_display": -0.008258236907183747,
+   "cena_precisao_sem_display": -0.03341714589330469,
+   "motivo_top1": 0.008705300661270343,
+   "motivo_top2": 0.03342617459120856
+  },
+  "v2+lab2-v1": {
+   "auroc_rota": 0.015324836148316479,
+   "auroc_legivel": 0.01763205767295173,
+   "precisao95_reprovar_precisao": 0.02775541504687229,
+   "precisao95_reprovar_recall": 0.03839138843578149,
+   "precisao95_confirmar_precisao": 0.028557379477104128,
+   "precisao95_confirmar_recall": 0.018059852088392225,
+   "precisao95_cobertura_reprovar": 0.009686251161448056,
+   "youden_reprovar_precisao": 0.03436701960328681,
+   "youden_reprovar_recall": -0.028026126516762617,
+   "youden_confirmar_precisao": -0.008888128148516472,
+   "youden_confirmar_recall": 0.03975318497821245,
+   "youden_cobertura_reprovar": -0.03398926957321857,
+   "cena_acuracia": -0.027385930015425775,
+   "cena_recall_digital": -0.1194879579238095,
+   "cena_precisao_digital": 0.06852799286376876,
+   "cena_recall_eletromecanico": 0.18560335928341234,
+   "cena_precisao_eletromecanico": 0.058186609522545396,
+   "cena_recall_sem_display": 0.15798552191041848,
+   "cena_precisao_sem_display": -0.15934414748742887,
+   "motivo_top1": 0.17741977520982904,
+   "motivo_top2": 0.36370327329496444
+  },
+  "v2+lab2-v1_politica": {
+   "auroc_rota": 0.023991785056937442,
+   "auroc_legivel": 0.01763205767295173,
+   "precisao95_reprovar_precisao": 0.03661415681406577,
+   "precisao95_reprovar_recall": 0.08577579407803271,
+   "precisao95_confirmar_precisao": 0.05378594942823112,
+   "precisao95_confirmar_recall": 0.018059852088392225,
+   "precisao95_cobertura_reprovar": 0.032975953906230315,
+   "youden_reprovar_precisao": 0.015957818695998327,
+   "youden_reprovar_recall": 1.1102230246251565e-16,
+   "youden_confirmar_precisao": 0.008269076086892868,
+   "youden_confirmar_recall": 0.01266340684562417,
+   "youden_cobertura_reprovar": -0.0064392709263618175
+  }
+ },
+ "ic95": {
+  "v1": {
+   "auroc_rota": [
+    0.8587644985502836,
+    0.9498663186210159
+   ],
+   "auroc_legivel": [
+    0.8023881179646978,
+    0.9276972671989686
+   ],
+   "precisao95_reprovar_precisao": [
+    0.782357359972612,
+    0.953206062603371
+   ],
+   "precisao95_reprovar_recall": [
+    0.5366443000971529,
+    0.7387795345777188
+   ],
+   "precisao95_confirmar_precisao": [
+    0.6347074471560307,
+    0.8070806051350166
+   ],
+   "precisao95_confirmar_recall": [
+    0.8420678489924134,
+    0.9691326258240917
+   ],
+   "precisao95_cobertura_reprovar": [
+    0.29311283862412385,
+    0.42669832176395744
+   ],
+   "youden_reprovar_precisao": [
+    0.729195258537761,
+    0.8969978536410234
+   ],
+   "youden_reprovar_recall": [
+    0.7388373323821215,
+    0.9019014632812047
+   ],
+   "youden_confirmar_precisao": [
+    0.7411553555960786,
+    0.9066740618951021
+   ],
+   "youden_confirmar_recall": [
+    0.7251333551287922,
+    0.8985721829274603
+   ],
+   "youden_cobertura_reprovar": [
+    0.4253200184027496,
+    0.5728109523422913
+   ],
+   "cena_acuracia": [
+    0.7190277594251958,
+    0.8444034085888151
+   ],
+   "cena_recall_digital": [
+    0.8989677878803759,
+    0.9718614745787044
+   ],
+   "cena_precisao_digital": [
+    0.7678571428571428,
+    0.9017857142857143
+   ],
+   "cena_recall_eletromecanico": [
+    0.09479090361576031,
+    0.37044316281160994
+   ],
+   "cena_precisao_eletromecanico": [
+    0.125,
+    0.625
+   ],
+   "cena_recall_sem_display": [
+    0.5335415745879251,
+    0.8174494888563338
+   ],
+   "cena_precisao_sem_display": [
+    0.601509888288004,
+    0.8775510204081634
+   ],
+   "motivo_top1": [
+    0.15631966253793228,
+    0.40195660183341225
+   ],
+   "motivo_top2": [
+    0.33852140962874044,
+    0.6193272434826851
+   ]
+  },
+  "v1_politica": {
+   "auroc_rota": [
+    0.8484796580202713,
+    0.9450027396754048
+   ],
+   "auroc_legivel": [
+    0.8023881179646978,
+    0.9276972671989686
+   ],
+   "precisao95_reprovar_precisao": [
+    0.7686034525147242,
+    0.9492597225984224
+   ],
+   "precisao95_reprovar_recall": [
+    0.4928083482403249,
+    0.6899224004654037
+   ],
+   "precisao95_confirmar_precisao": [
+    0.6091345367241844,
+    0.7818532197243097
+   ],
+   "precisao95_confirmar_recall": [
+    0.8420678489924134,
+    0.9691326258240917
+   ],
+   "precisao95_cobertura_reprovar": [
+    0.2697699947986827,
+    0.4022816861988766
+   ],
+   "youden_reprovar_precisao": [
+    0.746644076673669,
+    0.9128535506240859
+   ],
+   "youden_reprovar_recall": [
+    0.7053639201581928,
+    0.8801635679764866
+   ],
+   "youden_confirmar_precisao": [
+    0.721405715012352,
+    0.8891107398227179
+   ],
+   "youden_confirmar_recall": [
+    0.7615108548386184,
+    0.9221076256077966
+   ],
+   "youden_cobertura_reprovar": [
+    0.40061935908365137,
+    0.5452945708505859
+   ]
+  },
+  "heuristica": {
+   "auroc_rota": [
+    0.5430311515247945,
+    0.6939409404627072
+   ],
+   "auroc_legivel": [
+    0.5580337399831687,
+    0.7426773713542943
+   ],
+   "precisao95_reprovar_precisao": [
+    1.0,
+    1.0
+   ],
+   "precisao95_reprovar_recall": [
+    0.005765516948776267,
+    0.05395616751502292
+   ],
+   "precisao95_confirmar_precisao": [
+    0.4444265592526371,
+    0.5901995980750585
+   ],
+   "precisao95_confirmar_recall": [
+    1.0,
+    1.0
+   ],
+   "precisao95_cobertura_reprovar": [
+    0.002714847406852649,
+    0.027148474068526492
+   ],
+   "youden_reprovar_precisao": [
+    0.510355860739501,
+    0.750376408915848
+   ],
+   "youden_reprovar_recall": [
+    0.3695357427961957,
+    0.5776450615228378
+   ],
+   "youden_confirmar_precisao": [
+    0.497264422017734,
+    0.6752574564013164
+   ],
+   "youden_confirmar_recall": [
+    0.6342866709368709,
+    0.8174717198343535
+   ],
+   "youden_cobertura_reprovar": [
+    0.2996939660921607,
+    0.44575476126961305
+   ]
+  },
+  "v2": {
+   "auroc_rota": [
+    0.8621407855289706,
+    0.9463841983625321
+   ],
+   "auroc_legivel": [
+    0.7979274631769303,
+    0.9190187977454874
+   ],
+   "precisao95_reprovar_precisao": [
+    0.8332191868459199,
+    0.9682871487665515
+   ],
+   "precisao95_reprovar_recall": [
+    0.4874285098436605,
+    0.6596876219532477
+   ],
+   "precisao95_confirmar_precisao": [
+    0.6096774067324923,
+    0.7762507520263814
+   ],
+   "precisao95_confirmar_recall": [
+    0.8945861360144205,
+    0.9815150775149515
+   ],
+   "precisao95_cobertura_reprovar": [
+    0.26222859120103353,
+    0.3666925374788491
+   ],
+   "youden_reprovar_precisao": [
+    0.7862447968819096,
+    0.9271897667349226
+   ],
+   "youden_reprovar_recall": [
+    0.628416153212747,
+    0.7937616431047714
+   ],
+   "youden_confirmar_precisao": [
+    0.6805443808498404,
+    0.841231691057893
+   ],
+   "youden_confirmar_recall": [
+    0.8236350328630175,
+    0.9398347305082227
+   ],
+   "youden_cobertura_reprovar": [
+    0.3477382099561158,
+    0.4704890820431986
+   ],
+   "cena_acuracia": [
+    0.6582372457724396,
+    0.7817465532700321
+   ],
+   "cena_recall_digital": [
+    0.7101326584420792,
+    0.8425590551005723
+   ],
+   "cena_precisao_digital": [
+    0.8235801828439556,
+    0.941527495980684
+   ],
+   "cena_recall_eletromecanico": [
+    0.21923890217382228,
+    0.5360414750293895
+   ],
+   "cena_precisao_eletromecanico": [
+    0.17987772924895973,
+    0.468860382776468
+   ],
+   "cena_recall_sem_display": [
+    0.7156584196498582,
+    0.9352816426101838
+   ],
+   "cena_precisao_sem_display": [
+    0.5037703182722414,
+    0.7344232844196501
+   ],
+   "motivo_top1": [
+    0.3257817493879237,
+    0.5592242165577326
+   ],
+   "motivo_top2": [
+    0.7139942100543949,
+    0.9019213345627525
+   ]
+  },
+  "v2+lab2": {
+   "auroc_rota": [
+    0.8791050082787046,
+    0.9596778902127567
+   ],
+   "auroc_legivel": [
+    0.823624352049776,
+    0.9390266627882387
+   ],
+   "precisao95_reprovar_precisao": [
+    0.825650757442412,
+    0.9640173153745002
+   ],
+   "precisao95_reprovar_recall": [
+    0.586258805298173,
+    0.757174260123075
+   ],
+   "precisao95_confirmar_precisao": [
+    0.6670392346758185,
+    0.8242586221488899
+   ],
+   "precisao95_confirmar_recall": [
+    0.8727484346445381,
+    0.9755712285585001
+   ],
+   "precisao95_cobertura_reprovar": [
+    0.31002407185642256,
+    0.4285248820510044
+   ],
+   "youden_reprovar_precisao": [
+    0.7706843036302345,
+    0.9173221613594053
+   ],
+   "youden_reprovar_recall": [
+    0.7219009016026819,
+    0.8697988646670606
+   ],
+   "youden_confirmar_precisao": [
+    0.7416232061102115,
+    0.8903658034148342
+   ],
+   "youden_confirmar_recall": [
+    0.7853948652581865,
+    0.9212432934798618
+   ],
+   "youden_cobertura_reprovar": [
+    0.40010796956329564,
+    0.52919148839003
+   ],
+   "cena_acuracia": [
+    0.6985233440586054,
+    0.8101105044633481
+   ],
+   "cena_recall_digital": [
+    0.7564229121425443,
+    0.8762439675528769
+   ],
+   "cena_precisao_digital": [
+    0.8505612912996044,
+    0.9543112016733427
+   ],
+   "cena_recall_eletromecanico": [
+    0.264203076492154,
+    0.5607481632965501
+   ],
+   "cena_precisao_eletromecanico": [
+    0.26767579266996355,
+    0.604012058255103
+   ],
+   "cena_recall_sem_display": [
+    0.706358152531231,
+    0.9325103096782134
+   ],
+   "cena_precisao_sem_display": [
+    0.46960440473889214,
+    0.7054339171304235
+   ],
+   "motivo_top1": [
+    0.338788276171098,
+    0.5725393543539784
+   ],
+   "motivo_top2": [
+    0.7537951273247138,
+    0.9225865622619757
+   ]
+  },
+  "v2-v1": {
+   "auroc_rota": [
+    -0.023937514090958813,
+    0.024771868340884247
+   ],
+   "auroc_legivel": [
+    -0.03621285290855158,
+    0.028220380381265352
+   ],
+   "precisao95_reprovar_precisao": [
+    -0.027309456384773573,
+    0.10312000175449544
+   ],
+   "precisao95_reprovar_recall": [
+    -0.15877785300838615,
+    0.027283428447200015
+   ],
+   "precisao95_confirmar_precisao": [
+    -0.08096608856301096,
+    0.0234187625216399
+   ],
+   "precisao95_confirmar_recall": [
+    -0.01239656447889983,
+    0.08493887801576215
+   ],
+   "precisao95_cobertura_reprovar": [
+    -0.10278151704445136,
+    0.0019614690244313874
+   ],
+   "youden_reprovar_precisao": [
+    -0.00717851859117751,
+    0.10433214426921891
+   ],
+   "youden_reprovar_recall": [
+    -0.18784858251435496,
+    -0.037026750676839505
+   ],
+   "youden_confirmar_precisao": [
+    -0.12697681568448144,
+    -0.006828945854194363
+   ],
+   "youden_confirmar_recall": [
+    0.011249958317359667,
+    0.13085470065247495
+   ],
+   "youden_cobertura_reprovar": [
+    -0.1391592074639388,
+    -0.04265911533282638
+   ],
+   "cena_acuracia": [
+    -0.12394575893806403,
+    0.0007427100092289465
+   ],
+   "cena_recall_digital": [
+    -0.23346863440920484,
+    -0.09717091229073159
+   ],
+   "cena_precisao_digital": [
+    0.005480030731958421,
+    0.09489177448291032
+   ],
+   "cena_recall_eletromecanico": [
+    -0.006257897329606493,
+    0.31292418757052065
+   ],
+   "cena_precisao_eletromecanico": [
+    -0.2851763238781167,
+    0.14886925791098282
+   ],
+   "cena_recall_sem_display": [
+    0.04555675844197484,
+    0.27862373273154856
+   ],
+   "cena_precisao_sem_display": [
+    -0.24006320416660817,
+    -0.014373817422171037
+   ],
+   "motivo_top1": [
+    -0.01463717511500336,
+    0.33726393709351654
+   ],
+   "motivo_top2": [
+    0.18441216926861248,
+    0.47792199753920894
+   ]
+  },
+  "v2-v1_politica": {
+   "auroc_rota": [
+    -0.01646733505447901,
+    0.03638792928986873
+   ],
+   "auroc_legivel": [
+    -0.03621285290855158,
+    0.028220380381265352
+   ],
+   "precisao95_reprovar_precisao": [
+    -0.021587683427435535,
+    0.11314034680431145
+   ],
+   "precisao95_reprovar_recall": [
+    -0.11835336530490607,
+    0.07661744548155372
+   ],
+   "precisao95_confirmar_precisao": [
+    -0.05614576169825461,
+    0.047228565093017795
+   ],
+   "precisao95_confirmar_recall": [
+    -0.01239656447889983,
+    0.08493887801576215
+   ],
+   "precisao95_cobertura_reprovar": [
+    -0.07957466182462271,
+    0.027004298427849936
+   ],
+   "youden_reprovar_precisao": [
+    -0.023943481724310926,
+    0.08521827576229005
+   ],
+   "youden_reprovar_recall": [
+    -0.16394228290685095,
+    -0.0035356870343701257
+   ],
+   "youden_confirmar_precisao": [
+    -0.10620410102801114,
+    0.008938598984183446
+   ],
+   "youden_confirmar_recall": [
+    -0.012011945936280253,
+    0.09512699541556215
+   ],
+   "youden_cobertura_reprovar": [
+    -0.11021947967910084,
+    -0.014607141062156843
+   ]
+  },
+  "v2-heuristica": {
+   "auroc_rota": [
+    0.2178559022510244,
+    0.36267094070794453
+   ],
+   "auroc_legivel": [
+    0.12945141223221923,
+    0.2992187739794129
+   ],
+   "precisao95_reprovar_precisao": [
+    -0.16679669294755187,
+    -0.03166080297973005
+   ],
+   "precisao95_reprovar_recall": [
+    0.45932952845564745,
+    0.6348392143935806
+   ],
+   "precisao95_confirmar_precisao": [
+    0.13932563207214227,
+    0.22508712471914769
+   ],
+   "precisao95_confirmar_recall": [
+    -0.10541386398557955,
+    -0.018484922485048537
+   ],
+   "precisao95_cobertura_reprovar": [
+    0.24642186295575852,
+    0.35393295142473097
+   ],
+   "youden_reprovar_precisao": [
+    0.13841280250988341,
+    0.33239612837227894
+   ],
+   "youden_reprovar_recall": [
+    0.11330464161417422,
+    0.3607812807857878
+   ],
+   "youden_confirmar_precisao": [
+    0.10390285558110418,
+    0.24921299636540428
+   ],
+   "youden_confirmar_recall": [
+    0.08006850005980332,
+    0.23572681600519832
+   ],
+   "youden_cobertura_reprovar": [
+    -0.03915860884758762,
+    0.11154889095634465
+   ]
+  },
+  "v2+lab2-v2": {
+   "auroc_rota": [
+    0.002310150643626538,
+    0.029610909305738647
+   ],
+   "auroc_legivel": [
+    0.0036903683013850413,
+    0.04139654155944466
+   ],
+   "precisao95_reprovar_precisao": [
+    -0.048033735799891474,
+    0.026917399500591504
+   ],
+   "precisao95_reprovar_recall": [
+    0.05625883307593584,
+    0.15036098022307295
+   ],
+   "precisao95_confirmar_precisao": [
+    0.02729978910582461,
+    0.08599523309877963
+   ],
+   "precisao95_confirmar_recall": [
+    -0.04650631649869863,
+    0.007189547843498165
+   ],
+   "precisao95_cobertura_reprovar": [
+    0.031152811859500692,
+    0.08770015418009913
+   ],
+   "youden_reprovar_precisao": [
+    -0.04243998300170699,
+    0.01607758150689837
+   ],
+   "youden_reprovar_recall": [
+    0.044913524378658774,
+    0.13269479144910043
+   ],
+   "youden_confirmar_precisao": [
+    0.026604952511671255,
+    0.09077794291883311
+   ],
+   "youden_confirmar_recall": [
+    -0.057400426143135175,
+    -0.001556605145928472
+   ],
+   "youden_cobertura_reprovar": [
+    0.03253270251769347,
+    0.08535656397413231
+   ],
+   "cena_acuracia": [
+    0.005030460856232222,
+    0.0647974541735452
+   ],
+   "cena_recall_digital": [
+    0.010869083895505848,
+    0.08226616497316182
+   ],
+   "cena_precisao_digital": [
+    0.0006207191925149043,
+    0.04048165932919729
+   ],
+   "cena_recall_eletromecanico": [
+    -0.04674107062270605,
+    0.12004561534743202
+   ],
+   "cena_precisao_eletromecanico": [
+    0.03692837543866469,
+    0.21451033435288736
+   ],
+   "cena_recall_sem_display": [
+    -0.05840658726166719,
+    0.03905825751601846
+   ],
+   "cena_precisao_sem_display": [
+    -0.07129672385688113,
+    -0.0032568835942191547
+   ],
+   "motivo_top1": [
+    -0.042412200290148395,
+    0.06302260646946882
+   ],
+   "motivo_top2": [
+    -0.008738460574159626,
+    0.08262081098647203
+   ]
+  },
+  "v2+lab2-v1": {
+   "auroc_rota": [
+    -0.003244250812152785,
+    0.03577081287199799
+   ],
+   "auroc_legivel": [
+    -0.007056453209720023,
+    0.04292456571215606
+   ],
+   "precisao95_reprovar_precisao": [
+    -0.02098810320209394,
+    0.08331832728211486
+   ],
+   "precisao95_reprovar_recall": [
+    -0.03881138749579752,
+    0.11243040306016287
+   ],
+   "precisao95_confirmar_precisao": [
+    -0.015638507499846882,
+    0.07211290708659042
+   ],
+   "precisao95_confirmar_recall": [
+    -0.017790407968510547,
+    0.06255335449053478
+   ],
+   "precisao95_cobertura_reprovar": [
+    -0.03260109954173545,
+    0.05151553464949079
+   ],
+   "youden_reprovar_precisao": [
+    -0.007104633250575909,
+    0.08074333035192738
+   ],
+   "youden_reprovar_recall": [
+    -0.09029561556491768,
+    0.036652804114541554
+   ],
+   "youden_confirmar_precisao": [
+    -0.05905944541780066,
+    0.04114027756804263
+   ],
+   "youden_confirmar_recall": [
+    -0.005749773621111411,
+    0.09270266224166948
+   ],
+   "youden_cobertura_reprovar": [
+    -0.07212197685222776,
+    0.006890234138904755
+   ],
+   "cena_acuracia": [
+    -0.08262828581406861,
+    0.030074143165696513
+   ],
+   "cena_recall_digital": [
+    -0.18087644249501292,
+    -0.06404111258354264
+   ],
+   "cena_precisao_digital": [
+    0.02681344571242899,
+    0.11308417565710313
+   ],
+   "cena_recall_eletromecanico": [
+    0.037680743424148795,
+    0.3329179404547407
+   ],
+   "cena_precisao_eletromecanico": [
+    -0.16039067763554507,
+    0.2788384167155319
+   ],
+   "cena_recall_sem_display": [
+    0.04188956717803805,
+    0.2650094509241884
+   ],
+   "cena_precisao_sem_display": [
+    -0.2792197223611652,
+    -0.03927292586719983
+   ],
+   "motivo_top1": [
+    0.0012949555043783344,
+    0.33832530447538217
+   ],
+   "motivo_top2": [
+    0.2037454856362022,
+    0.5149306280310493
+   ]
+  },
+  "v2+lab2-v1_politica": {
+   "auroc_rota": [
+    0.003467799212057113,
+    0.046840465768252224
+   ],
+   "auroc_legivel": [
+    -0.007056453209720023,
+    0.04292456571215606
+   ],
+   "precisao95_reprovar_precisao": [
+    -0.014370729968196527,
+    0.09598991782482415
+   ],
+   "precisao95_reprovar_recall": [
+    0.004924293224616139,
+    0.1623318492133438
+   ],
+   "precisao95_confirmar_precisao": [
+    0.010625609377772037,
+    0.09712873442585003
+   ],
+   "precisao95_confirmar_recall": [
+    -0.017790407968510547,
+    0.06255335449053478
+   ],
+   "precisao95_cobertura_reprovar": [
+    -0.011036044160431607,
+    0.07629771884194123
+   ],
+   "youden_reprovar_precisao": [
+    -0.026229059390312035,
+    0.05954510293260234
+   ],
+   "youden_reprovar_recall": [
+    -0.05992534156522163,
+    0.06779482123037643
+   ],
+   "youden_confirmar_precisao": [
+    -0.03711762118829004,
+    0.05840032048862153
+   ],
+   "youden_confirmar_recall": [
+    -0.03203921733416844,
+    0.05850013630008899
+   ],
+   "youden_cobertura_reprovar": [
+    -0.045020206940723395,
+    0.033092812102514135
+   ]
+  }
+ },
+ "sem_peso": {
+  "v1": {
+   "auroc_rota": 0.9308737864077671,
+   "auroc_legivel": 0.8755555555555556,
+   "precisao95_reprovar_precisao": 0.9156626506024096,
+   "precisao95_reprovar_recall": 0.7378640776699029,
+   "precisao95_confirmar_precisao": 0.7157894736842105,
+   "precisao95_confirmar_recall": 0.9066666666666666,
+   "precisao95_cobertura_reprovar": 0.46629213483146065,
+   "youden_reprovar_precisao": 0.8653846153846154,
+   "youden_reprovar_recall": 0.8737864077669902,
+   "youden_confirmar_precisao": 0.8243243243243243,
+   "youden_confirmar_recall": 0.8133333333333334,
+   "youden_cobertura_reprovar": 0.5842696629213483,
+   "cena_acuracia": 0.7808988764044944,
+   "cena_recall_digital": 0.9117647058823529,
+   "cena_precisao_digital": 0.8378378378378378,
+   "cena_recall_eletromecanico": 0.2222222222222222,
+   "cena_precisao_eletromecanico": 0.375,
+   "cena_recall_sem_display": 0.8163265306122449,
+   "cena_precisao_sem_display": 0.7843137254901961,
+   "motivo_top1": 0.25,
+   "motivo_top2": 0.46153846153846156
+  },
+  "v1_politica": {
+   "auroc_rota": 0.9187055016181228,
+   "auroc_legivel": 0.8755555555555556,
+   "precisao95_reprovar_precisao": 0.9090909090909091,
+   "precisao95_reprovar_recall": 0.6796116504854369,
+   "precisao95_confirmar_precisao": 0.6732673267326733,
+   "precisao95_confirmar_recall": 0.9066666666666666,
+   "precisao95_cobertura_reprovar": 0.43258426966292135,
+   "youden_reprovar_precisao": 0.88,
+   "youden_reprovar_recall": 0.8543689320388349,
+   "youden_confirmar_precisao": 0.8076923076923077,
+   "youden_confirmar_recall": 0.84,
+   "youden_cobertura_reprovar": 0.5617977528089888
+  },
+  "heuristica": {
+   "auroc_rota": 0.6096440129449838,
+   "auroc_legivel": 0.6598765432098765,
+   "precisao95_reprovar_precisao": 1.0,
+   "precisao95_reprovar_recall": 0.04854368932038835,
+   "precisao95_confirmar_precisao": 0.43352601156069365,
+   "precisao95_confirmar_recall": 1.0,
+   "precisao95_cobertura_reprovar": 0.028089887640449437,
+   "youden_reprovar_precisao": 0.6911764705882353,
+   "youden_reprovar_recall": 0.4563106796116505,
+   "youden_confirmar_precisao": 0.4909090909090909,
+   "youden_confirmar_recall": 0.72,
+   "youden_cobertura_reprovar": 0.38202247191011235
+  },
+  "v2": {
+   "auroc_rota": 0.9309169363538295,
+   "auroc_legivel": 0.871687242798354,
+   "precisao95_reprovar_precisao": 0.9386026532861976,
+   "precisao95_reprovar_recall": 0.6925566343042071,
+   "precisao95_confirmar_precisao": 0.6898226728323816,
+   "precisao95_confirmar_recall": 0.9377777777777778,
+   "precisao95_cobertura_reprovar": 0.42696629213483145,
+   "youden_reprovar_precisao": 0.9030606596796878,
+   "youden_reprovar_recall": 0.7928802588996763,
+   "youden_confirmar_precisao": 0.7598229657053186,
+   "youden_confirmar_recall": 0.8799999999999999,
+   "youden_cobertura_reprovar": 0.5093632958801498,
+   "cena_acuracia": 0.7359550561797753,
+   "cena_recall_digital": 0.7581699346405228,
+   "cena_precisao_digital": 0.8823845271374875,
+   "cena_recall_eletromecanico": 0.35802469135802467,
+   "cena_precisao_eletromecanico": 0.33367983367983367,
+   "cena_recall_sem_display": 0.8979591836734694,
+   "cena_precisao_sem_display": 0.7251252588084504,
+   "motivo_top1": 0.44871794871794873,
+   "motivo_top2": 0.8141025641025642
+  },
+  "v2+lab2": {
+   "auroc_rota": 0.9422653721682849,
+   "auroc_legivel": 0.8919341563786009,
+   "precisao95_reprovar_precisao": 0.9330073333399729,
+   "precisao95_reprovar_recall": 0.7669902912621359,
+   "precisao95_confirmar_precisao": 0.7458618043176867,
+   "precisao95_confirmar_recall": 0.9244444444444445,
+   "precisao95_cobertura_reprovar": 0.47565543071161054,
+   "youden_reprovar_precisao": 0.8914231949946236,
+   "youden_reprovar_recall": 0.854368932038835,
+   "youden_confirmar_precisao": 0.816217523493643,
+   "youden_confirmar_recall": 0.8533333333333334,
+   "youden_cobertura_reprovar": 0.5561797752808988,
+   "cena_acuracia": 0.7640449438202248,
+   "cena_recall_digital": 0.8006535947712418,
+   "cena_precisao_digital": 0.9015382317801673,
+   "cena_recall_eletromecanico": 0.3950617283950617,
+   "cena_precisao_eletromecanico": 0.441010101010101,
+   "cena_recall_sem_display": 0.891156462585034,
+   "cena_precisao_sem_display": 0.7050581476810985,
+   "motivo_top1": 0.4551282051282051,
+   "motivo_top2": 0.8461538461538461
+  },
+  "v2-v1": {
+   "auroc_rota": 4.314994606247069e-05,
+   "auroc_legivel": -0.003868312757201675,
+   "precisao95_reprovar_precisao": 0.02294000268378804,
+   "precisao95_reprovar_recall": -0.04530744336569581,
+   "precisao95_confirmar_precisao": -0.025966800851828897,
+   "precisao95_confirmar_recall": 0.0311111111111112,
+   "precisao95_cobertura_reprovar": -0.0393258426966292,
+   "youden_reprovar_precisao": 0.03767604429507243,
+   "youden_reprovar_recall": -0.08090614886731395,
+   "youden_confirmar_precisao": -0.06450135861900574,
+   "youden_confirmar_recall": 0.06666666666666654,
+   "youden_cobertura_reprovar": -0.07490636704119846,
+   "cena_acuracia": -0.0449438202247191,
+   "cena_recall_digital": -0.15359477124183007,
+   "cena_precisao_digital": 0.04454668929964967,
+   "cena_recall_eletromecanico": 0.13580246913580246,
+   "cena_precisao_eletromecanico": -0.04132016632016633,
+   "cena_recall_sem_display": 0.08163265306122447,
+   "cena_precisao_sem_display": -0.05918846668174571,
+   "motivo_top1": 0.19871794871794873,
+   "motivo_top2": 0.35256410256410264
+  },
+  "v2-v1_politica": {
+   "auroc_rota": 0.012211434735706739,
+   "auroc_legivel": -0.003868312757201675,
+   "precisao95_reprovar_precisao": 0.02951174419528857,
+   "precisao95_reprovar_recall": 0.012944983818770184,
+   "precisao95_confirmar_precisao": 0.016555346099708323,
+   "precisao95_confirmar_recall": 0.0311111111111112,
+   "precisao95_cobertura_reprovar": -0.005617977528089901,
+   "youden_reprovar_precisao": 0.023060659679687845,
+   "youden_reprovar_recall": -0.06148867313915862,
+   "youden_confirmar_precisao": -0.04786934198698911,
+   "youden_confirmar_recall": 0.039999999999999925,
+   "youden_cobertura_reprovar": -0.05243445692883897
+  },
+  "v2-heuristica": {
+   "auroc_rota": 0.3212729234088457,
+   "auroc_legivel": 0.21181069958847742,
+   "precisao95_reprovar_precisao": -0.06139734671380237,
+   "precisao95_reprovar_recall": 0.6440129449838188,
+   "precisao95_confirmar_precisao": 0.256296661271688,
+   "precisao95_confirmar_recall": -0.06222222222222218,
+   "precisao95_cobertura_reprovar": 0.398876404494382,
+   "youden_reprovar_precisao": 0.21188418909145257,
+   "youden_reprovar_recall": 0.3365695792880258,
+   "youden_confirmar_precisao": 0.2689138747962277,
+   "youden_confirmar_recall": 0.15999999999999992,
+   "youden_cobertura_reprovar": 0.1273408239700375
+  },
+  "v2+lab2-v2": {
+   "auroc_rota": 0.011348435814455327,
+   "auroc_legivel": 0.020246913580246884,
+   "precisao95_reprovar_precisao": -0.005595319946224753,
+   "precisao95_reprovar_recall": 0.0744336569579288,
+   "precisao95_confirmar_precisao": 0.05603913148530504,
+   "precisao95_confirmar_recall": -0.013333333333333308,
+   "precisao95_cobertura_reprovar": 0.04868913857677909,
+   "youden_reprovar_precisao": -0.011637464685064214,
+   "youden_reprovar_recall": 0.061488673139158734,
+   "youden_confirmar_precisao": 0.05639455778832436,
+   "youden_confirmar_recall": -0.026666666666666505,
+   "youden_cobertura_reprovar": 0.046816479400748956,
+   "cena_acuracia": 0.028089887640449507,
+   "cena_recall_digital": 0.042483660130718914,
+   "cena_precisao_digital": 0.019153704642679847,
+   "cena_recall_eletromecanico": 0.037037037037037035,
+   "cena_precisao_eletromecanico": 0.10733026733026735,
+   "cena_recall_sem_display": -0.006802721088435382,
+   "cena_precisao_sem_display": -0.020067111127351822,
+   "motivo_top1": 0.0064102564102563875,
+   "motivo_top2": 0.03205128205128194
+  },
+  "v2+lab2-v1": {
+   "auroc_rota": 0.011391585760517797,
+   "auroc_legivel": 0.01637860082304521,
+   "precisao95_reprovar_precisao": 0.01734468273756329,
+   "precisao95_reprovar_recall": 0.029126213592232997,
+   "precisao95_confirmar_precisao": 0.03007233063347614,
+   "precisao95_confirmar_recall": 0.017777777777777892,
+   "precisao95_cobertura_reprovar": 0.009363295880149891,
+   "youden_reprovar_precisao": 0.026038579610008217,
+   "youden_reprovar_recall": -0.01941747572815522,
+   "youden_confirmar_precisao": -0.008106800830681382,
+   "youden_confirmar_recall": 0.040000000000000036,
+   "youden_cobertura_reprovar": -0.028089887640449507,
+   "cena_acuracia": -0.016853932584269593,
+   "cena_recall_digital": -0.11111111111111116,
+   "cena_precisao_digital": 0.06370039394232951,
+   "cena_recall_eletromecanico": 0.1728395061728395,
+   "cena_precisao_eletromecanico": 0.06601010101010102,
+   "cena_recall_sem_display": 0.07482993197278909,
+   "cena_precisao_sem_display": -0.07925557780909753,
+   "motivo_top1": 0.20512820512820512,
+   "motivo_top2": 0.3846153846153846
+  },
+  "v2+lab2-v1_politica": {
+   "auroc_rota": 0.023559870550162065,
+   "auroc_legivel": 0.01637860082304521,
+   "precisao95_reprovar_precisao": 0.023916424249063817,
+   "precisao95_reprovar_recall": 0.08737864077669899,
+   "precisao95_confirmar_precisao": 0.07259447758501336,
+   "precisao95_confirmar_recall": 0.017777777777777892,
+   "precisao95_cobertura_reprovar": 0.04307116104868919,
+   "youden_reprovar_precisao": 0.011423194994623631,
+   "youden_reprovar_recall": 1.1102230246251565e-16,
+   "youden_confirmar_precisao": 0.00852521580133525,
+   "youden_confirmar_recall": 0.01333333333333342,
+   "youden_cobertura_reprovar": -0.005617977528090012
+  }
+ },
+ "validacao": {
+  "v1": {
+   "auroc_rota": 0.8930099879768209,
+   "auroc_legivel": 0.8416901517270602,
+   "precisao95_reprovar_precisao": 0.9596687860222645,
+   "precisao95_reprovar_recall": 0.6161814325832586,
+   "precisao95_confirmar_precisao": 0.6902112831586956,
+   "precisao95_confirmar_recall": 0.9706079460352224,
+   "precisao95_cobertura_reprovar": 0.34134049678679024,
+   "youden_reprovar_precisao": 0.8411685056080728,
+   "youden_reprovar_recall": 0.7893379008749976,
+   "youden_confirmar_precisao": 0.7765245829731785,
+   "youden_confirmar_recall": 0.8308320922084212,
+   "youden_cobertura_reprovar": 0.4988621229165859,
+   "cena_acuracia": 0.7505034947762417,
+   "cena_recall_digital": 0.8997796529831792,
+   "cena_precisao_digital": 0.7931034482758621,
+   "cena_recall_eletromecanico": 0.20255138166348094,
+   "cena_precisao_eletromecanico": 0.29411764705882354,
+   "cena_recall_sem_display": 0.6123790349929731,
+   "cena_precisao_sem_display": 0.8333172476333552,
+   "motivo_top1": 0.37173343348520116,
+   "motivo_top2": 0.5973804803913051
+  },
+  "v1_politica": {
+   "auroc_rota": 0.8880455374883311,
+   "auroc_legivel": 0.8416901517270602,
+   "precisao95_reprovar_precisao": 0.9638297836410896,
+   "precisao95_reprovar_recall": 0.5666266251856779,
+   "precisao95_confirmar_precisao": 0.6648713525054014,
+   "precisao95_confirmar_recall": 0.9758648976258577,
+   "precisao95_cobertura_reprovar": 0.3125339588490658,
+   "youden_reprovar_precisao": 0.8390238537982805,
+   "youden_reprovar_recall": 0.7768360239305762,
+   "youden_confirmar_precisao": 0.7663608815777745,
+   "youden_confirmar_recall": 0.8308320922084212,
+   "youden_cobertura_reprovar": 0.49221588631573515
+  },
+  "heuristica": {
+   "auroc_rota": 0.6445753827773433,
+   "auroc_legivel": 0.6576480943065954,
+   "precisao95_reprovar_precisao": 1.0,
+   "precisao95_reprovar_recall": 0.09532172378575655,
+   "precisao95_confirmar_precisao": 0.4933830069937845,
+   "precisao95_confirmar_recall": 1.0,
+   "precisao95_cobertura_reprovar": 0.05067484924843905,
+   "youden_reprovar_precisao": 0.6996339872138204,
+   "youden_reprovar_recall": 0.540219165060664,
+   "youden_confirmar_precisao": 0.5853723730159305,
+   "youden_confirmar_recall": 0.7367603639681554,
+   "youden_cobertura_reprovar": 0.4104872446670588
+  },
+  "v2": {
+   "auroc_rota": 0.9039365298912267,
+   "auroc_legivel": 0.8576131575598961,
+   "precisao95_reprovar_precisao": 0.955742214159414,
+   "precisao95_reprovar_recall": 0.6300601904534986,
+   "precisao95_confirmar_precisao": 0.6997583534585345,
+   "precisao95_confirmar_recall": 0.9669229060248483,
+   "precisao95_cobertura_reprovar": 0.3504447119370397,
+   "youden_reprovar_precisao": 0.9072825254073971,
+   "youden_reprovar_recall": 0.7649574166295414,
+   "youden_confirmar_precisao": 0.7750308311578058,
+   "youden_confirmar_recall": 0.9072185064377457,
+   "youden_cobertura_reprovar": 0.4501230545103467,
+   "cena_acuracia": 0.7522142906841415,
+   "cena_recall_digital": 0.8216175333349999,
+   "cena_precisao_digital": 0.8634610341225587,
+   "cena_recall_eletromecanico": 0.3679611524244863,
+   "cena_precisao_eletromecanico": 0.3436816384818533,
+   "cena_recall_sem_display": 0.7878631685119398,
+   "cena_precisao_sem_display": 0.7143819066020587,
+   "motivo_top1": 0.4863284656031608,
+   "motivo_top2": 0.685176532685578
+  },
+  "v2+lab2": {
+   "auroc_rota": 0.9155608820558738,
+   "auroc_legivel": 0.871199415087195,
+   "precisao95_reprovar_precisao": 0.9580683208926623,
+   "precisao95_reprovar_recall": 0.6553898811702866,
+   "precisao95_confirmar_precisao": 0.7125801332359005,
+   "precisao95_confirmar_recall": 0.9672603830768313,
+   "precisao95_cobertura_reprovar": 0.3637523915781966,
+   "youden_reprovar_precisao": 0.8612198346455046,
+   "youden_reprovar_recall": 0.8428894313241032,
+   "youden_confirmar_precisao": 0.8327347342385861,
+   "youden_confirmar_recall": 0.839584546405583,
+   "youden_cobertura_reprovar": 0.5232316571197057,
+   "cena_acuracia": 0.7748383389457519,
+   "cena_recall_digital": 0.8504705905861495,
+   "cena_precisao_digital": 0.8659460803175176,
+   "cena_recall_eletromecanico": 0.36845777977941757,
+   "cena_precisao_eletromecanico": 0.39039228974765017,
+   "cena_recall_sem_display": 0.8041547151161194,
+   "cena_precisao_sem_display": 0.7242664738567931,
+   "motivo_top1": 0.47087870731172515,
+   "motivo_top2": 0.7166201382384411
+  },
+  "v2-v1": {
+   "auroc_rota": 0.010926541914405896,
+   "auroc_legivel": 0.0159230058328359,
+   "precisao95_reprovar_precisao": -0.003926571862850503,
+   "precisao95_reprovar_recall": 0.013878757870239955,
+   "precisao95_confirmar_precisao": 0.009547070299838922,
+   "precisao95_confirmar_recall": -0.0036850400103740633,
+   "precisao95_cobertura_reprovar": 0.00910421515024945,
+   "youden_reprovar_precisao": 0.0661140197993243,
+   "youden_reprovar_recall": -0.024380484245456135,
+   "youden_confirmar_precisao": -0.0014937518153727014,
+   "youden_confirmar_recall": 0.07638641422932446,
+   "youden_cobertura_reprovar": -0.048739068406239205,
+   "cena_acuracia": 0.001710795907899798,
+   "cena_recall_digital": -0.07816211964817932,
+   "cena_precisao_digital": 0.0703575858466966,
+   "cena_recall_eletromecanico": 0.16540977076100535,
+   "cena_precisao_eletromecanico": 0.04956399142302975,
+   "cena_recall_sem_display": 0.17548413351896675,
+   "cena_precisao_sem_display": -0.11893534103129655,
+   "motivo_top1": 0.11459503211795963,
+   "motivo_top2": 0.0877960522942729
+  },
+  "v2-v1_politica": {
+   "auroc_rota": 0.0158909924028956,
+   "auroc_legivel": 0.0159230058328359,
+   "precisao95_reprovar_precisao": -0.00808756948167566,
+   "precisao95_reprovar_recall": 0.06343356526782074,
+   "precisao95_confirmar_precisao": 0.03488700095313313,
+   "precisao95_confirmar_recall": -0.008941991601009391,
+   "precisao95_cobertura_reprovar": 0.03791075308797387,
+   "youden_reprovar_precisao": 0.06825867160911658,
+   "youden_reprovar_recall": -0.011878607301034738,
+   "youden_confirmar_precisao": 0.008669949580031311,
+   "youden_confirmar_recall": 0.07638641422932446,
+   "youden_cobertura_reprovar": -0.042092831805388475
+  },
+  "v2-heuristica": {
+   "auroc_rota": 0.2593611471138835,
+   "auroc_legivel": 0.19996506325330066,
+   "precisao95_reprovar_precisao": -0.04425778584058604,
+   "precisao95_reprovar_recall": 0.534738466667742,
+   "precisao95_confirmar_precisao": 0.20637534646475003,
+   "precisao95_confirmar_recall": -0.033077093975151683,
+   "precisao95_cobertura_reprovar": 0.2997698626886006,
+   "youden_reprovar_precisao": 0.20764853819357665,
+   "youden_reprovar_recall": 0.2247382515688774,
+   "youden_confirmar_precisao": 0.18965845814187532,
+   "youden_confirmar_recall": 0.17045814246959035,
+   "youden_cobertura_reprovar": 0.03963580984328785
+  },
+  "v2+lab2-v2": {
+   "auroc_rota": 0.011624352164647078,
+   "auroc_legivel": 0.013586257527298917,
+   "precisao95_reprovar_precisao": 0.00232610673324829,
+   "precisao95_reprovar_recall": 0.025329690716788034,
+   "precisao95_confirmar_precisao": 0.012821779777365983,
+   "precisao95_confirmar_recall": 0.0003374770519829484,
+   "precisao95_cobertura_reprovar": 0.013307679641156922,
+   "youden_reprovar_precisao": -0.04606269076189251,
+   "youden_reprovar_recall": 0.07793201469456179,
+   "youden_confirmar_precisao": 0.05770390308078033,
+   "youden_confirmar_recall": -0.06763396003216271,
+   "youden_cobertura_reprovar": 0.07310860260935897,
+   "cena_acuracia": 0.022624048261610463,
+   "cena_recall_digital": 0.028853057251149616,
+   "cena_precisao_digital": 0.0024850461949589286,
+   "cena_recall_eletromecanico": 0.0004966273549312783,
+   "cena_precisao_eletromecanico": 0.046710651265796876,
+   "cena_recall_sem_display": 0.01629154660417953,
+   "cena_precisao_sem_display": 0.009884567254734411,
+   "motivo_top1": -0.015449758291435634,
+   "motivo_top2": 0.031443605552863074
+  },
+  "v2+lab2-v1": {
+   "auroc_rota": 0.022550894079052974,
+   "auroc_legivel": 0.02950926336013482,
+   "precisao95_reprovar_precisao": -0.0016004651296022132,
+   "precisao95_reprovar_recall": 0.03920844858702799,
+   "precisao95_confirmar_precisao": 0.022368850077204905,
+   "precisao95_confirmar_recall": -0.003347562958391115,
+   "precisao95_cobertura_reprovar": 0.022411894791406373,
+   "youden_reprovar_precisao": 0.020051329037431787,
+   "youden_reprovar_recall": 0.053551530449105655,
+   "youden_confirmar_precisao": 0.056210151265407626,
+   "youden_confirmar_recall": 0.008752454197161752,
+   "youden_cobertura_reprovar": 0.02436953420311977,
+   "cena_acuracia": 0.02433484416951026,
+   "cena_recall_digital": -0.0493090623970297,
+   "cena_precisao_digital": 0.07284263204165553,
+   "cena_recall_eletromecanico": 0.16590639811593663,
+   "cena_precisao_eletromecanico": 0.09627464268882663,
+   "cena_recall_sem_display": 0.19177568012314627,
+   "cena_precisao_sem_display": -0.10905077377656214,
+   "motivo_top1": 0.099145273826524,
+   "motivo_top2": 0.11923965784713597
+  },
+  "v2+lab2-v1_politica": {
+   "auroc_rota": 0.027515344567542677,
+   "auroc_legivel": 0.02950926336013482,
+   "precisao95_reprovar_precisao": -0.005761462748427371,
+   "precisao95_reprovar_recall": 0.08876325598460877,
+   "precisao95_confirmar_precisao": 0.04770878073049911,
+   "precisao95_confirmar_recall": -0.008604514549026443,
+   "precisao95_cobertura_reprovar": 0.05121843272913079,
+   "youden_reprovar_precisao": 0.022195980847224073,
+   "youden_reprovar_recall": 0.06605340739352705,
+   "youden_confirmar_precisao": 0.06637385266081164,
+   "youden_confirmar_recall": 0.008752454197161752,
+   "youden_cobertura_reprovar": 0.0310157708039705
+  }
+ },
+ "sementes": {
+  "v2": [
+   {
+    "auroc_rota": 0.9119849162894728,
+    "auroc_legivel": 0.869154194739326,
+    "precisao95_reprovar_precisao": 0.9216136216277169,
+    "precisao95_reprovar_recall": 0.5625253797498847,
+    "precisao95_confirmar_precisao": 0.6928266453385395,
+    "precisao95_confirmar_recall": 0.9537537837208527,
+    "precisao95_cobertura_reprovar": 0.30000033828583805,
+    "youden_reprovar_precisao": 0.8325533639556877,
+    "youden_reprovar_recall": 0.7952757531333237,
+    "youden_confirmar_precisao": 0.8103245430284942,
+    "youden_confirmar_recall": 0.8453946711904998,
+    "youden_cobertura_reprovar": 0.46949845741657875,
+    "cena_acuracia": 0.7590618491449516,
+    "cena_recall_digital": 0.8125441885426317,
+    "cena_precisao_digital": 0.893486711017715,
+    "cena_recall_eletromecanico": 0.42435605429328005,
+    "cena_precisao_eletromecanico": 0.3951778765513517,
+    "cena_recall_sem_display": 0.8482794128459075,
+    "cena_precisao_sem_display": 0.6480925611300423,
+    "motivo_top1": 0.4586527877126271,
+    "motivo_top2": 0.8208532766459227
+   },
+   {
+    "auroc_rota": 0.9067100151419291,
+    "auroc_legivel": 0.8553947257272231,
+    "precisao95_reprovar_precisao": 0.8951524793686142,
+    "precisao95_reprovar_recall": 0.5514783146848794,
+    "precisao95_confirmar_precisao": 0.6838040249709965,
+    "precisao95_confirmar_recall": 0.937564447992549,
+    "precisao95_cobertura_reprovar": 0.30280282933990355,
+    "youden_reprovar_precisao": 0.850758099622088,
+    "youden_reprovar_recall": 0.7364358185718176,
+    "youden_confirmar_precisao": 0.774527501280474,
+    "youden_confirmar_recall": 0.8751288959850978,
+    "youden_cobertura_reprovar": 0.42545861203944113,
+    "cena_acuracia": 0.6792398192531864,
+    "cena_recall_digital": 0.7016641692483258,
+    "cena_precisao_digital": 0.8923875357380999,
+    "cena_recall_eletromecanico": 0.3792980335780804,
+    "cena_precisao_eletromecanico": 0.25649313017596154,
+    "cena_recall_sem_display": 0.8655380557024936,
+    "cena_precisao_sem_display": 0.5991651744484406,
+    "motivo_top1": 0.449681308529525,
+    "motivo_top2": 0.7553032748718861
+   },
+   {
+    "auroc_rota": 0.906688101330852,
+    "auroc_legivel": 0.8709181141781,
+    "precisao95_reprovar_precisao": 0.9030740551398637,
+    "precisao95_reprovar_recall": 0.6018287185205068,
+    "precisao95_confirmar_precisao": 0.7089693960454068,
+    "precisao95_confirmar_recall": 0.937564447992549,
+    "precisao95_cobertura_reprovar": 0.32755033693269464,
+    "youden_reprovar_precisao": 0.9030740551398637,
+    "youden_reprovar_recall": 0.6018287185205068,
+    "youden_confirmar_precisao": 0.7089693960454068,
+    "youden_confirmar_recall": 0.937564447992549,
+    "youden_cobertura_reprovar": 0.32755033693269464,
+    "cena_acuracia": 0.724737469478333,
+    "cena_recall_digital": 0.8066402582422004,
+    "cena_precisao_digital": 0.8751692020110866,
+    "cena_recall_eletromecanico": 0.30677586565877324,
+    "cena_precisao_eletromecanico": 0.2986726286323858,
+    "cena_recall_sem_display": 0.7731094649831247,
+    "cena_precisao_sem_display": 0.5941444440199121,
+    "motivo_top1": 0.4102472087392994,
+    "motivo_top2": 0.8559406578128359
+   }
+  ],
+  "v2+lab2": [
+   {
+    "auroc_rota": 0.9283256937719103,
+    "auroc_legivel": 0.8931912517754511,
+    "precisao95_reprovar_precisao": 0.892492466134176,
+    "precisao95_reprovar_recall": 0.6298548450372695,
+    "precisao95_confirmar_precisao": 0.7214522118806035,
+    "precisao95_confirmar_recall": 0.9266640055882644,
+    "precisao95_cobertura_reprovar": 0.3468681497117805,
+    "youden_reprovar_precisao": 0.8052933457829119,
+    "youden_reprovar_recall": 0.8933671959419929,
+    "youden_confirmar_precisao": 0.8847457122771518,
+    "youden_confirmar_recall": 0.7912151149253234,
+    "youden_cobertura_reprovar": 0.5452609536954346,
+    "cena_acuracia": 0.7810945093308901,
+    "cena_recall_digital": 0.8427841938047153,
+    "cena_precisao_digital": 0.9047250811164169,
+    "cena_recall_eletromecanico": 0.4783776691719476,
+    "cena_precisao_eletromecanico": 0.49553013884324204,
+    "cena_recall_sem_display": 0.80624605926777,
+    "cena_precisao_sem_display": 0.6118200652878003,
+    "motivo_top1": 0.5328154095024418,
+    "motivo_top2": 0.8513158972530463
+   },
+   {
+    "auroc_rota": 0.9243140250440365,
+    "auroc_legivel": 0.8815196432634096,
+    "precisao95_reprovar_precisao": 0.9088729399467806,
+    "precisao95_reprovar_recall": 0.7839985408794642,
+    "precisao95_confirmar_precisao": 0.8156920321240329,
+    "precisao95_confirmar_recall": 0.9240195589262549,
+    "precisao95_cobertura_reprovar": 0.423975332196693,
+    "youden_reprovar_precisao": 0.8581372628836603,
+    "youden_reprovar_recall": 0.7980116041378456,
+    "youden_confirmar_precisao": 0.817143836256581,
+    "youden_confirmar_recall": 0.872484449323088,
+    "youden_cobertura_reprovar": 0.4570681442992071,
+    "cena_acuracia": 0.6985321570375329,
+    "cena_recall_digital": 0.7319041745104091,
+    "cena_precisao_digital": 0.9190649255080581,
+    "cena_recall_eletromecanico": 0.3880949703336265,
+    "cena_precisao_eletromecanico": 0.2968563879622695,
+    "cena_recall_sem_display": 0.8489697585601709,
+    "cena_precisao_sem_display": 0.5433521148408964,
+    "motivo_top1": 0.35793458754083013,
+    "motivo_top2": 0.8251191780383884
+   },
+   {
+    "auroc_rota": 0.9173061428754793,
+    "auroc_legivel": 0.8852308436002534,
+    "precisao95_reprovar_precisao": 0.9001979208112713,
+    "precisao95_reprovar_recall": 0.6073004205295506,
+    "precisao95_confirmar_precisao": 0.7112364554706992,
+    "precisao95_confirmar_recall": 0.9349200013305392,
+    "precisao95_cobertura_reprovar": 0.3315843955508647,
+    "youden_reprovar_precisao": 0.8835375774569878,
+    "youden_reprovar_recall": 0.7026560123336982,
+    "youden_confirmar_precisao": 0.7600688659335776,
+    "youden_confirmar_recall": 0.9104746698599606,
+    "youden_cobertura_reprovar": 0.3908825200941788,
+    "cena_acuracia": 0.7853802802277039,
+    "cena_recall_digital": 0.8791682472872056,
+    "cena_precisao_digital": 0.8953074854803448,
+    "cena_recall_eletromecanico": 0.34303694961842673,
+    "cena_precisao_eletromecanico": 0.5071733017621247,
+    "cena_recall_sem_display": 0.8069364049820335,
+    "cena_precisao_sem_display": 0.5859785617897841,
+    "motivo_top1": 0.45394720992199056,
+    "motivo_top2": 0.8559406578128359
+   }
+  ]
+ },
+ "semente_matriz": 0,
+ "matriz_rota": {
+  "1": {
+   "1": 71,
+   "0": 4
+  },
+  "0": {
+   "1": 32,
+   "0": 71
+  }
+ },
+ "matriz_cena": {
+  "0": {
+   "0": 81,
+   "1": 8,
+   "2": 2
+  },
+  "1": {
+   "0": 13,
+   "1": 11,
+   "2": 2
+  },
+  "2": {
+   "0": 8,
+   "1": 8,
+   "2": 45
+  }
+ },
+ "prevalencia_reprovar_teste": 0.49150564260777796,
+ "precisao_por_cobertura": {
+  "coberturas": [
+   0.05,
+   0.1,
+   0.15,
+   0.2,
+   0.25,
+   0.3,
+   0.35,
+   0.4,
+   0.45,
+   0.5,
+   0.55,
+   0.6,
+   0.65,
+   0.7,
+   0.75,
+   0.8,
+   0.85,
+   0.9,
+   0.95,
+   1.0
+  ],
+  "v1": [
+   1.0,
+   1.0,
+   1.0,
+   0.9659251866508322,
+   0.950884164422066,
+   0.8734830651638096,
+   0.8702683421784545,
+   0.8563064857724003,
+   0.8559668462619385,
+   0.803518227161651,
+   0.7703001173266674,
+   0.7587962704483278,
+   0.7333603369216948,
+   0.6872240144873655,
+   0.6432460222846353,
+   0.6055739672984899,
+   0.5665646306930535,
+   0.5363341619743619,
+   0.5164027068909139,
+   0.49150564260777774
+  ],
+  "v1_politica": [
+   1.0,
+   1.0,
+   0.9541544802479492,
+   0.938624915590319,
+   0.8733522874127682,
+   0.8730073616059606,
+   0.8562284151994315,
+   0.8386811291406334,
+   0.841141940969998,
+   0.8171492652227763,
+   0.7827741170632184,
+   0.7474289542739098,
+   0.7348772828154311,
+   0.6872240144873655,
+   0.6432460222846352,
+   0.60557396729849,
+   0.5665646306930535,
+   0.5363341619743619,
+   0.5164027068909139,
+   0.49150564260777774
+  ],
+  "heuristica": [
+   0.7670209758177373,
+   0.6742569241448814,
+   0.7465377198091615,
+   0.6788253944643333,
+   0.6527651495704202,
+   0.6246309617041429,
+   0.627905255547795,
+   0.6236560042252499,
+   0.6040160733838497,
+   0.6008093325884063,
+   0.5741997756564406,
+   0.5540068554803947,
+   0.5474767505099181,
+   0.5410946981359508,
+   0.5321604826677973,
+   0.5205533371025731,
+   0.49994302606278795,
+   0.489939050921848,
+   0.4940253057835436,
+   0.49150564260777724
+  ],
+  "v2": [
+   1.0,
+   1.0,
+   0.987814918929026,
+   0.9615134579185195,
+   0.9274697410101181,
+   0.9039597992117171,
+   0.9060726810502456,
+   0.8798097499580884,
+   0.8335133423152249,
+   0.8082658836926675,
+   0.7729787691273717,
+   0.7468671749318038,
+   0.7310224532787367,
+   0.6850416246985526,
+   0.6411770302796093,
+   0.6029304778821345,
+   0.5665646306930535,
+   0.5388749950081865,
+   0.5164027068909139,
+   0.49150564260777774
+  ],
+  "v2+lab2": [
+   1.0,
+   1.0,
+   0.9848475148665269,
+   0.9774401777061336,
+   0.9477244181583453,
+   0.9138145044027456,
+   0.8971381292585253,
+   0.8993249807370806,
+   0.8621725084285035,
+   0.8259355970644019,
+   0.8000532674377517,
+   0.7696600803599635,
+   0.7337337756926704,
+   0.6829091567052893,
+   0.6404173706642106,
+   0.6048978728536444,
+   0.5662682043879006,
+   0.541415828042011,
+   0.5164027068909139,
+   0.49150564260777774
+  ]
+ },
+ "curva": {
+  "tabela": [
+   {
+    "n": 84,
+    "execucoes": 9,
+    "auroc_rota_media": 0.8571279132019091,
+    "auroc_rota_desvio": 0.026878001022128055,
+    "auroc_legivel_media": 0.8060887844824224,
+    "auroc_legivel_desvio": 0.03204199516404802
+   },
+   {
+    "n": 169,
+    "execucoes": 9,
+    "auroc_rota_media": 0.8910471382601636,
+    "auroc_rota_desvio": 0.014604307682276328,
+    "auroc_legivel_media": 0.8419562717235646,
+    "auroc_legivel_desvio": 0.019364343449341025
+   },
+   {
+    "n": 254,
+    "execucoes": 9,
+    "auroc_rota_media": 0.9017633913111506,
+    "auroc_rota_desvio": 0.0095404693584659,
+    "auroc_legivel_media": 0.8520751451667717,
+    "auroc_legivel_desvio": 0.015261508176876588
+   },
+   {
+    "n": 338,
+    "execucoes": 3,
+    "auroc_rota_media": 0.9084610109207513,
+    "auroc_rota_desvio": 0.003051811239175368,
+    "auroc_legivel_media": 0.865155678214883,
+    "auroc_legivel_desvio": 0.008499117486326861
+   }
+  ],
+  "projecao": {
+   "auroc_rota": {
+    "potencia": {
+     "a": 0.9291988441989583,
+     "b": 3.625724112488575,
+     "c": 0.885,
+     "nivel_atual": 0.9082430813470038,
+     "nivel_novo": 0.9168253535382335,
+     "ganho": 0.008582272191229645,
+     "ganho_ic95": [
+      0.000504131355997875,
+      0.019253641762412885
+     ],
+     "c_perfil": [
+      0.22000000000000003,
+      2.6599999999999997
+     ]
+    },
+    "log": {
+     "b_por_ln": 0.03233493730214992,
+     "ganho": 0.019249603847830032,
+     "ganho_ic95": [
+      0.008844820508955274,
+      0.031141914585844782
+     ]
+    },
+    "ultimo_degrau": {
+     "de": 254,
+     "para": 338,
+     "delta": 0.006697619609600691,
+     "ic95": [
+      -0.005646338397306383,
+      0.020650621230939286
+     ]
+    }
+   },
+   "auroc_legivel": {
+    "potencia": {
+     "a": 0.9414733136082791,
+     "b": 0.7734458000130693,
+     "c": 0.395,
+     "nivel_atual": 0.863936528698101,
+     "nivel_novo": 0.8801842483179573,
+     "ganho": 0.01624771961985627,
+     "ganho_ic95": [
+      0.0005402410708723188,
+      0.024936205994372917
+     ],
+     "c_perfil": [
+      0.165,
+      2.48
+     ]
+    },
+    "log": {
+     "b_por_ln": 0.039404518574113326,
+     "ganho": 0.02345826018706121,
+     "ganho_ic95": [
+      0.009493712052578922,
+      0.03934381331241775
+     ]
+    },
+    "ultimo_degrau": {
+     "de": 254,
+     "para": 338,
+     "delta": 0.013080533048111298,
+     "ic95": [
+      -0.006724705605490788,
+      0.036602339610436956
+     ]
+    }
+   }
+  },
+  "n_novo": 613
+ },
+ "contagens": {
+  "por_split": {
+   "treino": {
+    "digital/ilegivel": 78,
+    "digital/legivel": 114,
+    "eletromecanico/ilegivel": 26,
+    "eletromecanico/legivel": 26,
+    "sem_display": 94
+   },
+   "validacao": {
+    "digital/ilegivel": 46,
+    "digital/legivel": 62,
+    "eletromecanico/ilegivel": 13,
+    "eletromecanico/legivel": 10,
+    "sem_display": 53
+   },
+   "teste": {
+    "digital/ilegivel": 42,
+    "digital/legivel": 60,
+    "eletromecanico/ilegivel": 12,
+    "eletromecanico/legivel": 15,
+    "sem_display": 49
+   }
+  },
+  "motivo": {
+   "treino": {
+    "(sem motivo)": 237,
+    "display_apagado": 4,
+    "distancia": 21,
+    "foco": 30,
+    "obstrucao": 15,
+    "outro": 1,
+    "reflexo": 30
+   },
+   "validacao": {
+    "(sem motivo)": 127,
+    "display_apagado": 3,
+    "distancia": 16,
+    "foco": 15,
+    "obstrucao": 8,
+    "outro": 0,
+    "reflexo": 15
+   },
+   "teste": {
+    "(sem motivo)": 124,
+    "display_apagado": 2,
+    "distancia": 14,
+    "foco": 12,
+    "obstrucao": 9,
+    "outro": 0,
+    "reflexo": 17
+   }
+  },
+  "proximas_500": {
+   "treino": 275,
+   "validacao": 111,
+   "teste": 114
+  },
+  "esperado_treino": {
+   "classe": {
+    "digital/ilegivel": 69.0,
+    "digital/legivel": 99.9,
+    "eletromecanico/ilegivel": 19.7,
+    "eletromecanico/legivel": 18.9,
+    "sem_display": 67.4
+   },
+   "motivo": {
+    "": 186.2,
+    "display_apagado": 2.0,
+    "distancia": 21.2,
+    "foco": 28.4,
+    "obstrucao": 13.9,
+    "reflexo": 23.4
+   }
+  }
+ },
+ "paridade_v1": 7.130274326527797e-08,
+ "reprodutibilidade": {
+  "semente": 0,
+  "max_dif_logits": 0.0
+ },
+ "tempos": {
+  "mediana": 106.3,
+  "total": 4023.9000000000005,
+  "execucoes": 34
+ }
+}

@@ -1,0 +1,63 @@
+{
+ "chave": "b3a7e90242ba",
+ "versao": 1,
+ "config": {
+  "n_fontes_sinteticas": 2500,
+  "semente_sintetico": 20261016,
+  "lote": 32,
+  "epocas_1": 6,
+  "lr_1": 0.0003,
+  "epocas_2": 30,
+  "min_epocas_2": 10,
+  "lr_2_extrator": 5e-05,
+  "lr_2_cabecas": 0.001,
+  "paciencia": 5,
+  "peso_sintetico_2": 0.5,
+  "jitter": 0.1,
+  "p_flip": 0.5,
+  "weight_decay": 0.0001,
+  "extra": {}
+ },
+ "sintetico": "d9517abe3161",
+ "rotulos_v2": "3887d5fb5cee",
+ "rotulos_lab2": "5ac4b50fbc4f",
+ "semente_sorteio": 20261107,
+ "device": "mps",
+ "sem_split_removidas": 0,
+ "particao": {
+  "treino": {
+   "lotes": [
+    "200526",
+    "210526"
+   ],
+   "fotos": 338
+  },
+  "validacao": {
+   "lotes": [
+    "220526"
+   ],
+   "fotos": 184
+  },
+  "teste": {
+   "lotes": [
+    "030726"
+   ],
+   "fotos": 178
+  }
+ },
+ "lab2_treino": {
+  "fotos": 163,
+  "cena": {
+   "digital": 72,
+   "sem alvo": 59,
+   "eletromecanico": 17,
+   "sem_display": 15
+  },
+  "legivel": {
+   "1": 90,
+   "0": 68,
+   "sem alvo": 5
+  }
+ },
+ "rodada_v1": "20261016-213656"
+}

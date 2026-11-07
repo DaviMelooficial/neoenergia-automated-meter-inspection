@@ -4,6 +4,9 @@
     python3 -I rotulador_v2/revisao.py                 # caminhos padrao em "Base cliente/_rotulador_v2/"
     python3 -I rotulador_v2/revisao.py --copiar-fotos  # copia as fotos para a pasta da pagina
 
+So o piloto: a pagina compara as respostas de dois ou mais rotuladores (piloto_desacordos.csv) e o
+principal tem um rotulador por foto e nenhum arquivo de desacordos, entao --conjunto aceita so piloto.
+
 Gera <saida>/index.html (padrao "Base cliente/_rotulador_v2/piloto/revisao/", fora do git): tem
 fotos do cliente e leituras reais, nunca publicar nem versionar. Abra direto no navegador
 (file://); a pagina nao usa rede.
@@ -12,14 +15,18 @@ Dois grupos:
   1. desacordos   as fotos de piloto_desacordos.csv (saida do consolidar.py), por tipo: cena
                   (com x sem display; digital x eletromecanico), legivel, leitura (so zeros a
                   esquerda; mesmo tamanho com N digitos diferentes; tamanhos diferentes),
-                  motivos (um subtipo por motivo) e quadro.
+                  motivos (um subtipo por motivo_* da v2.0 e um para o motivo principal da
+                  v2.1/v2.2) e quadro.
   2. declarada    todos os rotuladores marcaram legivel com a mesma leitura e ela difere da
                   leitura declarada no CSV do lote (comparando sem zeros a esquerda).
 
 Por foto: imagem inteira com a caixa do detector (coordenadas em pixel da foto original, as
 mesmas do amostra.csv), zoom no recorte, respostas lado a lado com os campos divergentes
 destacados, declarada oculta por padrao no grupo 1 e campos para o rotulo acordado e a regra.
-O estado fica no localStorage do navegador; "exportar CSV" baixa as decisoes.
+O estado fica no localStorage do navegador; "exportar CSV" baixa as decisoes (campo que comeca com
+=, +, -, @, tab ou CR sai com um apostrofo na frente, para a planilha nao executar como formula; o
+importar tira o apostrofo). O motivo acordado usa o vocabulario da v2.2; "partir de" converte
+enquadramento (v2.0) em distancia.
 """
 
 import argparse
@@ -35,11 +42,13 @@ from urllib.parse import quote
 
 MOTIVOS = ["reflexo", "foco", "obstrucao", "enquadramento", "display_apagado", "outro"]
 CAMPOS_MOTIVO = ["motivo_" + m for m in MOTIVOS]
-# Motivo principal unico do rotulo acordado (enquadramento fica de fora: e assunto do quadro).
-MOTIVOS_PRINCIPAIS = ["reflexo", "foco", "obstrucao", "display_apagado", "outro"]
+# Motivo principal unico do rotulo acordado, no vocabulario da v2.2 (enquadramento virou distancia).
+MOTIVOS_PRINCIPAIS = ["reflexo", "foco", "obstrucao", "display_apagado", "distancia", "outro"]
+DE_V20 = {"enquadramento": "distancia"}
 COM_DISPLAY = ("digital", "eletromecanico")
 CENAS = ["digital", "eletromecanico", "sem_display"]
-CAMPOS = ["cena", "legivel", "leitura", "quadro"] + CAMPOS_MOTIVO
+CAMPOS = ["cena", "legivel", "leitura", "quadro", "motivo", "esquema"] + CAMPOS_MOTIVO
+CONJUNTOS = ("piloto",)
 
 ROTULO_FILTRO = {
     "g1": "1. Desacordos",
@@ -52,6 +61,7 @@ ROTULO_FILTRO = {
     "leitura_digitos": "mesmo tamanho, dígitos diferentes",
     "leitura_tamanho": "tamanhos diferentes",
     "motivos": "Motivos",
+    "motivo_principal": "motivo principal (v2.1/v2.2)",
     "quadro": "Quadro",
     "g2": "2. Concordam, diferem da declarada",
 }
@@ -60,7 +70,8 @@ for _m in MOTIVOS:
 # Ordem e nivel (0 grupo, 1 tipo, 2 subtipo) na barra lateral.
 ARVORE = ([("g1", 0), ("cena", 1), ("cena_display", 2), ("cena_tipo", 2), ("legivel", 1),
            ("leitura", 1), ("leitura_zeros", 2), ("leitura_digitos", 2), ("leitura_tamanho", 2),
-           ("motivos", 1)] + [("motivo_" + m, 2) for m in MOTIVOS] + [("quadro", 1), ("g2", 0)])
+           ("motivos", 1)] + [("motivo_" + m, 2) for m in MOTIVOS]
+          + [("motivo_principal", 2), ("quadro", 1), ("g2", 0)])
 
 
 def sem_zeros(leitura):
@@ -116,7 +127,7 @@ def filtros_do_desacordo(campos, ra, rb):
         saida.append("legivel")
     if "leitura" in campos:
         saida += ["leitura", classificar_leitura(ra["leitura"], rb["leitura"])[0]]
-    motivos = [c for c in campos if c in CAMPOS_MOTIVO]
+    motivos = [c for c in campos if c in CAMPOS_MOTIVO] + (["motivo_principal"] if "motivo" in campos else [])
     if motivos:
         saida += ["motivos"] + motivos
     if "quadro" in campos:
@@ -204,9 +215,12 @@ def caminho_foto(base, arquivo):
 
 
 def resposta_publica(r):
+    """Motivos da resposta: os motivo_* marcados (v2.0) ou o motivo principal (v2.1/v2.2)."""
+    motivos = [m for m in MOTIVOS if r.get("motivo_" + m) == "1"]
+    if r.get("motivo"):
+        motivos.append(r["motivo"])
     return {"rotulador": r["rotulador"], "cena": r.get("cena", ""), "legivel": r.get("legivel", ""),
-            "leitura": r.get("leitura", "").strip(), "quadro": r.get("quadro", ""),
-            "motivos": [m for m in MOTIVOS if r.get("motivo_" + m) == "1"]}
+            "leitura": r.get("leitura", "").strip(), "quadro": r.get("quadro", ""), "motivos": motivos}
 
 
 def grupo_declarada(por_foto, declaradas):
@@ -278,11 +292,12 @@ def json_para_script(dados):
             .replace("\u2028", "\\u2028").replace("\u2029", "\\u2029"))
 
 
-def gerar_html(lista, contagem, titulo):
+def gerar_html(lista, contagem, titulo, conjunto="piloto"):
     dados = {"fotos": lista,
              "filtros": [{"id": k, "rotulo": ROTULO_FILTRO[k], "nivel": nivel, "n": contagem[k]}
                          for k, nivel in ARVORE],
-             "cenas": CENAS, "motivos": MOTIVOS_PRINCIPAIS, "titulo": titulo}
+             "cenas": CENAS, "motivos": MOTIVOS_PRINCIPAIS, "de_v20": DE_V20, "titulo": titulo,
+             "conjunto": conjunto}
     return (MODELO.replace("__TITULO__", html.escape(titulo))
             .replace("__DADOS__", json_para_script(dados)))
 
@@ -290,7 +305,8 @@ def gerar_html(lista, contagem, titulo):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--base", help='pasta "Base cliente" (padrao: a primeira subindo a partir daqui)')
-    p.add_argument("--conjunto", default="piloto")
+    p.add_argument("--conjunto", default="piloto", choices=CONJUNTOS,
+                   help="so piloto: a pagina compara rotuladores, e o principal nao tem desacordos")
     p.add_argument("--rotulos", help="padrao: <base>/_rotulador_v2/<conjunto>/rotulos_v2")
     p.add_argument("--desacordos", help="padrao: <base>/_rotulador_v2/<conjunto>/saida/<conjunto>_desacordos.csv")
     p.add_argument("--amostra", help="padrao: <base>/_rotulador_v2/amostra.csv")
@@ -328,7 +344,7 @@ def main(argv=None):
     faltando = [f["nome"] for f in lista if not os.path.exists(caminho_foto(base, f["nome"]))]
     destino = os.path.join(saida, "index.html")
     with open(destino, "w", encoding="utf-8") as f:
-        f.write(gerar_html(lista, contagem, "Calibração do %s" % a.conjunto))
+        f.write(gerar_html(lista, contagem, "Calibração do %s" % a.conjunto, a.conjunto))
 
     print("Pagina: %s" % destino)
     print("Fotos na pagina: %d" % len(lista))
@@ -554,7 +570,7 @@ function simNao(v, cena) {
 function tabelaRespostas(f) {
   const rs = f.respostas;
   const dif = new Set(f.campos);
-  const motivoDiverge = f.campos.some(c => c.startsWith("motivo_"));
+  const motivoDiverge = f.campos.some(c => c === "motivo" || c.startsWith("motivo_"));
   const linhas = [
     ["Cena", dif.has("cena"), r => r.cena || "—"],
     ["Legível", dif.has("legivel"), r => simNao(r.legivel, r.cena)],
@@ -586,6 +602,8 @@ function blocoDeclarada(f) {
   if (!f.declarada) valor.replaceChildren(el("span", {class: "explica", text: "sem leitura declarada no CSV do lote"}));
   return el("section", {class: "bloco"}, el("h2", {text: "Leitura declarada" + (g2 ? " (comparada sem zeros à esquerda)" : "")}), box);
 }
+// Motivo para "partir de": o primeiro da resposta que existe na v2.2 (enquadramento -> distancia).
+function motivoInicial(r) { return r.motivos.map(x => D.de_v20[x] || x).find(x => D.motivos.includes(x)) || ""; }
 function formulario(f) {
   const d = Object.assign({}, dec(f.nome));
   const salvo = el("div", {class: "salvo"});
@@ -616,7 +634,7 @@ function formulario(f) {
   regra.value = d.regra || "";
   const copiar = el("div", {class: "copiar"}, el("span", {class: "explica", text: "partir de:"}),
     ...f.respostas.map(r => el("button", {text: r.rotulador, onclick: () => {
-      const m = r.motivos.find(x => D.motivos.includes(x)) || "";
+      const m = motivoInicial(r);
       decisoes[f.nome] = Object.assign({}, dec(f.nome), {cena: r.cena, legivel: r.cena === "sem_display" ? "0" : r.legivel,
         leitura: r.legivel === "1" ? r.leitura : "", motivo: r.legivel === "0" && r.cena !== "sem_display" ? m : ""});
       salvar(); desenhar();
@@ -710,8 +728,11 @@ function mover(d) {
 }
 
 // --- CSV
+// Campo que a planilha leria como formula (=, +, -, @, tab, CR no inicio) sai com um apostrofo.
+function semFormula(v) { return /^[=+\-@\t\r]/.test(v) ? "'" + v : v; }
+function comFormula(v) { return /^'[=+\-@\t\r]/.test(v) ? v.slice(1) : v; }
 function campoCsv(v) {
-  v = v == null ? "" : String(v);
+  v = semFormula(v == null ? "" : String(v));
   return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
 }
 function exportar() {
@@ -724,7 +745,7 @@ function exportar() {
       d.leitura, d.motivo, d.regra].map(campoCsv).join(","));
   }
   const blob = new Blob(["\ufeff" + linhas.join("\r\n") + "\r\n"], {type: "text/csv;charset=utf-8"});
-  const a = el("a", {href: URL.createObjectURL(blob), download: "revisao_piloto_decisoes.csv"});
+  const a = el("a", {href: URL.createObjectURL(blob), download: "revisao_" + D.conjunto + "_decisoes.csv"});
   document.body.append(a); a.click(); a.remove();
 }
 function lerCsv(texto) {
@@ -755,8 +776,9 @@ function importar(texto) {
   for (const l of resto) {
     const nome = l[ix("nome_arquivo")];
     if (!nomes.has(nome)) continue;
-    const d = {cena: l[ix("cena")] || "", legivel: l[ix("legivel")] || "", leitura: l[ix("leitura")] || "",
-      motivo: l[ix("motivo_principal")] || "", regra: l[ix("regra")] || ""};
+    const v = (col) => comFormula(l[ix(col)] || "");
+    const d = {cena: v("cena"), legivel: v("legivel"), leitura: v("leitura"), motivo: v("motivo_principal"),
+      regra: v("regra")};
     if (CAMPOS_DEC.some(c => d[c])) { decisoes[nome] = d; n++; }
   }
   salvar(); aviso(n + " decisões importadas."); desenhar();

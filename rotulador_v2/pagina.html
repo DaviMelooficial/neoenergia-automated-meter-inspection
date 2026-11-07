@@ -123,6 +123,9 @@
   #ajuda dt { font-weight: 600; margin-top: 8px; }
   #ajuda dd { margin: 2px 0 0 0; color: var(--suave); }
   #ajuda code { background: var(--fundo); padding: 0 4px; border-radius: 4px; }
+  #ajuda .teclas { border-collapse: collapse; font-size: 14px; }
+  #ajuda .teclas td { padding: 3px 10px 3px 0; vertical-align: top; color: var(--suave); }
+  #ajuda .teclas td:first-child { white-space: nowrap; }
 
   @media (max-width: 900px) {
     main { grid-template-columns: 1fr; }
@@ -136,7 +139,7 @@
 <section id="tela-inicio" class="tela ativa">
   <form class="centro" id="form-inicio" autocomplete="off">
     <h1>Rotulador de medidores</h1>
-    <p>Esquema v2.1. Seus rótulos são salvos a cada foto.</p>
+    <p>Esquema v2.2. Seus rótulos são salvos a cada foto.</p>
     <div class="aviso" id="aviso-manifesto">As fotos não foram encontradas nesta pasta. Peça a pasta completa ao Davi.</div>
     <label for="nome">Seu nome</label>
     <input id="nome" placeholder="ex.: Maria Souza" required>
@@ -173,15 +176,15 @@
         <div class="opcoes tres">
           <button class="op" data-cena="digital"><kbd>1</kbd><span><span class="t">Digital</span><span class="s">display LCD/LED</span></span></button>
           <button class="op" data-cena="eletromecanico"><kbd>2</kbd><span><span class="t">Eletromecânico</span><span class="s">roletes/ponteiros</span></span></button>
-          <button class="op" data-cena="sem_display"><kbd>3</kbd><span><span class="t">Sem display</span><span class="s">nenhum visor no quadro</span></span></button>
+          <button class="op" data-cena="sem_display"><kbd>3</kbd><span><span class="t">Sem display</span><span class="s">não dá para saber o tipo</span></span></button>
         </div>
-        <div class="nota regra">Sem display só se <b>nenhum</b> visor de medidor aparece (fachada, poste, caixa fechada, outra coisa). Visor apagado, coberto, borrado ou escuro: Digital ou Eletromecânico, Legível Não e o motivo.</div>
+        <div class="nota regra">A pergunta é: <b>dá para identificar o tipo do medidor?</b> Não dá (longe, coberto, escuro demais, não é medidor): Sem display. Dá, mas não se leem os dígitos: Digital ou Eletromecânico, Legível Não e o motivo.</div>
       </div>
       <div class="grupo" id="g-quadro">
         <h2>2. Quadro amarelo <small>(ele cerca a leitura?)</small></h2>
         <div class="opcoes duas" id="quadro-opcoes">
-          <button class="op sim" data-quadro="certo"><kbd>A</kbd><span><span class="t">Certo</span><span class="s">todos os dígitos da leitura dentro</span></span></button>
-          <button class="op nao" data-quadro="errado"><kbd>D</kbd><span><span class="t">Errado</span><span class="s">corta dígito ou está em outra coisa</span></span></button>
+          <button class="op sim" data-quadro="certo"><kbd>A</kbd><span><span class="t">Certo</span><span class="s">cobre 100% dos dígitos da leitura</span></span></button>
+          <button class="op nao" data-quadro="errado"><kbd>D</kbd><span><span class="t">Errado</span><span class="s">corta algum dígito ou não marca o display</span></span></button>
         </div>
         <div class="nota" id="quadro-ausente">Sem quadro nesta foto: o detector não achou o display. Nada a marcar aqui.</div>
       </div>
@@ -191,24 +194,26 @@
           <button class="op sim" data-leg="1"><kbd>S</kbd><span class="t">Sim</span></button>
           <button class="op nao" data-leg="0"><kbd>N</kbd><span class="t">Não</span></button>
         </div>
-        <div class="nota regra">Sim só se lê <b>todos</b> os dígitos da parte inteira sem chute; um dígito em dúvida já é Não. Rolete na virada: vale o que já passou (entre 4 e 5 → 4; entre 9 e 0 → 9).</div>
+        <div class="nota regra">Sim só se lê <b>todos</b> os dígitos da parte inteira sem chute; um dígito em dúvida (reflexo, apagado) já é Não. Longe ou com reflexo leve, mas todos lidos com certeza: Sim. Rolete na virada: vale o que já passou (entre 4 e 5 → 4; entre 9 e 0 → 9).</div>
       </div>
       <div class="grupo desligado" id="g-leitura">
         <h2>4. Leitura que você vê <small>(só dígitos, com os zeros à esquerda)</small></h2>
         <input id="leitura" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="12" placeholder="digite e Enter">
         <div class="contagem" id="contagem">0 dígitos</div>
         <div class="aviso-tamanho" id="aviso-tamanho"></div>
-        <div class="nota">Parte inteira, sem a casa decimal. Rolete entre dois números: o que já passou (entre 4 e 5 → 4; entre 9 e 0 → 9). <kbd>Esc</kbd> sai do campo; letras não funcionam dentro dele.</div>
+        <div class="nota">Parte inteira, sem a casa decimal. Dois números no display: só o da leitura de consumo. Rolete entre dois números: o que já passou (entre 4 e 5 → 4; entre 9 e 0 → 9). <kbd>Esc</kbd> sai do campo; letras não funcionam dentro dele.</div>
       </div>
       <div class="grupo desligado" id="g-motivo">
-        <h2>4. Motivo principal <small>(escolha um: o que mais atrapalha)</small></h2>
+        <h2>4. Motivo principal <small>(um só: o que mais impede a leitura)</small></h2>
         <div class="opcoes duas">
           <button class="op mot" data-mot="reflexo"><span class="radio"></span><kbd>Q</kbd><span class="t">Reflexo</span></button>
           <button class="op mot" data-mot="foco"><span class="radio"></span><kbd>W</kbd><span class="t">Foco</span></button>
           <button class="op mot" data-mot="obstrucao"><span class="radio"></span><kbd>E</kbd><span class="t">Obstrução/tampa</span></button>
           <button class="op mot" data-mot="display_apagado"><span class="radio"></span><kbd>R</kbd><span class="t">Display apagado</span></button>
           <button class="op mot" data-mot="outro"><span class="radio"></span><kbd>T</kbd><span class="t">Outro</span></button>
+          <button class="op mot" data-mot="distancia"><span class="radio"></span><kbd>Y</kbd><span class="t">Distância/enquadramento</span></button>
         </div>
+        <div class="nota regra">Mais de um problema? Escolha o <b>principal</b>: o que mais impede a leitura.</div>
       </div>
       <div class="acoes">
         <button class="salvar" id="b-salvar">Salvar e próxima <kbd>Enter</kbd></button>
@@ -243,41 +248,59 @@
 <div class="sobre" id="ajuda"><div class="caixa">
   <h2 style="margin-top:0">Definições <small style="font-weight:400;color:var(--suave)">(<kbd>?</kbd> ou <kbd>Esc</kbd> fecha)</small></h2>
   <h3>Ordem por foto</h3>
-  <dl><dd><kbd>1</kbd>/<kbd>2</kbd>/<kbd>3</kbd> cena → <kbd>A</kbd>/<kbd>D</kbd> quadro → <kbd>S</kbd> e digite a leitura, ou <kbd>N</kbd> e o motivo principal (<kbd>Q</kbd>…<kbd>T</kbd>) → <kbd>Enter</kbd>.
+  <dl><dd><kbd>1</kbd>/<kbd>2</kbd>/<kbd>3</kbd> cena → <kbd>A</kbd>/<kbd>D</kbd> quadro → <kbd>S</kbd> e digite a leitura, ou <kbd>N</kbd> e o motivo principal (<kbd>Q</kbd> <kbd>W</kbd> <kbd>E</kbd> <kbd>R</kbd> <kbd>T</kbd> <kbd>Y</kbd>) → <kbd>Enter</kbd>.
   Com o cursor no campo de leitura, só números, Backspace, <kbd>Enter</kbd> (salvar) e <kbd>Esc</kbd> (sair do campo) funcionam; nenhuma letra é atalho ali. Fora do campo, com Legível = Sim, os números continuam indo para a leitura, nunca para a cena. Para trocar a cena depois de marcar Legível, clique no botão da cena.</dd></dl>
+  <h3>Regras da calibração (v2.2)</h3>
+  <dl>
+    <dd><b>1. Cena:</b> não dá para saber se é digital ou eletromecânico → Sem display. Dá para saber o tipo, mas não ler → o tipo, Legível Não e o motivo.</dd>
+    <dd><b>2. Motivo:</b> um só, o principal (o que mais impede a leitura). Medidor longe ou cortado no quadro → <kbd>Y</kbd> distância/enquadramento.</dd>
+    <dd><b>3. Legível:</b> longe ou reflexo leve, com todos os dígitos lidos com certeza → Sim. Qualquer dígito em dúvida → Não.</dd>
+    <dd><b>4. Leitura:</b> dois números no display → só o da leitura de consumo; zeros à esquerda ficam.</dd>
+    <dd><b>5. Quadro:</b> Certo só se cobre 100% dos dígitos da leitura; cortou um dígito ou não marca o display → Errado.</dd>
+  </dl>
+  <h3>Teclas</h3>
+  <table class="teclas">
+    <tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></td><td>cena: digital · eletromecânico · sem display</td></tr>
+    <tr><td><kbd>A</kbd> <kbd>D</kbd></td><td>quadro: certo · errado</td></tr>
+    <tr><td><kbd>S</kbd> <kbd>N</kbd></td><td>legível: sim (abre a leitura) · não (abre o motivo)</td></tr>
+    <tr><td><kbd>Q</kbd> <kbd>W</kbd> <kbd>E</kbd> <kbd>R</kbd> <kbd>T</kbd> <kbd>Y</kbd></td><td>motivo: reflexo · foco · obstrução/tampa · display apagado · outro · distância/enquadramento</td></tr>
+    <tr><td><kbd>Enter</kbd> · <kbd>X</kbd> · <kbd>⌫</kbd></td><td>salvar e próxima · pular · voltar</td></tr>
+    <tr><td><kbd>Z</kbd> · <kbd>O</kbd> · <kbd>Esc</kbd></td><td>ampliar · mostrar/ocultar o quadro · sair do campo ou fechar</td></tr>
+  </table>
   <h3>1. Cena (uma por foto)</h3>
   <dl>
     <dt>1 · Digital</dt><dd>Medidor eletrônico: a leitura aparece num display LCD/LED, com números de sete segmentos.</dd>
     <dt>2 · Eletromecânico</dt><dd>Roletes numerados que giram (ciclométrico) ou relógios de ponteiro; costuma ter um disco metálico.</dd>
-    <dt>3 · Sem display</dt><dd>Só quando <b>nenhum</b> visor de medidor aparece na foto: fachada, portão, poste, caixa fechada, padrão de entrada, outra coisa que não é medidor, foto toda preta. Legível fica <b>Não</b> automaticamente e não há quadro nem motivo.</dd>
-    <dd>Se o visor aparece mas está apagado, coberto, borrado, escuro ou com reflexo, <b>não</b> é sem display: escolha Digital ou Eletromecânico, marque Legível <b>Não</b> e o motivo principal.</dd>
+    <dt>3 · Sem display</dt><dd>Quando <b>não dá para identificar o tipo do medidor</b> (digital ou eletromecânico): medidor longe ou coberto demais, foto escura ou borrada a ponto de não se saber o tipo, fachada, poste, caixa fechada, outra coisa que não é medidor. Legível fica <b>Não</b> automaticamente e não há quadro nem motivo.</dd>
+    <dd>Se dá para dizer o tipo, mas não ler os dígitos (apagado, reflexo, borrado, longe), <b>não</b> é sem display: escolha Digital ou Eletromecânico, marque Legível <b>Não</b> e o motivo principal.</dd>
   </dl>
   <h3>2. Quadro amarelo (só digital e eletromecânico)</h3>
   <dl>
-    <dt>A · Certo</dt><dd>Todos os dígitos da leitura de consumo estão dentro do quadro. Pode sobrar borda, a unidade (kWh) ou um código curto ao lado.</dd>
-    <dt>D · Errado</dt><dd>Falta algum dígito da leitura dentro do quadro, ou o quadro está em outra coisa (número de série, tensão, etiqueta, segunda linha do display).</dd>
+    <dt>A · Certo</dt><dd>Só se o quadro cobre <b>100%</b> dos dígitos da leitura de consumo. Pode sobrar borda, a unidade (kWh) ou um código curto ao lado.</dd>
+    <dt>D · Errado</dt><dd>O quadro corta <b>qualquer</b> dígito da leitura, ou não marca o display (número de série, tensão, etiqueta, segunda linha do display).</dd>
     <dt>Sem quadro</dt><dd>O detector não achou nada; o app marca sozinho. Se não vir o quadro, aperte <kbd>O</kbd>: ele pode estar oculto.</dd>
   </dl>
   <h3>3. Leitura legível</h3>
   <dl>
-    <dt>S · Sim</dt><dd>Só se você lê <b>todos</b> os dígitos da parte inteira <b>sem chutar nenhum</b>. O campo de leitura abre sozinho. Rolete na virada entre dois números não é dúvida: vale o que já passou (veja 4a).</dd>
-    <dt>N · Não</dt><dd>Falta algum dígito ou há dúvida em <b>qualquer um</b>, mesmo que os outros estejam nítidos. O motivo abre sozinho.</dd>
+    <dt>S · Sim</dt><dd>Só se você lê <b>todos</b> os dígitos da parte inteira <b>sem chutar nenhum</b>. Medidor longe ou reflexo leve não tornam ilegível se todos os dígitos são lidos com certeza. O campo de leitura abre sozinho. Rolete na virada entre dois números não é dúvida: vale o que já passou (veja 4a).</dd>
+    <dt>N · Não</dt><dd>Falta algum dígito ou há dúvida em <b>qualquer um</b> (reflexo, display apagado, foco), mesmo que os outros estejam nítidos. O motivo abre sozinho.</dd>
   </dl>
   <h3>4a. Leitura que você vê (se legível)</h3>
   <dl>
     <dd>Digite o que o display mostra, só os dígitos da parte inteira, <b>com os zeros à esquerda</b> como aparecem. Exemplos (inventados):
       display <code>0012345</code> → digite <code>0012345</code>; display <code>04521.7</code> → <code>04521</code> (a casa decimal fica de fora, inclusive o último rolete vermelho ou de outra cor, que marca décimos).</dd>
     <dd>Rolete a meio caminho entre dois números: digite o que <b>já passou</b>, o menor. Entre 4 e 5 → <code>4</code>; entre 9 e 0 → <code>9</code>. Isso conta como legível se você tem certeza do par.</dd>
-    <dd>Display de duas linhas ou com código (ex.: <code>03</code> antes do número): digite só a leitura de consumo (kWh).</dd>
+    <dd>Display com dois números, de duas linhas ou com código (ex.: <code>03</code> antes do número): digite só o número da leitura de consumo (kWh), com os zeros à esquerda.</dd>
     <dd>Ao lado do campo aparece quantos dígitos você digitou. Se o tamanho foge do comum nas leituras deste trabalho, o app avisa (pode ser o número de série): confira e aperte <kbd>Enter</kbd> de novo para salvar assim mesmo.</dd>
   </dl>
-  <h3>4b. Motivo principal (se não legível; escolha <b>um</b>, o que mais atrapalha)</h3>
+  <h3>4b. Motivo principal (se não legível; escolha <b>um</b>: com mais de um problema, o que mais impede a leitura)</h3>
   <dl>
     <dt>Q · Reflexo</dt><dd>Brilho de luz ou do flash sobre o vidro cobrindo dígitos.</dd>
     <dt>W · Foco</dt><dd>Foto tremida ou desfocada: os dígitos ficam borrados.</dd>
     <dt>E · Obstrução/tampa</dt><dd>Vidro ou tampa suja, embaçada, riscada, opaca, ou objeto na frente (fio, lacre, dedo, teia).</dd>
     <dt>R · Display apagado</dt><dd>Display digital sem nada aceso ou desligado.</dd>
-    <dt>T · Outro</dt><dd>Nenhum dos acima: display cortado pela borda, medidor muito longe ou pequeno, foto muito torta, resolução baixa demais para separar os dígitos.</dd>
+    <dt>T · Outro</dt><dd>Nenhum dos outros: falta de iluminação, foto muito torta, resolução baixa demais para separar os dígitos.</dd>
+    <dt>Y · Distância/enquadramento</dt><dd>Medidor longe demais ou display cortado pela borda da foto: dá para saber o tipo, mas não ler os dígitos.</dd>
   </dl>
   <h3>Em caso de dúvida</h3>
   <dl><dd>Escolha o que melhor descreve a foto e siga. Use <kbd>X</kbd> (pular) só se a foto não abrir ou for impossível decidir: o pulo fica registrado.</dd></dl>
@@ -286,7 +309,7 @@
 <script>
 "use strict";
 const TECLA_CENA = {"1": "digital", "2": "eletromecanico", "3": "sem_display"};
-const TECLA_MOT = {q: "reflexo", w: "foco", e: "obstrucao", r: "display_apagado", t: "outro"};
+const TECLA_MOT = {q: "reflexo", w: "foco", e: "obstrucao", r: "display_apagado", t: "outro", y: "distancia"};
 const TECLA_QUADRO = {a: "certo", d: "errado"};
 
 const $ = (s) => document.querySelector(s);

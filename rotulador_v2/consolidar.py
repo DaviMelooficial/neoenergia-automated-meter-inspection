@@ -5,10 +5,13 @@ Copie a pasta de cada pessoa para rotulos_v2/<nome>/ e rode:
 
     python3 consolidar.py
     python3 consolidar.py --amostra "../Base cliente/_rotulador_v2/amostra.csv"   # + estrato e pesos
+    python3 consolidar.py --adjudicacao decisoes_calibracao.csv  # + rotulo decidido na reuniao
 
 Saidas em saida_v2/ (fora do git; tem leituras digitadas):
     todos_os_rotulos.csv           todas as linhas validas (sem as puladas), todos os conjuntos
-    <conjunto>_consolidado.csv     uma linha por foto, rotulo por maioria (empate -> vazio)
+    <conjunto>_consolidado.csv     uma linha por foto, rotulo por maioria (empate -> vazio) ou, com
+                                   --adjudicacao, o decidido na reuniao; colunas origem e origem_motivo
+    adjudicacao.md                 (so com --adjudicacao) contagens por origem, cena, legivel, motivo
     piloto_concordancia.md         kappa por campo com IC95%, matrizes de confusao, leitura
     piloto_desacordos.csv          fotos com algum campo em desacordo, lado a lado (calibracao)
 
@@ -17,17 +20,25 @@ reamostras, semente fixa); reamostra em que o kappa fica indefinido e descartada
 validas vai no relatorio. Cada campo e comparado so onde faz sentido para os dois:
     cena               todas as fotos em comum
     legivel            os dois marcaram cena com display (em "sem display" o Nao e automatico)
-    motivo             (v2.1, motivo principal unico, multiclasse) os dois no esquema v2.1, com
-                       display e legivel = Nao
+    motivo             (v2.1/v2.2, motivo principal unico, multiclasse) os dois no mesmo esquema
+                       (v2.1 x v2.1 ou v2.2 x v2.2), com display e legivel = Nao
     motivo_*           (v2.0, varios motivos por foto) os dois no esquema v2.0, com display e
                        legivel = Nao
     quadro             os dois marcaram cena com display e o detector achou caixa
     leitura            os dois marcaram legivel = Sim (concordancia exata, IC de Wilson)
 
 Esquemas: cada CSV e lido pelo cabecalho. v2.0 tem as colunas motivo_reflexo...motivo_outro; v2.1
-tem `motivo` e `esquema`. Um par com esquemas diferentes compara cena, legivel, quadro e leitura
-(as definicoes de cena e legivel ficaram mais estritas na v2.1, e o relatorio avisa) e nao compara
-motivo nenhum: varios motivos e um motivo principal nao sao a mesma pergunta.
+e v2.2 tem `motivo` e `esquema` (o mesmo cabecalho; a coluna esquema de cada linha diz qual). Um par
+com esquemas diferentes compara cena, legivel, quadro e leitura (as definicoes de cena e legivel
+ficaram mais estritas na v2.1, e a cena mudou de novo na v2.2: o relatorio avisa) e nao compara
+motivo nenhum: varios motivos e um motivo principal nao sao a mesma pergunta, e a v2.2 tem
+`distancia`, que na v2.1 caia em `outro`.
+
+Adjudicacao (--adjudicacao, CSV exportado da pagina de revisao do piloto): cada foto com grupo
+"desacordo" e cena preenchida recebe o rotulo decidido na reuniao (cena, legivel, leitura, motivo),
+com origem "adjudicado". As outras seguem pela maioria, com origem "consenso" (todos iguais nos
+campos do rotulo), "maioria", "empate" ou "um_rotulador". O kappa e sempre entre os rotuladores,
+antes da adjudicacao. Ver `aplicar_decisao` e `ler_adjudicacao`.
 Cena e legivel saem tambem separados por foto com e sem caixa do detector (caixa lida da amostra
 ou do manifesto.csv): "sem quadro" na tela pode induzir a resposta, e isso precisa ser medido.
 
@@ -51,6 +62,12 @@ MOTIVOS = ["reflexo", "foco", "obstrucao", "enquadramento", "display_apagado", "
 CAMPOS_MOTIVO = ["motivo_" + m for m in MOTIVOS]
 # Esquema v2.1: um motivo principal na coluna `motivo` (enquadramento saiu e virou outro).
 MOTIVOS_V21 = ["reflexo", "foco", "obstrucao", "display_apagado", "outro"]
+# Esquema v2.2: enquadramento voltou como `distancia` (medidor longe ou cortado no quadro).
+MOTIVOS_V22 = ["reflexo", "foco", "obstrucao", "display_apagado", "distancia", "outro"]
+# Motivo da v2.0 (um so marcado) para o vocabulario da v2.2.
+MOTIVO_V20_PARA_V22 = {m: ("distancia" if m == "enquadramento" else m) for m in MOTIVOS}
+ESQUEMAS_MOTIVO_UNICO = ("v2.1", "v2.2")
+CENAS = ("digital", "eletromecanico", "sem_display")
 COM_DISPLAY = ("digital", "eletromecanico")
 CONJUNTOS = ("piloto", "principal")
 CAMPOS_COMPARADOS = ["cena", "legivel", "leitura", "quadro", "motivo"] + CAMPOS_MOTIVO
@@ -66,12 +83,23 @@ NOTA_PESO_UNIDO = (
 
 
 def esquema_do_cabecalho(cabecalho, caminho):
-    """'v2.1' (coluna motivo), 'v2.0' (colunas motivo_*); outro cabecalho para o script."""
+    """'v2.1' (coluna motivo: v2.1 ou v2.2, a coluna esquema da linha decide), 'v2.0' (colunas
+    motivo_*); outro cabecalho para o script."""
     if "motivo" in cabecalho:
         return "v2.1"
     if all(c in cabecalho for c in CAMPOS_MOTIVO):
         return "v2.0"
-    raise SystemExit("Cabecalho desconhecido em %s: nem v2.0 (motivo_*) nem v2.1 (motivo)." % caminho)
+    raise SystemExit("Cabecalho desconhecido em %s: nem v2.0 (motivo_*) nem v2.1/v2.2 (motivo)." % caminho)
+
+
+def esquema_da_linha(esquema_cabecalho, r, caminho):
+    """No cabecalho com `motivo`, a coluna esquema da linha diz se e v2.1 ou v2.2."""
+    if esquema_cabecalho == "v2.0":
+        return "v2.0"
+    esquema = (r.get("esquema") or "").strip()
+    if esquema not in ESQUEMAS_MOTIVO_UNICO:
+        raise SystemExit("Esquema '%s' desconhecido numa linha de %s (esperado v2.1 ou v2.2)." % (esquema, caminho))
+    return esquema
 
 
 def ler_todos(pasta_rotulos):
@@ -88,7 +116,7 @@ def ler_todos(pasta_rotulos):
             esquema = esquema_do_cabecalho(leitor.fieldnames or [], caminho)
             for r in leitor:
                 # As colunas do outro esquema ficam vazias: nunca entram em comparacao (comparaveis).
-                r["esquema"] = esquema
+                r["esquema"] = esquema_da_linha(esquema, r, caminho)
                 r.setdefault("motivo", "")
                 for c in CAMPOS_MOTIVO:
                     r.setdefault(c, "")
@@ -161,7 +189,7 @@ def comparaveis(campo, ra, rb):
     if campo in CAMPOS_MOTIVO:
         return ambos_ilegiveis and ra.get("esquema", "v2.0") == rb.get("esquema", "v2.0") == "v2.0"
     if campo == "motivo":
-        return ambos_ilegiveis and ra.get("esquema") == rb.get("esquema") == "v2.1"
+        return ambos_ilegiveis and ra.get("esquema") == rb.get("esquema") and ra.get("esquema") in ESQUEMAS_MOTIVO_UNICO
     if campo == "quadro":
         return ambos_display and ra["quadro"] in ("certo", "errado") and rb["quadro"] in ("certo", "errado")
     if campo == "leitura":
@@ -224,11 +252,18 @@ def concordancia_piloto(linhas, saida, reamostras, puladas=None, tem_caixa=None)
         md += ["## %s x %s (%d fotos em comum)" % (a, b, len(comuns)), "",
                "Esquema: %s %s; %s %s." % (a, "+".join(esquemas[a]) or "-", b, "+".join(esquemas[b]) or "-"), ""]
         if misto:
+            todos = set(esquemas[a]) | set(esquemas[b])
             md += ["**Esquemas misturados neste par.** Motivo nao e comparado nas %d fotos em que os dois "
-                   "marcaram ilegivel com esquemas diferentes (varios motivos x motivo principal). Cena, "
-                   "legivel, quadro e leitura sao comparados, mas a v2.1 endureceu as regras de "
-                   "\"sem display\" e de legivel: o kappa desses campos mistura as duas definicoes." % ilegiveis_misto,
-                   ""]
+                   "marcaram ilegivel com esquemas diferentes (varios motivos x motivo principal, ou motivo "
+                   "da v2.1 x da v2.2, que tem distancia). Cena, legivel, quadro e leitura sao comparados." % ilegiveis_misto]
+            if "v2.0" in todos:
+                md.append("A v2.1 endureceu as regras de \"sem display\" e de legivel: o kappa desses campos "
+                          "mistura as duas definicoes.")
+            if "v2.2" in todos and len(todos) > 1:
+                md.append("**Regra de cena diferente:** na v2.2 \"sem display\" e \"nao da para identificar o "
+                          "tipo do medidor\" (antes: \"nenhum display aparece\"); o kappa de cena entre a v2.2 e "
+                          "esquemas anteriores mistura as duas regras.")
+            md.append("")
         md += [
                "Fora do par: %d fotos (pulada por %s: %d; pulada por %s: %d; rotulada so por um: %d). "
                "Por campo, o n abaixo ja exclui as fotos em que o campo nao se aplica aos dois." % (
@@ -237,7 +272,7 @@ def concordancia_piloto(linhas, saida, reamostras, puladas=None, tem_caixa=None)
                "|---|---|---|---|---|---|---|"]
         matrizes = []
         campos_kappa = ["cena", "legivel"]
-        if "v2.1" in esquemas[a] and "v2.1" in esquemas[b]:
+        if set(esquemas[a]) & set(esquemas[b]) & set(ESQUEMAS_MOTIVO_UNICO):
             campos_kappa.append("motivo")
         if "v2.0" in esquemas[a] and "v2.0" in esquemas[b]:
             campos_kappa += CAMPOS_MOTIVO
@@ -306,13 +341,40 @@ def maioria(valores):
     return contagem[0][0], False
 
 
+def origem_dos_votos(valores, empate):
+    """Como um campo chegou ao valor final: um_rotulador, consenso, empate ou maioria."""
+    if len(valores) == 1:
+        return "um_rotulador"
+    if len(set(valores)) == 1:
+        return "consenso"
+    return "empate" if empate else "maioria"
+
+
+def unanimes(votos):
+    """Todos os votos iguais nos campos do rotulo final (cena, legivel, leitura de quem leu, motivo
+    entre os do mesmo tipo de esquema). O quadro fica de fora: nao entra no rotulo adjudicado."""
+    def igual(valores):
+        return len(set(valores)) <= 1
+    ilegiveis = [v for v in votos if v["cena"] in COM_DISPLAY and v["legivel"] == "0"]
+    return (igual(v["cena"] for v in votos) and igual(v["legivel"] for v in votos)
+            and igual(v["leitura"] for v in votos if v["legivel"] == "1")
+            and igual(v["motivo"] for v in ilegiveis if v.get("esquema") in ESQUEMAS_MOTIVO_UNICO)
+            and all(igual(v[c] for v in ilegiveis if v.get("esquema", "v2.0") == "v2.0") for c in CAMPOS_MOTIVO))
+
+
 def consolidar_foto(votos):
     """Uma linha por foto a partir dos votos (linhas validas de cada rotulador).
 
     Cena e legivel por maioria de todos; leitura por maioria de quem marcou legivel; motivo
-    (v2.1) e motivo_* (v2.0) por maioria de quem marcou ilegivel com display naquele esquema;
+    (v2.1/v2.2) e motivo_* (v2.0) por maioria de quem marcou ilegivel com display naquele esquema;
     quadro por maioria de quem julgou certo/errado. Depois a regra do app: sem display -> legivel 0
     e o resto vazio; legivel 1 -> sem motivo. `esquema` lista os esquemas dos votos.
+
+    `motivo` sai sempre no vocabulario da v2.2. Sem voto v2.1/v2.2, vem dos motivo_* da v2.0: se o
+    resultado tem exatamente um motivo marcado, ele (enquadramento -> distancia); se tem mais de um ou
+    nenhum, vazio com origem_motivo "ambiguo_v20" (varios problemas nao dizem qual e o principal).
+    `origem`: um_rotulador, consenso (todos iguais em cena, legivel, leitura e motivo), empate ou
+    maioria. `origem_motivo`: o mesmo para o motivo (vazio quando a foto nao pede motivo).
     """
     saida, empates = {}, []
     for campo in ("cena", "legivel"):
@@ -323,11 +385,13 @@ def consolidar_foto(votos):
     if e:
         empates.append("leitura")
     ilegiveis = [v for v in votos if v["cena"] in COM_DISPLAY and v["legivel"] == "0"]
-    saida["motivo"], e = maioria([v["motivo"] for v in ilegiveis if v.get("esquema") == "v2.1"])
+    unicos = [v["motivo"] for v in ilegiveis if v.get("esquema") in ESQUEMAS_MOTIVO_UNICO]
+    antigos = [v for v in ilegiveis if v.get("esquema", "v2.0") == "v2.0"]
+    saida["motivo"], e = maioria(unicos)
     if e:
         empates.append("motivo")
     for campo in CAMPOS_MOTIVO:
-        saida[campo], e = maioria([v[campo] for v in ilegiveis if v.get("esquema", "v2.0") == "v2.0"])
+        saida[campo], e = maioria([v[campo] for v in antigos])
         if e:
             empates.append(campo)
     julgados = [v["quadro"] for v in votos if v["cena"] in COM_DISPLAY and v["quadro"]]
@@ -346,9 +410,105 @@ def consolidar_foto(votos):
         for campo in ["motivo"] + CAMPOS_MOTIVO:
             saida[campo] = ""
         empates = [c for c in empates if c != "motivo" and c not in CAMPOS_MOTIVO]
+
+    saida["origem_motivo"] = ""
+    if saida["cena"] in COM_DISPLAY and saida["legivel"] == "0":
+        if unicos:
+            saida["origem_motivo"] = origem_dos_votos(unicos, "motivo" in empates)
+        elif antigos:
+            marcados = [m for m in MOTIVOS if saida["motivo_" + m] == "1"]
+            assinaturas = [tuple(v[c] for c in CAMPOS_MOTIVO) for v in antigos]
+            if any(c in empates for c in CAMPOS_MOTIVO):
+                saida["origem_motivo"] = "empate"
+            elif len(marcados) == 1:
+                saida["motivo"] = MOTIVO_V20_PARA_V22[marcados[0]]
+                saida["origem_motivo"] = origem_dos_votos(assinaturas, False)
+            else:
+                saida["origem_motivo"] = "ambiguo_v20"
+    if len(votos) == 1:
+        saida["origem"] = "um_rotulador"
+    elif unanimes(votos):
+        saida["origem"] = "consenso"
+    else:
+        saida["origem"] = "empate" if [c for c in empates if c != "quadro"] else "maioria"
     saida["empate"] = " ".join(empates)
     saida["esquema"] = "+".join(sorted({v.get("esquema", "v2.0") for v in votos}))
     return saida
+
+
+COLUNAS_DECISAO = ("nome_arquivo", "grupos", "cena", "legivel", "leitura", "motivo_principal")
+
+
+def ler_adjudicacao(caminho):
+    """Decisoes da reuniao de calibracao (CSV exportado pela pagina do revisao.py).
+
+    Vale a linha com "desacordo" em `grupos` e cena preenchida; as outras sao ignoradas e contadas
+    (o grupo "declarada" e outra conversa e a reuniao pode nao ter decidido todas). Devolve
+    ({foto: {cena, legivel, leitura, motivo}}, Counter das ignoradas). Erros de conteudo param o
+    script sem mostrar a leitura."""
+    with open(caminho, encoding="utf-8-sig", newline="") as f:
+        leitor = csv.DictReader(f)
+        faltam = [c for c in COLUNAS_DECISAO if c not in (leitor.fieldnames or [])]
+        if faltam:
+            raise SystemExit("Faltam colunas em %s: %s" % (caminho, ", ".join(faltam)))
+        decisoes, ignoradas = {}, Counter()
+        for r in leitor:
+            foto = r["nome_arquivo"].strip()
+            if "desacordo" not in r["grupos"].split():
+                ignoradas["sem o grupo desacordo"] += 1
+                continue
+            cena = r["cena"].strip()
+            if not cena:
+                ignoradas["desacordo sem cena decidida"] += 1
+                continue
+            if foto in decisoes:
+                raise SystemExit("Foto repetida nas decisoes: %s" % foto)
+            motivo = r["motivo_principal"].strip()
+            motivo = MOTIVO_V20_PARA_V22.get(motivo, motivo)
+            legivel, leitura = r["legivel"].strip(), r["leitura"].strip()
+            if cena not in CENAS:
+                raise SystemExit("Cena '%s' invalida na decisao de %s." % (cena, foto))
+            if motivo and motivo not in MOTIVOS_V22:
+                raise SystemExit("Motivo '%s' invalido na decisao de %s." % (motivo, foto))
+            if cena != "sem_display" and legivel not in ("0", "1"):
+                raise SystemExit("Legivel deve ser 0 ou 1 na decisao de %s (cena com display)." % foto)
+            if cena != "sem_display" and legivel == "1" and not leitura.isdigit():
+                raise SystemExit("Decisao de %s: legivel 1 exige leitura so com digitos." % foto)
+            decisoes[foto] = {"cena": cena, "legivel": legivel, "leitura": leitura, "motivo": motivo}
+    return decisoes, ignoradas
+
+
+def aplicar_decisao(linha, decisao, ajustes):
+    """Troca o rotulo final (cena, legivel, leitura, motivo) da linha consolidada pelo decidido.
+
+    Mesmas regras do app: sem display -> legivel 0 e nada mais; legivel 1 -> leitura e sem motivo;
+    legivel 0 -> motivo e sem leitura. O que a decisao trouxer fora disso e descartado e contado em
+    `ajustes`. Ilegivel com display e sem motivo vira `distancia`: na reuniao do piloto a opcao
+    distancia/enquadramento nao existia (saiu na v2.1) e as fotos ilegiveis em que o problema era
+    esse ficaram com o motivo vazio; origem_motivo "adjudicado_distancia" marca essas. O quadro nao
+    e adjudicado: fica o da maioria (vazio se a cena final e sem display). Os motivo_* da v2.0 ficam
+    vazios: o motivo final e a coluna `motivo`."""
+    cena, legivel, leitura, motivo = (decisao[c] for c in ("cena", "legivel", "leitura", "motivo"))
+    linha.update({c: "" for c in CAMPOS_MOTIVO})
+    linha.update({"cena": cena, "origem": "adjudicado", "origem_motivo": "", "motivo": "", "leitura": ""})
+    if cena == "sem_display":
+        if legivel == "1" or leitura or motivo:
+            ajustes["sem display com legivel, leitura ou motivo: descartados"] += 1
+        linha.update({"legivel": "0", "quadro": ""})
+    elif legivel == "1":
+        if motivo:
+            ajustes["legivel Sim com motivo: motivo descartado"] += 1
+        linha.update({"legivel": "1", "leitura": leitura})
+    else:
+        if leitura:
+            ajustes["legivel Nao com leitura: leitura descartada"] += 1
+        linha["legivel"] = "0"
+        if motivo:
+            linha.update({"motivo": motivo, "origem_motivo": "adjudicado"})
+        else:
+            linha.update({"motivo": "distancia", "origem_motivo": "adjudicado_distancia"})
+    linha["empate"] = " ".join(c for c in linha["empate"].split() if c == "quadro" and cena != "sem_display")
+    return linha
 
 
 def peso_unido(amostra):
@@ -380,15 +540,20 @@ def ler_amostra(caminho):
         return {r["arquivo"]: r for r in csv.DictReader(f)}
 
 
-def consolidar_conjunto(conjunto, linhas, amostra, saida):
+def consolidar_conjunto(conjunto, linhas, amostra, saida, decisoes=None, ajustes=None):
+    """Grava <conjunto>_consolidado.csv; com `decisoes` ({foto: decisao}) aplica a adjudicacao.
+    Devolve (caminho, linhas gravadas)."""
+    decisoes = decisoes or {}
+    ajustes = Counter() if ajustes is None else ajustes
     por_foto = defaultdict(list)
     for r in linhas:
         por_foto[r["nome_arquivo"]].append(r)
-    cols = (["nome_arquivo", "lote", "conjunto", "n_rotuladores", "esquema", "cena", "legivel", "leitura",
-             "motivo"] + CAMPOS_MOTIVO + ["quadro", "empate"]
+    cols = (["nome_arquivo", "lote", "conjunto", "n_rotuladores", "esquema", "origem", "cena", "legivel",
+             "leitura", "motivo", "origem_motivo"] + CAMPOS_MOTIVO + ["quadro", "empate"]
             + (["estrato", "peso", "peso_unido"] if amostra else []))
     unido = peso_unido(amostra) if amostra else {}
     caminho = os.path.join(saida, "%s_consolidado.csv" % conjunto)
+    gravadas = []
     with open(caminho, "w", encoding="utf-8", newline="") as f:
         w = csv.DictWriter(f, fieldnames=cols)
         w.writeheader()
@@ -396,12 +561,40 @@ def consolidar_conjunto(conjunto, linhas, amostra, saida):
             votos = por_foto[foto]
             linha = {"nome_arquivo": foto, "lote": votos[0]["lote"], "conjunto": conjunto,
                      "n_rotuladores": len(votos), **consolidar_foto(votos)}
+            if foto in decisoes:
+                aplicar_decisao(linha, decisoes[foto], ajustes)
             if amostra:
                 linha["estrato"] = amostra.get(foto, {}).get("estrato", "")
                 linha["peso"] = amostra.get(foto, {}).get("peso", "")
                 linha["peso_unido"] = "%.6f" % unido[foto] if foto in unido else ""
             w.writerow(linha)
-    return caminho, len(por_foto)
+            gravadas.append(linha)
+    return caminho, gravadas
+
+
+def contagem_md(titulo, contagem):
+    return ["| %s | n |" % titulo, "|---|---|"] + [
+        "| %s | %d |" % (k or "(vazio)", n) for k, n in sorted(contagem.items(), key=lambda kv: (-kv[1], kv[0]))]
+
+
+def relatorio_adjudicacao(por_conjunto, decisoes, ignoradas, ajustes, caminho_decisoes):
+    """Contagens da adjudicacao (nunca leituras): por origem, cena, legivel e motivo finais."""
+    aplicadas = {l["nome_arquivo"] for linhas in por_conjunto.values() for l in linhas} & set(decisoes)
+    md = ["# Adjudicacao da calibracao", "",
+          "Decisoes lidas de %s: %d aplicadas; %d sem foto rotulada nos conjuntos; ignoradas: %s." % (
+              os.path.basename(caminho_decisoes), len(aplicadas), len(set(decisoes) - aplicadas),
+              ", ".join("%s %d" % kv for kv in sorted(ignoradas.items())) or "nenhuma"),
+          "Ajustes as regras do app: %s." % (", ".join("%s %d" % kv for kv in sorted(ajustes.items())) or "nenhum"),
+          "O kappa do piloto_concordancia.md e entre os rotuladores, antes da adjudicacao.", ""]
+    for conjunto, linhas in por_conjunto.items():
+        ilegiveis = [l for l in linhas if l["cena"] in COM_DISPLAY and l["legivel"] == "0"]
+        md += ["## %s (%d fotos)" % (conjunto, len(linhas)), ""]
+        md += contagem_md("origem", Counter(l["origem"] for l in linhas)) + [""]
+        md += contagem_md("cena final", Counter(l["cena"] for l in linhas)) + [""]
+        md += contagem_md("legivel final", Counter(l["legivel"] for l in linhas)) + [""]
+        md += contagem_md("motivo final (ilegivel com display)", Counter(l["motivo"] for l in ilegiveis)) + [""]
+        md += contagem_md("origem_motivo (ilegivel com display)", Counter(l["origem_motivo"] for l in ilegiveis)) + [""]
+    return md
 
 
 def main():
@@ -412,6 +605,8 @@ def main():
     ap.add_argument("--manifesto", default=os.path.join(AQUI, "manifesto.csv"),
                     help="sem --amostra, de onde vem a caixa do detector (com/sem caixa no kappa)")
     ap.add_argument("--reamostras", type=int, default=2000)
+    ap.add_argument("--adjudicacao", default="",
+                    help="CSV de decisoes da reuniao de calibracao (exportado pela pagina do revisao.py)")
     args = ap.parse_args()
 
     linhas, puladas = ler_todos(args.rotulos)
@@ -419,6 +614,8 @@ def main():
         raise SystemExit("Nenhum rotulo em %s/*/<conjunto>.csv" % args.rotulos)
     os.makedirs(args.saida, exist_ok=True)
     amostra = ler_amostra(args.amostra)
+    decisoes, ignoradas = ler_adjudicacao(args.adjudicacao) if args.adjudicacao else ({}, Counter())
+    ajustes, por_conjunto = Counter(), {}
 
     with open(os.path.join(args.saida, "todos_os_rotulos.csv"), "w", encoding="utf-8", newline="") as f:
         w = csv.DictWriter(f, fieldnames=COLUNAS, extrasaction="ignore")
@@ -429,9 +626,16 @@ def main():
     for conjunto in CONJUNTOS:
         if conjunto not in linhas:
             continue
-        caminho, n = consolidar_conjunto(conjunto, linhas[conjunto], amostra, args.saida)
+        caminho, gravadas = consolidar_conjunto(conjunto, linhas[conjunto], amostra, args.saida, decisoes, ajustes)
+        por_conjunto[conjunto] = gravadas
         n_pul = sum(len(v) for v in puladas[conjunto].values())
-        print("%s: %d fotos consolidadas, %d puladas -> %s" % (conjunto, n, n_pul, caminho))
+        print("%s: %d fotos consolidadas, %d puladas -> %s" % (conjunto, len(gravadas), n_pul, caminho))
+        print("  origem: " + ", ".join("%s %d" % kv for kv in sorted(Counter(l["origem"] for l in gravadas).items())))
+    if args.adjudicacao:
+        md = relatorio_adjudicacao(por_conjunto, decisoes, ignoradas, ajustes, args.adjudicacao)
+        with open(os.path.join(args.saida, "adjudicacao.md"), "w", encoding="utf-8") as f:
+            f.write("\n".join(md))
+        print("\n" + "\n".join(md))
     if amostra:
         print("\nATENCAO: " + NOTA_PESO_UNIDO)
     if "piloto" in linhas:

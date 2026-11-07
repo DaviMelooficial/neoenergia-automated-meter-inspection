@@ -3,7 +3,7 @@
 # requires-python = ">=3.8"
 # dependencies = []
 # ///
-"""Rotulador de fotos de medidor, esquema v2.1 (cena, legivel, leitura, motivo, quadro).
+"""Rotulador de fotos de medidor, esquema v2.2 (cena, legivel, leitura, motivo, quadro).
 
 Servidor local, so biblioteca padrao. Uso:
 
@@ -19,8 +19,10 @@ nunca recebe nem serve leitura declarada, nota de leitura ou previsao de modelo;
 unica ajuda visual, e quem rotula julga se ela esta certa.
 
 Esquema v2.1: motivo principal unico (coluna `motivo`) no lugar dos seis `motivo_*` da v2.0, e a
-coluna `esquema`. Um CSV ja gravado na v2.0 nunca e reescrito: o app se recusa a continuar nele
-(ver `conferir_esquema`); o consolidar.py le os dois esquemas.
+coluna `esquema`. Esquema v2.2 (calibracao do piloto): mesmas colunas da v2.1; "sem display" passa a
+ser "nao da para identificar o tipo do medidor" e o motivo ganha `distancia`. Um CSV ja gravado em
+outro esquema nunca e reescrito: o app se recusa a continuar nele (ver `conferir_esquema`); o
+consolidar.py le os tres esquemas.
 """
 
 import csv
@@ -55,14 +57,17 @@ MAX_SEGUNDOS = 86400.0
 
 NOMES_CONJUNTO = {"piloto": "Piloto", "principal": "Principal"}
 CENAS = ("digital", "eletromecanico", "sem_display")
-MOTIVOS = ("reflexo", "foco", "obstrucao", "display_apagado", "outro")
+# Na ordem das teclas Q W E R T Y (distancia entrou na v2.2 com a ultima tecla, para nao mudar as outras).
+MOTIVOS = ("reflexo", "foco", "obstrucao", "display_apagado", "outro", "distancia")
 QUADROS = ("certo", "errado", "sem_quadro")
 MAX_DIGITOS = 12
-# Faixa de digitos significativos (sem zeros a esquerda) da leitura: percentis 1 e 99 do numero de
-# digitos das 13.669 leituras dos 4 lotes do cliente (nenhuma com zero a esquerda; maximo 6). Fora
-# dela a pagina avisa e pede um segundo Enter; nao bloqueia. Recalcular: preparar.py faixa-digitos.
+# Faixa de digitos significativos (sem zeros a esquerda) da leitura, das 13.669 leituras dos 4 lotes
+# do cliente (nenhuma com zero a esquerda). O criterio efetivo e "mais que o maximo observado (6)":
+# o limite de cima e o maximo, e o de baixo (1) nunca dispara, porque leitura digitada tem ao menos
+# um digito significativo. Acima de 6 a pagina avisa e pede um segundo Enter; nao bloqueia.
+# Conferir: preparar.py faixa-digitos (imprime a contagem por tamanho e o maximo).
 FAIXA_DIGITOS = (1, 6)
-ESQUEMA = "v2.1"
+ESQUEMA = "v2.2"
 COLUNAS = ["nome_arquivo", "lote", "conjunto", "rotulador", "cena", "legivel", "leitura", "motivo",
            "quadro", "pulada", "segundos_na_foto", "gravado_em", "esquema"]
 
@@ -115,32 +120,43 @@ def arquivo_csv(nome, conjunto):
 
 
 class EsquemaAntigo(Exception):
-    """O CSV deste nome e conjunto foi gravado em outro esquema (v2.0, com motivo_*)."""
+    """O CSV deste nome e conjunto foi gravado em outro esquema (v2.0 com motivo_*, ou v2.1)."""
 
 
-def conferir_esquema(nome, conjunto):
-    """Recusa continuar num CSV cujo cabecalho nao e o da v2.1.
-
-    Mais seguro que converter ou acrescentar: as linhas antigas tem varios motivos por foto e a
-    regra de cena e de legivel mudou, entao nao ha conversao fiel, e reescrever o arquivo poria em
-    risco rotulos ja entregues. A unica excecao e um CSV antigo so com o cabecalho (sessao aberta
-    sem nenhuma foto gravada): nao ha rotulo a perder, e ele passa a ter o cabecalho novo."""
-    caminho = arquivo_csv(nome, conjunto)
-    if not os.path.exists(caminho):
-        return
+def situacao_csv(caminho):
+    """(o CSV e do esquema atual?, tem alguma linha?). Esquema atual: cabecalho de COLUNAS e todas as
+    linhas com esquema == ESQUEMA. A v2.1 tem o mesmo cabecalho; so a coluna esquema a separa."""
     with open(caminho, encoding="utf-8", newline="") as f:
         leitor = csv.reader(f)
         cabecalho = next(leitor, [])
-        tem_linhas = any(any(c.strip() for c in linha) for linha in leitor)
-    if cabecalho == COLUNAS:
+        linhas = [l for l in leitor if any(c.strip() for c in l)]
+    if cabecalho != COLUNAS:
+        return False, bool(linhas)
+    i = COLUNAS.index("esquema")
+    return all(len(l) > i and l[i] == ESQUEMA for l in linhas), bool(linhas)
+
+
+def conferir_esquema(nome, conjunto):
+    """Recusa continuar num CSV gravado em outro esquema (v2.0 ou v2.1).
+
+    Mais seguro que converter ou acrescentar: na v2.0 as linhas tem varios motivos por foto, e a
+    regra de cena mudou de novo na v2.2, entao nao ha conversao fiel, misturar regras no mesmo
+    arquivo confundiria a concordancia, e reescrever o arquivo poria em risco rotulos ja entregues.
+    A unica excecao e um CSV antigo so com o cabecalho (sessao aberta sem nenhuma foto gravada):
+    nao ha rotulo a perder, e ele passa a ter o cabecalho novo."""
+    caminho = arquivo_csv(nome, conjunto)
+    if not os.path.exists(caminho):
+        return
+    atual, tem_linhas = situacao_csv(caminho)
+    if atual:
         return
     if not tem_linhas:
         gravar_rotulos(nome, conjunto, {})
         return
     raise EsquemaAntigo(
-        "O arquivo %s foi gravado numa versao anterior do rotulador (outros campos de motivo). Para "
-        "nao misturar regras, esta versao nao continua nele e nao mexe nele. Use outro nome para "
-        "rotular este conjunto, ou fale com o Davi." % os.path.relpath(caminho, AQUI))
+        "O arquivo %s foi gravado numa versao anterior do rotulador (outra regra de cena ou outros "
+        "campos de motivo). Para nao misturar regras, esta versao nao continua nele e nao mexe nele. "
+        "Use outro nome para rotular este conjunto, ou fale com o Davi." % os.path.relpath(caminho, AQUI))
 
 
 def ler_rotulos(nome, conjunto):
@@ -190,8 +206,8 @@ def estado_inicio(nome, conjunto):
     caminho = arquivo_csv(nome, conjunto)
     antigo = False
     if os.path.exists(caminho):
-        with open(caminho, encoding="utf-8", newline="") as f:
-            antigo = next(csv.reader(f), []) != COLUNAS and e["feitas"] > 0
+        atual, tem_linhas = situacao_csv(caminho)
+        antigo = not atual and tem_linhas
     e["esquema_antigo"] = antigo
     return e
 
@@ -323,7 +339,7 @@ class Servidor(ThreadingMixIn, HTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "Rotulador/2.1"
+    server_version = "Rotulador/2.2"
 
     def log_message(self, *args):
         pass  # sem log por requisicao; o terminal fica limpo para quem nao e tecnico

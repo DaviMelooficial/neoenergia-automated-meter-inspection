@@ -6,6 +6,7 @@ Sobe o servidor de verdade numa pasta temporaria com fotos e manifesto inventado
 import csv
 import importlib.util
 import json
+import re
 import shutil
 import sys
 import tempfile
@@ -64,7 +65,7 @@ class TestValidacao(Base):
             self.linha(cena="digital", quadro="certo", legivel=1, leitura="12a4")
         l = self.linha(cena="digital", quadro="certo", legivel=1, leitura=LEITURA_A)
         self.assertEqual(l["leitura"], LEITURA_A)  # zeros a esquerda preservados
-        self.assertEqual((l["motivo"], l["esquema"]), ("", "v2.1"))
+        self.assertEqual((l["motivo"], l["esquema"]), ("", "v2.2"))
 
     def test_leitura_fora_da_faixa_e_aceita(self):
         # A faixa so gera aviso na pagina; o servidor grava (a pessoa confirmou com o segundo Enter).
@@ -80,7 +81,7 @@ class TestValidacao(Base):
             self.linha(cena="digital", quadro="errado", legivel=0)
         with self.assertRaises(ValueError):  # ilegivel com leitura
             self.linha(cena="digital", quadro="errado", legivel=0, leitura=LEITURA_A, motivo="foco")
-        for invalido in ("inventado", "enquadramento", ["foco", "outro"]):  # enquadramento virou outro
+        for invalido in ("inventado", "enquadramento", ["foco", "outro"]):  # enquadramento voltou como distancia
             with self.assertRaises(ValueError):
                 self.linha(cena="digital", quadro="errado", legivel=0, motivo=invalido)
         with self.assertRaises(ValueError):  # formato da v2.0 (varios motivos) recusado
@@ -88,6 +89,17 @@ class TestValidacao(Base):
         l = self.linha(cena="eletromecanico", quadro="errado", legivel=0, motivo="obstrucao")
         self.assertEqual((l["motivo"], l["leitura"]), ("obstrucao", ""))
         self.assertFalse([c for c in l if c.startswith("motivo_")])
+        l = self.linha(cena="digital", quadro="errado", legivel=0, motivo="distancia")  # nova na v2.2
+        self.assertEqual((l["motivo"], l["esquema"]), ("distancia", "v2.2"))
+
+    def test_motivos_da_pagina_nas_teclas_q_a_y(self):
+        # A pagina e o servidor tem os mesmos motivos, na ordem das teclas: Q W E R T como na v2.1, Y nova.
+        pagina = (self.tmp / "pagina.html").read_text(encoding="utf-8")
+        botoes = re.findall(r'data-mot="([a-z_]+)"><span class="radio"></span><kbd>([A-Z])</kbd>', pagina)
+        self.assertEqual(botoes, list(zip(self.app.MOTIVOS, "QWERTY")))
+        teclas = re.search(r"const TECLA_MOT = (\{.*?\});", pagina).group(1)
+        self.assertEqual(json.loads(re.sub(r"(\w+):", r'"\1":', teclas)),
+                         dict(zip("qwerty", self.app.MOTIVOS)))
 
     def test_sem_display_legivel_nao_automatico(self):
         l = self.linha(cena="sem_display")
@@ -225,7 +237,7 @@ class TestServidor(Base):
         self.assertEqual([l["nome_arquivo"] for l in linhas], [foto(1), foto(2)])
         self.assertEqual(list(linhas[0]), self.app.COLUNAS)
         self.assertEqual((linhas[0]["legivel"], linhas[0]["leitura"], linhas[0]["motivo"], linhas[0]["esquema"]),
-                         ("0", "", "reflexo", "v2.1"))
+                         ("0", "", "reflexo", "v2.2"))
         self.assertEqual(linhas[1]["pulada"], "1")
         self.assertFalse((self.tmp / "rotulos_v2" / "ana_teste" / "principal.csv").exists())
 
@@ -283,7 +295,46 @@ class TestServidor(Base):
             leitor = csv.DictReader(f)
             linhas = list(leitor)
         self.assertEqual(leitor.fieldnames, self.app.COLUNAS)
-        self.assertEqual([(l["nome_arquivo"], l["cena"], l["esquema"]) for l in linhas], [(foto(1), "sem_display", "v2.1")])
+        self.assertEqual([(l["nome_arquivo"], l["cena"], l["esquema"]) for l in linhas], [(foto(1), "sem_display", "v2.2")])
+
+    def csv_v21(self, nome, esquemas):
+        """CSV com o cabecalho da v2.1/v2.2 (iguais) e uma linha sem display por esquema dado."""
+        pasta = self.tmp / "rotulos_v2" / nome
+        pasta.mkdir(parents=True)
+        caminho = pasta / "piloto.csv"
+        with open(caminho, "w", encoding="utf-8", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(self.app.COLUNAS)
+            for i, esquema in enumerate(esquemas, 1):
+                w.writerow([foto(i), "111111", "piloto", nome, "sem_display", "0", "", "", "", "0", "2.0",
+                            "2026-10-29T13:0%d:00.000" % i, esquema])
+        return caminho
+
+    def test_csv_v21_com_rotulos_e_recusado_sem_mexer_no_arquivo(self):
+        # Mesmo cabecalho, outra regra de cena: a v2.2 nao continua num CSV com linhas da v2.1.
+        caminho = self.csv_v21("v21", ["v2.1", "v2.1"])
+        antes = caminho.read_bytes()
+        estado = json.loads(self.get("/api/estado?nome=v21&conjunto=piloto"))
+        self.assertEqual((estado["feitas"], estado["esquema_antigo"]), (2, True))
+        st, r = self.post("/api/sessao", {"nome": "v21", "conjunto": "piloto"})
+        self.assertEqual((st, r.get("esquema_antigo")), (409, True))
+        self.assertIn("outra regra de cena", r["erro"])
+        st, r = self.post("/api/rotulo", {"nome": "v21", "conjunto": "piloto", "arquivo": foto(3),
+                                          "cena": "sem_display"})
+        self.assertEqual((st, r.get("esquema_antigo")), (409, True))
+        self.assertEqual(caminho.read_bytes(), antes)
+        # uma linha so da v2.1 no meio de linhas v2.2 tambem trava
+        caminho = self.csv_v21("misto", ["v2.2", "v2.1"])
+        self.assertTrue(json.loads(self.get("/api/estado?nome=misto&conjunto=piloto"))["esquema_antigo"])
+
+    def test_csv_v22_continua(self):
+        self.csv_v21("v22", ["v2.2"])
+        self.assertFalse(json.loads(self.get("/api/estado?nome=v22&conjunto=piloto"))["esquema_antigo"])
+        self.assertEqual(self.post("/api/sessao", {"nome": "v22", "conjunto": "piloto"})[0], 200)
+        self.assertEqual(self.app.proxima("v22", "piloto"), foto(2))
+        st, _ = self.post("/api/rotulo", {"nome": "v22", "conjunto": "piloto", "arquivo": foto(2),
+                                          "cena": "sem_display"})
+        self.assertEqual(st, 200)
 
     def test_host_estranho_recusado(self):
         with self.assertRaises(urllib.error.HTTPError) as e:

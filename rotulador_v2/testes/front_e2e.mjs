@@ -4,21 +4,27 @@
 //   node rotulador_v2/testes/front_e2e.mjs                               (Node 22+)
 //
 // Precisa de python3 e do Google Chrome (outro caminho: CHROME=/caminho/do/chrome). Monta um app
-// numa pasta temporaria com 5 fotos sinteticas (PNG cinza gerado aqui; nenhum dado do cliente),
+// numa pasta temporaria com 8 fotos sinteticas (PNG cinza gerado aqui; nenhum dado do cliente),
 // sobe o rotulador.py, dirige a pagina e confere o CSV gravado. Sai com codigo 1 se algo falhar.
 //
 // Cenarios:
 //   1. Leitura com o foco fora do campo (bloqueante do gate): 1, S, "0031", clique em "Certo",
 //      "597" -> a leitura fica 0031597 e a cena continua digital. Letras no campo nao fazem nada.
 //      (Leituras de teste inventadas, com 7 digitos, conferidas contra as reais: nao colidem.)
-//   2. N antes da cena (foto sem caixa): 2 ainda escolhe a cena; Q e depois W deixam um motivo so
-//      (radio), sem_quadro automatico.
+//   2. N antes da cena (foto sem caixa): 2 ainda escolhe a cena; Q, W e depois Y (distancia, nova na
+//      v2.2) deixam um motivo so (radio), sem_quadro automatico. Os botoes de motivo seguem Q W E R T Y.
 //   3. Voltar numa foto nova ja preenchida: corrige a foto 1 (cursor no fim da leitura, digito fora
 //      do campo nao troca a cena, Enter regrava sem duplicar) e, ao chegar de novo na foto nova, o
 //      que estava marcado e digitado volta.
 //   4. Aviso de tamanho: 12 digitos -> o primeiro Enter so avisa (contagem e aviso na tela), o
 //      segundo salva. X dentro do campo nao pula.
 //   5. Sem display: 3, Enter.
+//   6. S antes da cena e depois 2: a cena vira eletromecanico, o cursor vai para a leitura e os digitos
+//      seguintes vao para ela (nao trocam a cena).
+//   7. S antes da cena e depois 3: sem display com Legivel Nao automatico; depois 1 volta a digital e
+//      Legivel fica em aberto; S e digitos gravam a leitura.
+//   8. S antes da cena e depois 1: digital, cursor na leitura.
+//   (6 a 8 usam leituras inventadas de 7 digitos significativos, acima do maximo real: dois Enter.)
 
 import { spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, copyFileSync, rmSync } from "node:fs";
@@ -63,9 +69,11 @@ const pasta = mkdtempSync(join(tmpdir(), "rotulador_front_"));
 for (const n of ["rotulador.py", "pagina.html"]) copyFileSync(join(APP, n), join(pasta, n));
 mkdirSync(join(pasta, "imagens"));
 const imagem = png(360, 480);
-const caixas = {1: [100, 200, 260, 240], 2: null, 3: [50, 60, 150, 90], 4: [40, 40, 200, 90], 5: null};
+const caixas = {1: [100, 200, 260, 240], 2: null, 3: [50, 60, 150, 90], 4: [40, 40, 200, 90], 5: null,
+                6: null, 7: null, 8: null};
+const FOTOS = [1, 2, 3, 4, 5, 6, 7, 8];
 let manifesto = "arquivo,conjunto,ordem,x0,y0,x1,y1\n";
-for (const i of [1, 2, 3, 4, 5]) {
+for (const i of FOTOS) {
   writeFileSync(join(pasta, "imagens", foto(i)), imagem);
   manifesto += `${foto(i)},piloto,${i},${caixas[i] ? caixas[i].join(",") : ",,,"}\n`;
 }
@@ -131,7 +139,7 @@ try {
   await cdp("Page.navigate", {url: `http://127.0.0.1:${PORTA_APP}/`});
   await dorme(1000);
   await ev(`(() => { document.querySelector('#nome').value = 'front';
-    document.querySelector('#quantidade').value = '5'; document.querySelector('#form-inicio').requestSubmit(); })()`);
+    document.querySelector('#quantidade').value = '8'; document.querySelector('#form-inicio').requestSubmit(); })()`);
   await dorme(800);
 
   // ---- cenario 1 ----
@@ -164,11 +172,16 @@ try {
   await teclas("n2");
   a = await atual();
   confere("N antes da cena nao trava o 2", [a.cena, a.legivel, a.quadro], ["eletromecanico", 0, "sem_quadro"]);
+  confere("botoes de motivo na ordem Q W E R T Y",
+          await ev(`Array.from(document.querySelectorAll('[data-mot] kbd')).map((k) => k.textContent).join("")`), "QWERTY");
   await teclas("qw");
   a = await atual();
   confere("Q depois W: um motivo so", [a.motivo, await ev(`document.querySelectorAll('.op.mot.sel').length`)], ["foco", 1]);
-  await tecla("w");
-  confere("a mesma tecla nao desmarca", (await atual()).motivo, "foco");
+  await tecla("y");
+  a = await atual();
+  confere("Y escolhe distancia e troca o motivo", [a.motivo, await ev(`document.querySelectorAll('.op.mot.sel').length`)], ["distancia", 1]);
+  await tecla("y");
+  confere("a mesma tecla nao desmarca", (await atual()).motivo, "distancia");
   await tecla("Enter");
   await dorme(400);
 
@@ -191,7 +204,7 @@ try {
   await tecla("Enter");  // regrava a 1 e abre a 2 em correcao
   await dorme(400);
   a = await atual();
-  confere("depois da 1, a correcao segue para a 2", [a.arquivo, a.pos, a.quadro, a.motivo], [foto(2), 1, "sem_quadro", "foco"]);
+  confere("depois da 1, a correcao segue para a 2", [a.arquivo, a.pos, a.quadro, a.motivo], [foto(2), 1, "sem_quadro", "distancia"]);
   await tecla("Enter");
   await dorme(400);
   a = await atual();
@@ -224,16 +237,63 @@ try {
   await teclas("3");
   await tecla("Enter");
   await dorme(500);
+
+  // ---- cenario 6: S antes da cena, depois 2 ----
+  confere("foto 6 aberta", (await atual()).arquivo, foto(6));
+  await tecla("s");
+  a = await atual();
+  confere("S sem cena: legivel Sim, campo ainda fechado", [a.cena, a.legivel, a.foco === "leitura"], [null, 1, false]);
+  await tecla("2");
+  a = await atual();
+  confere("depois 2: eletromecanico e cursor na leitura", [a.cena, a.legivel, a.quadro, a.foco], ["eletromecanico", 1, "sem_quadro", "leitura"]);
+  await teclas("7351942");
+  a = await atual();
+  confere("digitos vao para a leitura, cena fica", [a.cena, a.leitura], ["eletromecanico", "7351942"]);
+  await tecla("Enter");
+  await dorme(300);
+  await tecla("Enter");
+  await dorme(400);
+
+  // ---- cenario 7: S antes da cena, depois 3 e 1 ----
+  confere("foto 7 aberta", (await atual()).arquivo, foto(7));
+  await teclas("s3");
+  a = await atual();
+  confere("depois 3: sem display, Legivel Nao automatico", [a.cena, a.legivel, a.leitura, a.foco === "leitura"], ["sem_display", 0, "", false]);
+  await tecla("1");
+  a = await atual();
+  confere("depois 1: digital e Legivel em aberto", [a.cena, a.legivel], ["digital", null]);
+  await tecla("s");
+  await teclas("8264019");
+  a = await atual();
+  confere("S e digitos: leitura gravada no campo", [a.cena, a.legivel, a.leitura, a.foco], ["digital", 1, "8264019", "leitura"]);
+  await tecla("Enter");
+  await dorme(300);
+  await tecla("Enter");
+  await dorme(400);
+
+  // ---- cenario 8: S antes da cena, depois 1 ----
+  confere("foto 8 aberta", (await atual()).arquivo, foto(8));
+  await teclas("s1");
+  a = await atual();
+  confere("depois 1: digital e cursor na leitura", [a.cena, a.legivel, a.foco], ["digital", 1, "leitura"]);
+  await teclas("9182736");
+  await tecla("Enter");
+  await dorme(300);
+  await tecla("Enter");
+  await dorme(500);
   confere("tela final", await ev(`document.querySelector('.tela.ativa').id`), "tela-fim");
 
   const csv = lerCsv();
-  confere("CSV: uma linha por foto, na ordem", csv.map((r) => r.nome_arquivo), [1, 2, 3, 4, 5].map(foto));
-  confere("CSV sem motivo_*, com motivo e esquema", Object.keys(csv[0]).filter((c) => c.startsWith("motivo")).concat([csv[0].esquema]), ["motivo", "v2.1"]);
+  confere("CSV: uma linha por foto, na ordem", csv.map((r) => r.nome_arquivo), FOTOS.map(foto));
+  confere("CSV sem motivo_*, com motivo e esquema", Object.keys(csv[0]).filter((c) => c.startsWith("motivo")).concat([csv[0].esquema]), ["motivo", "v2.2"]);
   confere("CSV foto 1", [csv[0].cena, csv[0].legivel, csv[0].leitura, csv[0].quadro, csv[0].motivo], ["digital", "1", "0031598", "certo", ""]);
-  confere("CSV foto 2", [csv[1].cena, csv[1].legivel, csv[1].motivo, csv[1].quadro], ["eletromecanico", "0", "foco", "sem_quadro"]);
+  confere("CSV foto 2", [csv[1].cena, csv[1].legivel, csv[1].motivo, csv[1].quadro], ["eletromecanico", "0", "distancia", "sem_quadro"]);
   confere("CSV foto 3", [csv[2].leitura, csv[2].quadro, csv[2].pulada], ["0864203", "certo", "0"]);
   confere("CSV foto 4", [csv[3].leitura, csv[3].pulada], ["123456789012", "0"]);
   confere("CSV foto 5", [csv[4].cena, csv[4].legivel, csv[4].motivo, csv[4].quadro], ["sem_display", "0", "", ""]);
+  confere("CSV foto 6", [csv[5].cena, csv[5].legivel, csv[5].leitura, csv[5].quadro], ["eletromecanico", "1", "7351942", "sem_quadro"]);
+  confere("CSV foto 7", [csv[6].cena, csv[6].legivel, csv[6].leitura, csv[6].motivo], ["digital", "1", "8264019", ""]);
+  confere("CSV foto 8", [csv[7].cena, csv[7].legivel, csv[7].leitura, csv[7].esquema], ["digital", "1", "9182736", "v2.2"]);
   ws.close();
 } catch (e) {
   falhas++;

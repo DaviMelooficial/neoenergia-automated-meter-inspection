@@ -4,7 +4,9 @@ So biblioteca padrao: `python3 -m unittest discover -s rotulador_v2/testes` (ou 
 Nomes de foto inventados; nenhum dado do cliente.
 """
 
+import contextlib
 import csv
+import io
 import sys
 import tempfile
 import unittest
@@ -163,10 +165,13 @@ class TestSorteio(unittest.TestCase):
 
 class TestFaixaDigitos(unittest.TestCase):
     def test_percentis_do_tamanho_sem_zeros_a_esquerda(self):
-        # Valores inventados: 100 leituras, 1 com 1 digito, 97 com 5, 2 com 9; mais 1 nao numerica.
+        # Valores inventados, todos com 7 ou mais digitos significativos (acima do maximo das leituras
+        # reais, 6: nao colidem): 100 leituras, 1 com 7 digitos, 97 com 8 (parte com zeros a esquerda),
+        # 2 com 10; mais 1 nao numerica.
         with tempfile.TemporaryDirectory() as d:
             base = Path(d)
-            for lote, valores in (("111111", ["7"] + ["12345"] * 50), ("222222", ["00023456"] * 47 + ["123456789"] * 2 + ["x1"])):
+            for lote, valores in (("111111", ["7351942"] + ["48261937"] * 50),
+                                  ("222222", ["00048261937"] * 47 + ["9182736450"] * 2 + ["x1"])):
                 pasta = base / ("PSP_EXTRATLEITIMPL_%s_0001" % lote)
                 pasta.mkdir()
                 with open(pasta / "BaseExtracao_x.csv", "w", encoding="latin-1", newline="") as f:
@@ -174,9 +179,15 @@ class TestFaixaDigitos(unittest.TestCase):
                     for i, v in enumerate(valores):
                         f.write("%d;%s;Atual;f%d.jpg\n" % (i, v, i))
             p1, p99, n, contagem, fora = P.faixa_digitos(base)
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                P.etapa_faixa_digitos(type("A", (), {"base": base})())
         self.assertEqual((n, fora), (100, 1))
-        self.assertEqual(contagem, Counter({5: 97, 9: 2, 1: 1}))
-        self.assertEqual((p1, p99), (1, 9))  # rank mais proximo: 1o e 99o de 100
+        # o criterio do rotulador e "acima do maximo observado"; o print mostra so tamanhos
+        self.assertIn("maximo observado: 10.", out.getvalue())
+        self.assertIn("FAIXA_DIGITOS = (1, 10)", out.getvalue())
+        self.assertNotIn("48261937", out.getvalue())
+        self.assertEqual(contagem, Counter({8: 97, 10: 2, 7: 1}))
+        self.assertEqual((p1, p99), (7, 10))  # rank mais proximo: 1o e 99o de 100
 
 
 class TestEmpacotar(unittest.TestCase):

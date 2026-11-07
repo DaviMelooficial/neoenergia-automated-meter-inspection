@@ -462,7 +462,8 @@ def etapa_faixa_digitos(args):
     p_inf, p_sup, n, contagem, nao_digito = faixa_digitos(args.base)
     print("Leituras com so digitos: %d (fora: %d)." % (n, nao_digito))
     print("Digitos sem zeros a esquerda: " + ", ".join("%d: %d" % kv for kv in sorted(contagem.items())))
-    print("FAIXA_DIGITOS = (%d, %d)  # percentis 1 e 99" % (p_inf, p_sup))
+    print("Percentis 1 e 99: %d e %d; maximo observado: %d." % (p_inf, p_sup, max(contagem)))
+    print("FAIXA_DIGITOS = (1, %d)  # o aviso dispara acima do maximo observado" % max(contagem))
 
 
 def etapa_empacotar(args):

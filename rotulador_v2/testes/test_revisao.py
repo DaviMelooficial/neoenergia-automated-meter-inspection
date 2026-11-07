@@ -10,6 +10,7 @@ import io
 import json
 import re
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -86,12 +87,66 @@ class TestAgrupamento(unittest.TestCase):
         b = {"cena": "eletromecanico"}
         self.assertEqual(R.filtros_do_desacordo(["cena"], a, b), ["g1", "cena", "cena_tipo"])
 
+    def test_motivo_principal_v21_v22(self):
+        a, b = {"cena": "digital"}, {"cena": "digital"}
+        self.assertEqual(R.filtros_do_desacordo(["motivo"], a, b), ["g1", "motivos", "motivo_principal"])
+        r = R.resposta_publica({"rotulador": "ana", "cena": "digital", "legivel": "0", "motivo": "distancia"})
+        self.assertEqual(r["motivos"], ["distancia"])
+        r = R.resposta_publica({"rotulador": "bia", "cena": "digital", "legivel": "0", "motivo_reflexo": "1",
+                                "motivo_enquadramento": "1"})
+        self.assertEqual(r["motivos"], ["reflexo", "enquadramento"])
+
     def test_varios_campos(self):
         a = {"cena": "digital", "leitura": L1}
         b = {"cena": "digital", "leitura": L1_LONGA}
         f = R.filtros_do_desacordo(["leitura", "quadro", "motivo_foco", "motivo_reflexo"], a, b)
         self.assertEqual(f, ["g1", "leitura", "leitura_tamanho", "motivos", "motivo_foco",
                              "motivo_reflexo", "quadro"])
+
+
+def funcoes_js(*nomes):
+    """Codigo das funcoes do script da pagina, da palavra function ate a chave que fecha o corpo
+    (as funcoes testadas nao tem chave dentro de texto ou de expressao regular)."""
+    partes = []
+    for nome in nomes:
+        inicio = R.MODELO.index("\nfunction %s(" % nome) + 1
+        i, nivel = R.MODELO.index("{", inicio), 0
+        while True:
+            nivel += {"{": 1, "}": -1}.get(R.MODELO[i], 0)
+            i += 1
+            if nivel == 0:
+                break
+        partes.append(R.MODELO[inicio:i])
+    return "\n".join(partes)
+
+
+def rodar_node(codigo):
+    node = shutil.which("node")
+    if node is None:
+        raise AssertionError("node e necessario para testar o script da pagina")
+    return json.loads(subprocess.run([node, "-e", codigo], check=True, capture_output=True, text=True).stdout)
+
+
+class TestScriptDaPagina(unittest.TestCase):
+    def test_csv_exportado_neutraliza_formula_e_volta_no_importar(self):
+        codigo = funcoes_js("semFormula", "comFormula", "campoCsv", "lerCsv") + """
+const campos = ["=1+1", "+x", "-regra", "@soma", "\\tx", "normal, com virgula", "0031", "", "a=b"];
+const linha = campos.map(campoCsv).join(",");
+const lido = lerCsv(linha + "\\r\\n")[0];
+console.log(JSON.stringify({exportado: campos.map(campoCsv), volta: lido.map(comFormula)}));
+"""
+        r = rodar_node(codigo)
+        self.assertEqual(r["exportado"][:5], ["'=1+1", "'+x", "'-regra", "'@soma", "'\tx"])
+        self.assertEqual(r["exportado"][5:], ['"normal, com virgula"', "0031", "", "a=b"])
+        self.assertEqual(r["volta"], ["=1+1", "+x", "-regra", "@soma", "\tx", "normal, com virgula", "0031", "", "a=b"])
+
+    def test_partir_de_converte_enquadramento_em_distancia(self):
+        codigo = "const D = %s;\n" % json.dumps({"de_v20": R.DE_V20, "motivos": R.MOTIVOS_PRINCIPAIS}) + \
+            funcoes_js("motivoInicial") + """
+console.log(JSON.stringify([["enquadramento", "foco"], ["distancia"], ["outro"], [], ["inventado"]]
+  .map(m => motivoInicial({motivos: m}))));
+"""
+        self.assertEqual(rodar_node(codigo), ["distancia", "distancia", "outro", "", ""])
 
 
 class TestPagina(unittest.TestCase):
@@ -202,6 +257,17 @@ class TestPagina(unittest.TestCase):
         self.assertNotIn("<img src=x", texto)
         self.assertEqual(texto.count("</script>"), 2)  # so os fechamentos dos dois scripts da pagina
         self.assertIn(maligno, [r["leitura"] for f in dados["fotos"] for r in f["respostas"]])
+
+    def test_so_piloto(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as e:
+            R.main(["--base", str(self.base), "--conjunto", "principal"])
+        self.assertEqual(e.exception.code, 2)
+        self.assertFalse((self.base / "_rotulador_v2" / "principal").exists())
+
+    def test_motivos_da_v22_no_formulario(self):
+        _, dados = self.gerar()
+        self.assertEqual(dados["motivos"], ["reflexo", "foco", "obstrucao", "display_apagado", "distancia", "outro"])
+        self.assertEqual((dados["de_v20"], dados["conjunto"]), ({"enquadramento": "distancia"}, "piloto"))
 
     def test_titulo_escapado(self):
         html = R.gerar_html([], {k: 0 for k, _ in R.ARVORE}, "<b>x</b>")

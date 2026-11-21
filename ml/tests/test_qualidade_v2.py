@@ -324,6 +324,12 @@ def test_texto_do_relatorio_nao_declara_vencedor_com_ic_que_inclui_zero(monkeypa
     assert "~1 a cada 37 fotos rotuladas" in d["dirigida"]
     assert "34,2% de eletromecânicos (38 de 111)" in d["dirigida"]
     assert "extrapol" not in d["dirigida"] and "projeç" not in md.lower()
+    # nota do youden so quando precisao e recall andam em sentidos opostos (aqui: zero)
+    assert "Ponto de operação youden" not in md
+    av["ponto"]["v2-v2_ref"].update(youden_reprovar_precisao=-0.02, youden_reprovar_recall=0.05)
+    md2 = rel.texto(d, av, cv, ct, {"mediana": 1.0, "total": 60.0, "execucoes": 2})
+    assert "sentidos opostos (precisão -0,020, recall +0,050)" in md2
+    assert "Mapeamento do Lab 2" in md and "não se separa do v2" in md
     assert "conservador" in md and "(pp)" not in md
     assert "As 7 fotos ilegíveis" in md and "piloto 200 fotos (ordem 1–200, 2 rotulador" in md
     assert "2 sorteio(s) × 1 semente(s) nas frações 50%" in md and "OCR" not in md
@@ -425,7 +431,7 @@ def test_antes_depois_ganho_piora_limite_e_empate():
                       "auroc_legivel": (0.05, 0.02, 0.08),           # ganho firme
                       "cena_recall_digital": (-0.05, -0.08, -0.02),  # piora firme
                       "youden_reprovar_precisao": (-0.022, -0.046, -0.001),  # piora no limite
-                      "cena_recall_sem_display": (0.033, -0.001, 0.07),      # empate no limite
+                      "cena_recall_sem_display": (0.033, -0.001, 0.07),      # empate
                       "motivo_top2": (0.016, -0.043, 0.077)},       # empate
         "v2_ref-v1": {"auroc_rota": (0.023, -0.001, 0.048)},
         "v2-v1": {"auroc_rota": (0.037, 0.016, 0.059)}})
@@ -437,10 +443,10 @@ def test_antes_depois_ganho_piora_limite_e_empate():
     limite, empate = resto.split(" Sem diferença detectável ")
     assert "AUROC da rota +0,014 (+0,004 a +0,024) (ganho)" in limite
     assert "precisão da fila de reprovar (youden) -0,022 (-0,046 a -0,001) (piora)" in limite
-    assert "recall de sem_display +0,033 (-0,001 a +0,070) (no limite)" in empate
-    assert "motivo top-2 +0,016 (-0,043 a +0,077);" not in empate  # ultimo, sem "no limite"
-    assert empate.split(" Contra o v1")[0].count("(no limite)") == 1
-    assert "com 500 +0,023 (-0,001 a +0,048), IC inclui zero (no limite)" in txt
+    # "no limite" so para IC que exclui zero: IC que inclui zero, mesmo encostado, nao leva
+    assert "recall de sem_display +0,033 (-0,001 a +0,070);" in empate
+    assert "no limite" not in empate
+    assert "com 500 +0,023 (-0,001 a +0,048), IC inclui zero;" in txt
     assert "com 1.000 +0,037 (+0,016 a +0,059), a favor de qualidade@v2." in txt
     # so ganhos no limite: nao ha ganho firme
     so_limite = rel.antes_depois(_av_dif({"v2-v2_ref": {"auroc_rota": (0.014, 0.004, 0.024)}}))
@@ -514,7 +520,7 @@ def test_ic_reamostra_sementes_alem_das_fotos(monkeypatch):
     as sementes, ha reamostras so com a semente boa (diferenca 0) e o IC chega a zero."""
     from mlinsp import relatorio_qualidade_v2 as rel
 
-    monkeypatch.setattr(rel, "N_BOOT", 60)
+    monkeypatch.setattr(rel, "N_BOOT", 200)
     rng = np.random.default_rng(7)
     d, _, _ = _cenario_relatorio(rel, rng)
     for s, r in d["rot"].items():
@@ -531,11 +537,15 @@ def test_ic_reamostra_sementes_alem_das_fotos(monkeypatch):
 def test_reamostra_execucoes_leva_o_limiar_junto():
     from mlinsp import relatorio_qualidade_v2 as rel
 
-    sc = {"v2": ["a", "b", "c"], "v1": ["x"]}
-    lim = {"v2": ["la", "lb", "lc"], "v1": ["lx"]}
-    sc_b, lim_b = rel._reamostra_execucoes(sc, lim, np.random.default_rng(0))
-    assert [s[0] for s in sc_b["v2"]] == [li[1] for li in lim_b["v2"]]
-    assert sc_b["v1"] == ["x"] and lim_b["v1"] == ["lx"]
+    sc = {"v2": ["a0", "a1", "a2"], "v2_ref": ["r0", "r1", "r2"], "v1": ["x"]}
+    lim = {"v2": ["la0", "la1", "la2"], "v2_ref": ["lr0", "lr1", "lr2"], "v1": ["lx"]}
+    rng = np.random.default_rng(0)
+    for _ in range(20):
+        sc_b, lim_b = rel._reamostra_execucoes(sc, lim, rng)
+        assert [s[1] for s in sc_b["v2"]] == [li[2] for li in lim_b["v2"]]
+        # semente k do v2 e do v2 com 500 sorteadas juntas (mesmo estagio 1)
+        assert [s[1] for s in sc_b["v2"]] == [s[1] for s in sc_b["v2_ref"]]
+        assert sc_b["v1"] == ["x"] and lim_b["v1"] == ["lx"]
 
 
 def test_mesma_direcao_nas_sementes_nao_e_ganho():
@@ -556,3 +566,36 @@ def test_mesma_direcao_nas_sementes_nao_e_ganho():
     assert "AUROC da rota +0,014" in direcao and "+0,020 / +0,010 / +0,015" in direcao
     assert "recall da fila de reprovar (youden)" in txt.split(" Sem diferença detectável")[1]
     assert "mesma direção nas 3 sementes" in rel._comparacao(av, "v2", "v2_ref", "auroc_rota")
+
+
+@pytest.mark.parametrize(("ic", "esperado"), [
+    ((0.02, 0.05), "ainda sobe de forma detectável"),
+    ((0.004, 0.05), "sobe no limite"),
+    ((-0.05, -0.02), "cai de forma detectável"),
+    ((-0.05, -0.004), "cai no limite"),
+    ((-0.008, 0.014), "ausência de evidência, não platô"),
+])
+def test_leitura_do_ultimo_degrau(ic, esperado):
+    from mlinsp import relatorio_qualidade_v2 as rel
+
+    v = {"degrau": {"de": 460, "para": 613, "delta": sum(ic) / 2, "ic95": list(ic)},
+         "faixa": {"de": 153, "para": 613, "delta": 0.05, "ic95": [0.03, 0.07]}}
+    txt = rel._leitura_degrau(v)
+    assert esperado in txt and "460 → 613" in txt
+    outros = {"detectável", "no limite", "ausência"} - {w for w in ("detectável", "no limite",
+                                                                     "ausência") if w in esperado}
+    assert not any(w in txt for w in outros)
+
+
+def test_leitura_lab2_sai_dos_numeros():
+    from mlinsp import relatorio_qualidade_v2 as rel
+
+    nada = _av_dif({"v2+lab2-v2": {"auroc_rota": (0.004, -0.008, 0.016),
+                                   "auroc_legivel": (0.01, -0.01, 0.03),
+                                   "precisao95_reprovar_recall": (0.031, 0.001, 0.061)}})
+    txt = rel._leitura_lab2(nada)
+    assert txt.startswith("A variante v2 + Lab 2 não se separa do v2 com folga")
+    assert "no limite: recall precisao95" in txt and "não mostra que mais rótulo ajuda" in txt
+    firme = _av_dif({"v2+lab2-v2": {"auroc_rota": (0.03, 0.02, 0.04)}})
+    assert rel._leitura_lab2(firme).startswith("A variante v2 + Lab 2 se separa do v2 em: rota")
+    assert rel._leitura_lab2(_av_dif({})) == ""

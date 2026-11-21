@@ -193,11 +193,18 @@ def metricas(sc_te: dict, te: dict, lim: dict, idx: np.ndarray, ponderado: bool 
 
 
 def _reamostra_execucoes(sc: dict, lim: dict, rng) -> tuple[dict, dict]:
-    """Sorteia, com reposicao, as execucoes (sementes) de cada modelo, levando junto o limiar
-    de cada uma. Modelo de uma execucao so (v1, heuristica) fica igual."""
+    """Sorteia, com reposicao, as execucoes (sementes) levando junto o limiar de cada uma.
+    Modelos com o mesmo numero de execucoes (v2, v2 com 500, v2 + Lab 2: sementes 0..2, em
+    ordem de semente) recebem o MESMO sorteio de indices: a semente k deles compartilha o
+    estagio 1, entao as diferencas entre eles ficam pareadas tambem na semente. Modelo de
+    uma execucao so (v1, heuristica) fica igual."""
+    sorteio: dict[int, np.ndarray] = {}
     sc_b, lim_b = {}, {}
     for mod, lista in sc.items():
-        j = rng.integers(0, len(lista), len(lista))
+        n = len(lista)
+        if n not in sorteio:
+            sorteio[n] = rng.integers(0, n, n)
+        j = sorteio[n]
         sc_b[mod], lim_b[mod] = [lista[x] for x in j], [lim[mod][x] for x in j]
     return sc_b, lim_b
 
@@ -441,6 +448,34 @@ def _exclui_zero(av, mod, k) -> bool:
     return lo > 0 or hi < 0
 
 
+METRICAS_LAB2 = (("auroc_rota", "rota"), ("auroc_legivel", "legível"),
+                 ("precisao95_reprovar_recall", "recall precisao95"),
+                 ("precisao95_reprovar_precisao", "precisão precisao95"),
+                 ("youden_reprovar_recall", "recall youden"),
+                 ("youden_reprovar_precisao", "precisão youden"))
+
+
+def _leitura_lab2(av) -> str:
+    """O que a variante v2 + Lab 2 diz sobre mais rotulo, lido do IC de v2+lab2 - v2."""
+    dif = "v2+lab2-v2"
+    if dif not in av["ponto"]:
+        return ""
+    ks = [(k, n) for k, n in METRICAS_LAB2 if k in av["ponto"][dif]]
+    firmes = [(k, n) for k, n in ks if _exclui_zero(av, dif, k) and not _no_limite(av, dif, k)]
+    limite = [n for k, n in ks if _no_limite(av, dif, k)]
+    rota = f"rota {_vic(av, dif, 'auroc_rota', sinal=True)}"
+    if not firmes:
+        return ("A variante v2 + Lab 2 não se separa do v2 com folga em nenhuma dessas métricas "
+                f"({', '.join(n for _, n in ks)}; {rota}"
+                + (f"; no limite: {', '.join(limite)}" if limite else "")
+                + "): não mostra que mais rótulo ajuda nem que o rótulo do Lab 2 seja "
+                "equivalente ao v2.2.")
+    return ("A variante v2 + Lab 2 se separa do v2 em: "
+            + "; ".join(f"{n} {_vic(av, dif, k, sinal=True)}" for k, n in firmes)
+            + f" ({rota}). Isso diz que esses rótulos mudaram o modelo, não que o rótulo do "
+            "Lab 2 seja equivalente ao v2.2.")
+
+
 def _por_semente(av, a: str, b: str, k: str) -> list[float]:
     """Diferenca a - b no teste inteiro, semente a semente (pareadas pela ordem das sementes;
     modelo de uma execucao so entra igual em todas). Vazio se faltar a metrica."""
@@ -474,7 +509,7 @@ def _comparacao(av, a: str, b: str, k: str) -> str:
     txt = _vic(av, dif, k, sinal=True)
     limite = _no_limite(av, dif, k)
     if not _exclui_zero(av, dif, k):
-        return (f"{txt}, IC inclui zero" + (" (no limite)" if limite else "")
+        return (f"{txt}, IC inclui zero"
                 + (f"; mesma direção nas {len(_por_semente(av, a, b, k))} sementes, não "
                    "demonstrado" if _mesma_direcao(av, a, b, k) else ""))
     melhor = a if av["ponto"][dif][k] > 0 else b
@@ -488,7 +523,11 @@ LIMITE_ZERO = 0.01  # IC com uma ponta a menos disso de zero: classificacao frag
 
 
 def _no_limite(av, mod, k) -> bool:
-    lo, hi = av["ic"].get(mod, {}).get(k, (np.nan, np.nan))
+    """IC que EXCLUI zero, mas por menos de LIMITE_ZERO (so nesse sentido: IC que inclui zero
+    nunca e "no limite")."""
+    if not _exclui_zero(av, mod, k):
+        return False
+    lo, hi = av["ic"][mod][k]
     return bool(min(abs(lo), abs(hi)) < LIMITE_ZERO)
 
 
@@ -513,8 +552,6 @@ def _onde_separa(av, d) -> str:
         txt = f"{nome} {_vic(av, dif, k, sinal=True)}"
         lado = "v2 melhor" if av["ponto"][dif][k] > 0 else "v2 pior"
         if not _exclui_zero(av, dif, k):
-            if _no_limite(av, dif, k):
-                txt += " (no limite)"
             if _mesma_direcao(av, "v2", "v1", k):
                 txt += (f" ({lado} nas {len(_por_semente(av, 'v2', 'v1', k))} sementes, "
                         "não demonstrado)")
@@ -770,15 +807,21 @@ def texto(d: dict, av: dict, cv: dict, ct: dict, tempos: dict) -> str:
                           f"| {_comparacao(av, 'v2', REF, k)} | {_txt_sementes(av, 'v2', REF, k)} | "
                           + (_vic(av, "v1", k, pct=pct) if k in pr["v1"] else "—") + " |")
         li_y = [li["youden"] for m in ("v2", REF) for li in av["limiares"][m]]
+        dy = av["ponto"][f"v2-{REF}"]
+        opostos = (dy.get("youden_reprovar_precisao", 0) * dy.get("youden_reprovar_recall", 0)
+                   < 0)
         linhas += ["", ("Diferenças em fração (0,100 = 10 pp). IC por bootstrap de fotos e de "
-                        "sementes (as 3 sementes de cada modelo sorteadas com reposição em cada "
-                        "reamostra, como na curva da seção 5); a coluna por semente compara a "
+                        "sementes (as 3 sementes sorteadas com reposição em cada reamostra, com o "
+                        "mesmo índice nos dois modelos, que compartilham o estágio 1 por "
+                        "semente); a coluna por semente compara a "
                         "semente k das 1.000 com a semente k das 500 no teste inteiro. A leitura "
                         "(onde o ganho é ou não detectável) está na conclusão, no topo."), "",
-                   (f"**Ponto de operação youden:** o limiar youden varia muito entre sementes "
-                    f"({_f(min(li_y))} a {_f(max(li_y))} nos dois modelos); quando a precisão "
-                    "youden cai e o recall youden sobe junto, é troca de ponto de operação na "
-                    "curva, não piora do modelo — a comparação de ordenação é a AUROC.")]
+                   (f"**Ponto de operação youden:** precisão e recall youden andaram em sentidos "
+                    f"opostos (precisão {_f(dy['youden_reprovar_precisao'], 3, True)}, recall "
+                    f"{_f(dy['youden_reprovar_recall'], 3, True)}) e o limiar youden varia muito "
+                    f"entre sementes ({_f(min(li_y))} a {_f(max(li_y))} nos dois modelos): é "
+                    "troca de ponto de operação na curva, não piora nem melhora do modelo — a "
+                    "comparação de ordenação é a AUROC." if opostos else None)]
     # ---- curva
     t = cv["tabela"]
     linhas += ["", f"## {5 if REF in pr else 4}. Curva de aprendizado (dados v2)", "",
@@ -826,14 +869,16 @@ def texto(d: dict, av: dict, cv: dict, ct: dict, tempos: dict) -> str:
                 f"fila de reprovar do v2 fica em {_p(av['ponto']['v2'].get('precisao95_reprovar_precisao', np.nan))}."),
                ("- **Mapeamento do Lab 2:** foto digital/eletromecânica ilegível do Lab 2 entra "
                 "com legível = 0 e cena sem alvo; na v2.2 parte delas seria sem_display (sem alvo "
-                "de legível). O ganho da variante v2 + Lab 2 é evidência de que mais rótulo ajuda, "
-                "não de que o rótulo do Lab 2 seja equivalente ao v2.2."),
+                "de legível). " + _leitura_lab2(av)),
                ("- **Pesos:** o peso usado é recalculado sobre as fotos rotuladas de cada "
                 "conjunto (N do pool / n rotuladas na célula lote × categoria); a coluna "
                 "`peso_unido` dos consolidados (piloto + principal de 1.000) não é usada."),
                ("- **500 → 1.000:** o IC pareado reamostra fotos do teste e sementes (execuções); "
-                "não reamostra o pool de treino nem o estágio 1. Com 3 sementes por modelo, a "
-                "parte de sementes do IC é grosseira. "
+                "não reamostra o pool de treino nem o estágio 1. As sementes de v2, v2 com 500 "
+                "e v2 + Lab 2 são sorteadas com o MESMO índice em cada reamostra (a semente k "
+                "dos três parte do mesmo estágio 1), então a diferença entre eles é pareada nas "
+                "fotos e na semente. Com 3 sementes por modelo, a parte de sementes do IC é "
+                "grosseira. "
                 "O modelo das 500 parou na validação dele ("
                 f"{d['referencia']['particao']['validacao']['fotos'] if d['referencia'] else '—'} "
                 "fotos), o das 1.000 na atual; os "
@@ -913,7 +958,7 @@ def antes_depois(av: dict) -> str:
                 grupos["direcao"].append(f"{txt} ({sinal}; por semente "
                                          f"{_txt_sementes(av, 'v2', REF, k)})")
             else:
-                grupos["empate"].append(txt + (" (no limite)" if _no_limite(av, dif, k) else ""))
+                grupos["empate"].append(txt)
         elif _no_limite(av, dif, k):
             grupos["limite"].append(f"{txt} ({sinal})")
         else:
@@ -949,8 +994,19 @@ def _leitura_degrau(v: dict) -> str:
     """O ultimo degrau da rota lido pelo IC: sobe, ou ausencia de evidencia (nao plato)."""
     g, f = v["degrau"], v["faixa"]
     lo, hi = g["ic95"]
+    ic = f"(IC {_f(lo, 3, True)} a {_f(hi, 3, True)})"
     if lo > 0:
-        return f"No último degrau ({g['de']} → {g['para']}) a rota ainda sobe de forma detectável. "
+        if lo < LIMITE_ZERO:
+            return (f"No último degrau ({g['de']} → {g['para']}) a rota sobe no limite {ic}: o "
+                    f"IC exclui zero por menos de {_f(LIMITE_ZERO, 2)}. ")
+        return (f"No último degrau ({g['de']} → {g['para']}) a rota ainda sobe de forma "
+                f"detectável {ic}. ")
+    if hi < 0:
+        if hi > -LIMITE_ZERO:
+            return (f"No último degrau ({g['de']} → {g['para']}) a rota cai no limite {ic}: o "
+                    f"IC exclui zero por menos de {_f(LIMITE_ZERO, 2)}. ")
+        return (f"No último degrau ({g['de']} → {g['para']}) a rota cai de forma detectável "
+                f"{ic}: mais fotos do mesmo sorteio pioraram a rota nesse degrau. ")
     return (f"Só no último degrau ({g['de']} → {g['para']}) o ganho não é demonstrado: o IC "
             f"({_f(lo, 3, True)} a {_f(hi, 3, True)}) inclui zero mas também ganhos de até "
             f"{_f(hi, 3, True)}, então é ausência de evidência, não platô; o ganho de "

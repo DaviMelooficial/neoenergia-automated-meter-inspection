@@ -179,7 +179,7 @@ qualidade-v2-consolidar:  ## consolida os rotulos do principal (um rotulador) em
 	python3 -I rotulador_v2/consolidar.py --rotulos "$(QV2_BASE)/_rotulador_v2/principal/rotulos_v2" \
 	  --amostra "$(QV2_BASE)/_rotulador_v2/amostra.csv" --saida "$(QV2_BASE)/_rotulador_v2/principal/saida"
 
-qualidade-v2-treinar:  ## treino v2 (3 sementes + repeticao), variante + Lab 2 e curva de aprendizado (ETAPAS=); continua de onde parou
+qualidade-v2-treinar:  ## treino v2 (3 sementes + repeticao), variante + Lab 2, curva e referencia das 500 retreinada (ETAPAS=principal lab2 curva referencia); continua de onde parou
 	cd ml && uv run python -m mlinsp.treino_qualidade_v2 $(QV2_ENTRADAS) $(if $(ETAPAS),--etapas $(ETAPAS),)
 
 qualidade-v2-relatorio:  ## metricas de produto no teste, comparacao com v1/heuristica e curva -> ml/reports/qualidade_v2/

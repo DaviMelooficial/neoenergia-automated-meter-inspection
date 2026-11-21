@@ -226,7 +226,8 @@ def test_metricas_do_relatorio_limiar_na_validacao_e_diferencas_pareadas():
 
 
 def _cenario_relatorio(rel, rng):
-    """Dados sinteticos para avaliar -> recomendacao -> texto. v1 tem os MESMOS scores do v2:
+    """Dados sinteticos para avaliar -> antes_depois e rotulagem_dirigida -> texto. v1 tem os
+    MESMOS scores do v2:
     toda diferenca v2 - v1 e zero e o texto nao pode declarar vencedor."""
     def conjunto(n):
         cena = rng.choice(["digital", "eletromecanico", "sem_display"], n, p=[0.6, 0.15, 0.25])
@@ -317,7 +318,8 @@ def test_texto_do_relatorio_nao_declara_vencedor_com_ic_que_inclui_zero(monkeypa
     assert d["antes_depois"].startswith("Nenhum ganho detectável")
     assert "## 4. 500 → 1.000" in md and "## 5. Curva" in md and "## 6. Limitações" in md
     # a curva so e lida pelo IC: faixa exclui zero (sobe), ultimo degrau nao
-    assert "não sobe de forma detectável" in d["dirigida"]
+    assert "ausência de evidência, não platô" in d["dirigida"]
+    assert "Só no último degrau (460 → 613)" in d["dirigida"]
     assert "o recall subiu com o tamanho do treino" in d["dirigida"]
     assert "~1 a cada 37 fotos rotuladas" in d["dirigida"]
     assert "34,2% de eletromecânicos (38 de 111)" in d["dirigida"]
@@ -375,3 +377,182 @@ def test_plano_da_referencia_e_retomada():
         (tq.VARIANTE_REF, 338, 0, 1, False)]
     # sem consolidado de referencia nao ha o que treinar
     assert tq.plano(["referencia"], [0], 613, 0, [0.5], 1, set()) == []
+
+
+def test_curva_com_tres_tamanhos_separa_faixa_de_degrau(monkeypatch):
+    from mlinsp import relatorio_qualidade_v2 as rel
+
+    monkeypatch.setattr(rel, "N_BOOT", 40)
+    rng = np.random.default_rng(5)
+    d, _, _ = _cenario_relatorio(rel, rng)
+    te = d["rot"]["teste"]
+    y = q2.y_reprovar(te).astype(float)
+    cena = q2.alvos_v2(te)["cena"]
+    linhas, runs = [], {}
+    for n, ruido in ((10, 4.0), (20, 1.0), (30, 0.9)):
+        for sem in (0, 1):
+            linhas.append({"variante": "v2", "n": n, "sorteio": 0, "semente": sem,
+                           "repeticao": False, "n_cena": json.dumps({"eletromecanico": n})})
+            z = rng.normal(0, ruido, len(te))
+            runs[f"v2_n{n}_d0_s{sem}"] = {"teste": {
+                "cena": np.eye(3)[cena] * 3 + rng.normal(0, ruido * 3, (len(te), 3)),
+                "legivel": (1 - 2 * y) * 2 + z, "motivo": np.zeros((len(te), 4)),
+                "defeitos": np.zeros((len(te), 4))}}
+    d.update(ex=pd.DataFrame(linhas), runs=runs)
+    cv = rel.curva_aprendizado(d)
+    t = cv["tabela"]
+    for m, _ in rel.METRICAS_CURVA:
+        v = cv["variacao"][m]
+        assert (v["faixa"]["de"], v["faixa"]["para"]) == (10, 30)
+        assert (v["degrau"]["de"], v["degrau"]["para"]) == (20, 30)
+        assert v["faixa"]["delta"] == pytest.approx(t[f"{m}_media"].iloc[2] - t[f"{m}_media"].iloc[0])
+        assert v["degrau"]["delta"] == pytest.approx(t[f"{m}_media"].iloc[2]
+                                                    - t[f"{m}_media"].iloc[1])
+    assert cv["variacao"]["auroc_rota"]["faixa"]["delta"] > cv["variacao"]["auroc_rota"]["degrau"]["delta"]
+
+
+def _av_dif(difs: dict) -> dict:
+    """av minimo para os textos: {modelo: {metrica: (ponto, ic_inf, ic_sup)}}."""
+    return {"ponto": {m: {k: v[0] for k, v in d.items()} for m, d in difs.items()},
+            "ic": {m: {k: [v[1], v[2]] for k, v in d.items()} for m, d in difs.items()}}
+
+
+def test_antes_depois_ganho_piora_limite_e_empate():
+    from mlinsp import relatorio_qualidade_v2 as rel
+
+    av = _av_dif({
+        "v2-v2_ref": {"auroc_rota": (0.014, 0.004, 0.024),          # exclui zero, no limite
+                      "auroc_legivel": (0.05, 0.02, 0.08),           # ganho firme
+                      "cena_recall_digital": (-0.05, -0.08, -0.02),  # piora firme
+                      "youden_reprovar_precisao": (-0.022, -0.046, -0.001),  # piora no limite
+                      "cena_recall_sem_display": (0.033, -0.001, 0.07),      # empate no limite
+                      "motivo_top2": (0.016, -0.043, 0.077)},       # empate
+        "v2_ref-v1": {"auroc_rota": (0.023, -0.001, 0.048)},
+        "v2-v1": {"auroc_rota": (0.037, 0.016, 0.059)}})
+    txt = rel.antes_depois(av)
+    ganho, resto = txt.split(" Piora detectável: ")
+    assert "AUROC de legível" in ganho and "AUROC da rota" not in ganho
+    piora, resto = resto.split(" No limite ")
+    assert "recall de digital" in piora and "precisão" not in piora
+    limite, empate = resto.split(" Sem diferença detectável ")
+    assert "AUROC da rota +0,014 (+0,004 a +0,024) (ganho)" in limite
+    assert "precisão da fila de reprovar (youden) -0,022 (-0,046 a -0,001) (piora)" in limite
+    assert "recall de sem_display +0,033 (-0,001 a +0,070) (no limite)" in empate
+    assert "motivo top-2 +0,016 (-0,043 a +0,077);" not in empate  # ultimo, sem "no limite"
+    assert empate.split(" Contra o v1")[0].count("(no limite)") == 1
+    assert "com 500 +0,023 (-0,001 a +0,048), IC inclui zero (no limite)" in txt
+    assert "com 1.000 +0,037 (+0,016 a +0,059), a favor de qualidade@v2." in txt
+    # so ganhos no limite: nao ha ganho firme
+    so_limite = rel.antes_depois(_av_dif({"v2-v2_ref": {"auroc_rota": (0.014, 0.004, 0.024)}}))
+    assert so_limite.startswith("Nenhum ganho detectável com folga")
+    assert "No limite" in so_limite
+
+
+def test_comparacao_marca_ic_no_limite():
+    from mlinsp import relatorio_qualidade_v2 as rel
+
+    av = _av_dif({"a-b": {"x": (0.014, 0.004, 0.024), "y": (0.05, 0.02, 0.08)}})
+    rel.NOME.update(a="A", b="B")
+    try:
+        assert "a favor de A no limite" in rel._comparacao(av, "a", "b", "x")
+        assert rel._comparacao(av, "a", "b", "y").endswith("a favor de A")
+    finally:
+        del rel.NOME["a"], rel.NOME["b"]
+
+
+def test_texto_diz_quando_a_referencia_nao_foi_conferida(monkeypatch):
+    from mlinsp import relatorio_qualidade_v2 as rel
+
+    d = {"referencia": {"chave": "b3a7", "n_treino": 338, "sementes": [0], "max_dif_logits":
+                        float("nan"), "particao": {"validacao": {"fotos": 184},
+                                                   "teste": {"fotos": 178}}},
+         "rot": {"teste": pd.DataFrame(index=range(5))}}
+    txt = rel._texto_referencia(d)
+    assert "NÃO foram conferidos" in txt and "nan" not in txt
+    d["referencia"]["max_dif_logits"] = 0.0
+    assert "batem com os gravados até 0.0e+00" in rel._texto_referencia(d)
+
+
+def test_chave_desenho_com_e_sem_referencia():
+    from types import SimpleNamespace
+
+    from mlinsp import treino_qualidade_v2 as tq
+
+    rot = pd.DataFrame({"split": ["treino", "teste"], "cena": ["digital", "sem_display"],
+                        "legivel": [1.0, 0.0], "motivo": ["", ""]}, index=["a", "b"])
+    lab = pd.DataFrame({"cena": ["digital"], "legivel": [1.0]}, index=["c"])
+    cfg, sint = qualidade.Config(), SimpleNamespace(fontes=["f1", "f2"])
+    sem, comp_sem = tq.chave_desenho(cfg, sint, rot, lab, "cpu")
+    assert comp_sem["referencia"] is None
+    com, comp = tq.chave_desenho(cfg, sint, rot, lab, "cpu", rot.iloc[:1], "b3a7")
+    assert comp["referencia"]["chave"] == "b3a7" and com != sem
+    outra, _ = tq.chave_desenho(cfg, sint, rot, lab, "cpu", rot.iloc[1:], "b3a7")
+    assert outra != com  # rotulos da referencia entram na chave
+    assert tq.chave_desenho(cfg, sint, rot, lab, "cpu")[0] == sem  # deterministica
+
+
+def test_dif_logits_e_conferir_referencia(tmp_path, capsys):
+    from types import SimpleNamespace
+
+    from mlinsp import treino_qualidade_v2 as tq
+
+    a = np.arange(6, dtype=np.float32).reshape(3, 2)
+    novo = {"teste": {"cena": a, "legivel": a[:, 0]}}
+    assert tq.dif_logits(novo, {"teste_cena": a, "teste_legivel": a[:, 0] + 0.5}) == 0.5
+    assert tq.dif_logits(novo, {"teste_cena": a}) == 0.0  # so as chaves em comum
+    with pytest.raises(ValueError, match="nenhuma saida em comum"):
+        tq.dif_logits(novo, {"validacao_cena": a})
+    with pytest.raises(ValueError, match="forma"):
+        tq.dif_logits(novo, {"teste_cena": a[:2]})
+    args = SimpleNamespace(artefatos=tmp_path, chave_referencia="x")
+    assert np.isnan(tq.conferir_referencia(args, None, {}, 338, 0, None))
+    assert "NAO conferida" in capsys.readouterr().out
+
+
+def test_ic_reamostra_sementes_alem_das_fotos(monkeypatch):
+    """Semente ruim no v2: com sementes fixas o IC de v2 - ref ficaria todo negativo; sorteando
+    as sementes, ha reamostras so com a semente boa (diferenca 0) e o IC chega a zero."""
+    from mlinsp import relatorio_qualidade_v2 as rel
+
+    monkeypatch.setattr(rel, "N_BOOT", 60)
+    rng = np.random.default_rng(7)
+    d, _, _ = _cenario_relatorio(rel, rng)
+    for s, r in d["rot"].items():
+        bom = d["sc"][s]["v2"][0]
+        ruim = {**bom, "p_reprovar": rng.random(len(r))}
+        d["sc"][s]["v2"], d["sc"][s]["v2_ref"] = [bom, ruim], [bom, bom]
+    av = rel.avaliar(d)
+    lo, hi = av["ic"]["v2-v2_ref"]["auroc_rota"]
+    assert av["ponto"]["v2-v2_ref"]["auroc_rota"] < -0.1
+    assert hi == pytest.approx(0.0, abs=1e-9) and lo < -0.2
+    assert rel._por_semente(av, "v2", "v2_ref", "auroc_rota")[0] == 0.0
+
+
+def test_reamostra_execucoes_leva_o_limiar_junto():
+    from mlinsp import relatorio_qualidade_v2 as rel
+
+    sc = {"v2": ["a", "b", "c"], "v1": ["x"]}
+    lim = {"v2": ["la", "lb", "lc"], "v1": ["lx"]}
+    sc_b, lim_b = rel._reamostra_execucoes(sc, lim, np.random.default_rng(0))
+    assert [s[0] for s in sc_b["v2"]] == [li[1] for li in lim_b["v2"]]
+    assert sc_b["v1"] == ["x"] and lim_b["v1"] == ["lx"]
+
+
+def test_mesma_direcao_nas_sementes_nao_e_ganho():
+    from mlinsp import relatorio_qualidade_v2 as rel
+
+    av = _av_dif({"v2-v2_ref": {"auroc_rota": (0.014, -0.000, 0.028),
+                                "youden_reprovar_recall": (0.057, -0.037, 0.145)},
+                  "v2_ref-v1": {"auroc_rota": (0.02, 0.0, 0.04)},
+                  "v2-v1": {"auroc_rota": (0.03, 0.01, 0.05)}})
+    av["sementes"] = {"v2": [{"auroc_rota": 0.93, "youden_reprovar_recall": 0.8},
+                             {"auroc_rota": 0.92, "youden_reprovar_recall": 0.9},
+                             {"auroc_rota": 0.925, "youden_reprovar_recall": 0.7}],
+                      "v2_ref": [{"auroc_rota": 0.91, "youden_reprovar_recall": 0.75}] * 3,
+                      "v1": [{"auroc_rota": 0.9}]}
+    txt = rel.antes_depois(av)
+    assert txt.startswith("Nenhum ganho detectável")
+    direcao = txt.split("não demonstrado (IC inclui zero")[1].split(" Sem diferença")[0]
+    assert "AUROC da rota +0,014" in direcao and "+0,020 / +0,010 / +0,015" in direcao
+    assert "recall da fila de reprovar (youden)" in txt.split(" Sem diferença detectável")[1]
+    assert "mesma direção nas 3 sementes" in rel._comparacao(av, "v2", "v2_ref", "auroc_rota")

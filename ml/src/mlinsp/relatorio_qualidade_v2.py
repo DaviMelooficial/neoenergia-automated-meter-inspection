@@ -14,9 +14,12 @@ Regras:
   validacao (a atual) para todos, inclusive o modelo da referencia (que parou na validacao dela).
 - Metricas ponderadas pelo peso amostral (N/n da celula lote x categoria): estimam o pool, nao
   a amostra, que reforcou sem_display e eletromecanico. As versoes sem peso ficam no json.
-- IC 95% por bootstrap de fotos do teste, estratificado pela celula do peso (2000 reamostras);
-  as tres sementes da v2 entram juntas (media das sementes em cada reamostra), e as diferencas
-  entre modelos sao pareadas (mesmas fotos).
+- IC 95% por bootstrap de fotos do teste (estratificado pela celula do peso) E das execucoes
+  (2000 reamostras): em cada reamostra, as sementes de cada modelo sao sorteadas com reposicao
+  e a metrica e a media delas, o mesmo esquema da curva de aprendizado. As diferencas entre
+  modelos sao pareadas nas fotos; a variacao entre sementes entra no IC. "Detectavel" = IC
+  exclui zero com folga >= LIMITE_ZERO; abaixo disso, "no limite". IC que inclui zero com as
+  diferencas por semente todas do mesmo sinal: "mesma direcao nas N sementes, nao demonstrado".
 - Nenhum valor de leitura e lido (os rotulos por foto vem sem a coluna).
 """
 
@@ -37,13 +40,13 @@ from mlinsp import curva_aprendizado as curva
 from mlinsp import qualidade
 from mlinsp import qualidade_v2 as q2
 from mlinsp.relatorio_heuristicas import ler_exportacao
-from mlinsp.treino_qualidade_v2 import CONSOLIDADOS, nome_execucao
+from mlinsp.treino_qualidade_v2 import CONSOLIDADOS, VARIANTE_REF, nome_execucao
 
 N_BOOT = 2000
 SEMENTE_BOOT = 20261107
 ALVO_PRECISAO = 0.95
 COBERTURAS = np.round(np.arange(0.05, 1.0001, 0.05), 2)
-REF = "v2_ref"  # = treino_qualidade_v2.VARIANTE_REF
+REF = VARIANTE_REF
 MODELOS = ("v2", REF, "v2+lab2", "v1", "v1_politica", "heuristica")
 NOME = {"v2": "qualidade@v2", REF: "qualidade@v2 com 500", "v2+lab2": "v2 + Lab 2",
         "v1": "qualidade@v1 (rota composta)", "v1_politica": "qualidade@v1 (score de política)",
@@ -120,7 +123,8 @@ def carregar(args) -> dict:
     if len(ref):
         referencia = {"chave": desenho["referencia"]["chave"], "n_treino": int(ref["n"].iloc[0]),
                       "sementes": sorted(map(int, ref["semente"])),
-                      "max_dif_logits": float(ref["max_dif_logits_referencia"].max()),
+                      # NaN se alguma semente nao foi conferida
+                      "max_dif_logits": float(ref["max_dif_logits_referencia"].max(skipna=False)),
                       "particao": desenho["referencia_particao"]}
     return {"desenho": desenho, "ex": ex, "rot": rot, "sc": sc, "runs": runs,
             "n_total": n_total, "contrato": contrato, "paridade_v1": paridade,
@@ -188,6 +192,16 @@ def metricas(sc_te: dict, te: dict, lim: dict, idx: np.ndarray, ponderado: bool 
     return out
 
 
+def _reamostra_execucoes(sc: dict, lim: dict, rng) -> tuple[dict, dict]:
+    """Sorteia, com reposicao, as execucoes (sementes) de cada modelo, levando junto o limiar
+    de cada uma. Modelo de uma execucao so (v1, heuristica) fica igual."""
+    sc_b, lim_b = {}, {}
+    for mod, lista in sc.items():
+        j = rng.integers(0, len(lista), len(lista))
+        sc_b[mod], lim_b[mod] = [lista[x] for x in j], [lim[mod][x] for x in j]
+    return sc_b, lim_b
+
+
 def _media_finita(xs) -> float:
     xs = [x for x in xs if not np.isnan(x)]
     return float(np.mean(xs)) if xs else float("nan")
@@ -199,14 +213,17 @@ def avaliar(d: dict) -> dict:
     tudo = np.arange(len(te["y"]))
     ponto = metricas(d["sc"]["teste"], te, lim, tudo)
     sem_peso = metricas(d["sc"]["teste"], te, lim, tudo, ponderado=False)
-    boot = [metricas(d["sc"]["teste"], te, lim, i)
-            for i in q2.reamostras_estratificadas(te["estrato"], N_BOOT, SEMENTE_BOOT)]
+    rng = np.random.default_rng(SEMENTE_BOOT + 2)
+    boot = []
+    for i in q2.reamostras_estratificadas(te["estrato"], N_BOOT, SEMENTE_BOOT):
+        sc_b, lim_b = _reamostra_execucoes(d["sc"]["teste"], lim, rng)
+        boot.append(metricas(sc_b, te, lim_b, i))
     ic = {mod: {k: q2.ic95([b[mod].get(k, np.nan) for b in boot]) for k in ponto[mod]}
           for mod in ponto}
-    # dispersao entre sementes (so v2): metrica por semente no teste inteiro
+    # metrica por semente no teste inteiro (todos os modelos; v1 e heuristica tem uma so)
     sementes = {mod: [metricas({mod: [s]}, te, {mod: [li]}, tudo)[mod]
                       for s, li in zip(d["sc"]["teste"][mod], lim[mod])]
-                for mod in ("v2", REF, "v2+lab2") if mod in d["sc"]["teste"]}
+                for mod in d["sc"]["teste"]}
     # validacao (para a escolha da semente da matriz e para o relatorio)
     val = metricas(d["sc"]["validacao"], va, lim, np.arange(len(va["y"])))
     melhor = int(d["principal"].sort_values(["val_perda", "semente"]).iloc[0]["semente"])
@@ -424,15 +441,46 @@ def _exclui_zero(av, mod, k) -> bool:
     return lo > 0 or hi < 0
 
 
+def _por_semente(av, a: str, b: str, k: str) -> list[float]:
+    """Diferenca a - b no teste inteiro, semente a semente (pareadas pela ordem das sementes;
+    modelo de uma execucao so entra igual em todas). Vazio se faltar a metrica."""
+    sa, sb = av.get("sementes", {}).get(a, []), av.get("sementes", {}).get(b, [])
+    if not sa or not sb:
+        return []
+    if len(sb) == 1:
+        sb = sb * len(sa)
+    if len(sa) == 1:
+        sa = sa * len(sb)
+    if len(sa) != len(sb):
+        return []
+    return [float(x.get(k, np.nan) - y.get(k, np.nan)) for x, y in zip(sa, sb)]
+
+
+def _mesma_direcao(av, a: str, b: str, k: str) -> bool:
+    ds = _por_semente(av, a, b, k)
+    return len(ds) >= 2 and (all(x > 0 for x in ds) or all(x < 0 for x in ds))
+
+
+def _txt_sementes(av, a: str, b: str, k: str) -> str:
+    ds = _por_semente(av, a, b, k)
+    return " / ".join(_f(x, 3, True) for x in ds) if ds else "—"
+
+
 def _comparacao(av, a: str, b: str, k: str) -> str:
     """Diferenca pareada a - b com IC e a leitura (IC inclui zero ou a favor de quem)."""
     dif = f"{a}-{b}"
     if k not in av["ponto"].get(dif, {}):
         return "—"
     txt = _vic(av, dif, k, sinal=True)
+    limite = _no_limite(av, dif, k)
     if not _exclui_zero(av, dif, k):
-        return f"{txt}, IC inclui zero"
+        return (f"{txt}, IC inclui zero" + (" (no limite)" if limite else "")
+                + (f"; mesma direção nas {len(_por_semente(av, a, b, k))} sementes, não "
+                   "demonstrado" if _mesma_direcao(av, a, b, k) else ""))
     melhor = a if av["ponto"][dif][k] > 0 else b
+    if limite:
+        return (f"{txt}, a favor de {NOME[melhor]} no limite (IC a menos de "
+                f"{_f(LIMITE_ZERO, 2)} de zero: a classificação depende do bootstrap)")
     return f"{txt}, a favor de {NOME[melhor]}"
 
 
@@ -455,24 +503,36 @@ METRICAS_SEPARA = (("auroc_rota", "AUROC da rota"), ("auroc_legivel", "AUROC de 
 
 
 def _onde_separa(av, d) -> str:
-    """Lista, a partir do IC de v2 - v1, onde o v2 e melhor, pior ou indistinguivel."""
+    """Lista, a partir do IC de v2 - v1, onde o v2 e melhor, pior, no limite ou
+    indistinguivel (a mesma regua da secao 500 -> 1.000)."""
     dif = "v2-v1"
-    grupos = {"melhor": [], "pior": [], "empate": []}
+    grupos = {"melhor": [], "pior": [], "limite": [], "empate": []}
     for k, nome in METRICAS_SEPARA:
         if k not in av["ponto"].get(dif, {}):
             continue
         txt = f"{nome} {_vic(av, dif, k, sinal=True)}"
-        if _no_limite(av, dif, k):
-            txt += " (no limite: a classificação depende do bootstrap)"
+        lado = "v2 melhor" if av["ponto"][dif][k] > 0 else "v2 pior"
         if not _exclui_zero(av, dif, k):
+            if _no_limite(av, dif, k):
+                txt += " (no limite)"
+            if _mesma_direcao(av, "v2", "v1", k):
+                txt += (f" ({lado} nas {len(_por_semente(av, 'v2', 'v1', k))} sementes, "
+                        "não demonstrado)")
             grupos["empate"].append(txt)
+        elif _no_limite(av, dif, k):
+            grupos["limite"].append(f"{txt} ({lado})")
         else:
-            grupos["melhor" if av["ponto"][dif][k] > 0 else "pior"].append(txt)
+            grupos["melhor" if lado == "v2 melhor" else "pior"].append(txt)
+    folga = _f(LIMITE_ZERO, 2)
     partes = []
     if grupos["melhor"]:
-        partes.append("v2 melhor (IC de v2 − v1 exclui zero): " + "; ".join(grupos["melhor"]) + ".")
+        partes.append(f"v2 melhor (IC de v2 − v1 exclui zero com folga de {folga} ou mais): "
+                      + "; ".join(grupos["melhor"]) + ".")
     if grupos["pior"]:
         partes.append(" v2 pior: " + "; ".join(grupos["pior"]) + ".")
+    if grupos["limite"]:
+        partes.append(f" No limite (IC exclui zero por menos de {folga}; a classificação depende "
+                      "do bootstrap): " + "; ".join(grupos["limite"]) + ".")
     if grupos["empate"]:
         partes.append(" Sem diferença detectável (IC inclui zero): "
                       + "; ".join(grupos["empate"]) + ".")
@@ -490,8 +550,8 @@ def texto(d: dict, av: dict, cv: dict, ct: dict, tempos: dict) -> str:
     linhas = ["# qualidade@v2: modelo de qualidade com o esquema de rótulo v2.2", ""]
     fila = "precisao95_reprovar"
     concl = [
-        (f"> **Conclusão (teste 03/07, {nt} fotos, pesos do pool; IC 95% por bootstrap de fotos, "
-         "diferenças pareadas).** **Rota \"sugere reprovar\":** AUROC "
+        (f"> **Conclusão (teste 03/07, {nt} fotos, pesos do pool; IC 95% por bootstrap de fotos "
+         "e de sementes, diferenças pareadas nas fotos).** **Rota \"sugere reprovar\":** AUROC "
          f"{_vic(av, 'v2', 'auroc_rota')} no qualidade@v2, {_vic(av, 'v1', 'auroc_rota')} no "
          "qualidade@v1 com a mesma fórmula de rota (comparação principal), "
          f"{_vic(av, 'v1_politica', 'auroc_rota')} no v1 com o score de política (p_ilegível) e "
@@ -524,7 +584,9 @@ def texto(d: dict, av: dict, cv: dict, ct: dict, tempos: dict) -> str:
         "`ml/artifacts/qualidade_v2/` (fora do git: um clone limpo não reproduz esta página sem "
         "retreinar). Reproduzir: `make qualidade-v2-consolidar`, `make qualidade-v2-treinar` e `make qualidade-v2-relatorio`. Números por modelo "
         "em `metricas_teste.csv` e `resumo.json`; por execução da curva em `curva.csv`. O "
-        "relatório da rodada das 500 (07/11) está no histórico do git (commit 4d84215).",
+        "relatório da rodada das 500 (07/11, desenho `b3a7e90242ba`) está no histórico do git: "
+        "`ml/reports/qualidade_v2/relatorio.md` no commit 4d84215 (ou `git log -S b3a7e90242ba "
+        "-- ml/reports/qualidade_v2/desenho.json`).",
         "",
         "## 1. Desenho",
         "",
@@ -697,16 +759,26 @@ def texto(d: dict, av: dict, cv: dict, ct: dict, tempos: dict) -> str:
         linhas += ["", "## 4. 500 → 1.000 fotos do principal (pareado no teste atual)", "",
                    _texto_referencia(d), "",
                    ("| Métrica | v2 com 500 | v2 com 1.000 | 1.000 − 500 (pareada) | "
-                    "qualidade@v1 (rota composta) |"), "| --- | --- | --- | --- | --- |"]
+                    "1.000 − 500 por semente (" + "/".join(map(str, d["referencia"]["sementes"]))
+                    + ") | qualidade@v1 (rota composta) |"),
+                   "| --- | --- | --- | --- | --- | --- |"]
         for k, nome in COMPARA_500:
             if k not in pr[REF] or k not in pr["v2"]:
                 continue
             pct = not k.startswith("auroc")
             linhas.append(f"| {nome} | {_vic(av, REF, k, pct=pct)} | {_vic(av, 'v2', k, pct=pct)} "
-                          f"| {_comparacao(av, 'v2', REF, k)} | "
+                          f"| {_comparacao(av, 'v2', REF, k)} | {_txt_sementes(av, 'v2', REF, k)} | "
                           + (_vic(av, "v1", k, pct=pct) if k in pr["v1"] else "—") + " |")
-        linhas += ["", ("Diferenças em fração (0,100 = 10 pp). A leitura (onde o ganho é ou "
-                        "não detectável) está na conclusão, no topo.")]
+        li_y = [li["youden"] for m in ("v2", REF) for li in av["limiares"][m]]
+        linhas += ["", ("Diferenças em fração (0,100 = 10 pp). IC por bootstrap de fotos e de "
+                        "sementes (as 3 sementes de cada modelo sorteadas com reposição em cada "
+                        "reamostra, como na curva da seção 5); a coluna por semente compara a "
+                        "semente k das 1.000 com a semente k das 500 no teste inteiro. A leitura "
+                        "(onde o ganho é ou não detectável) está na conclusão, no topo."), "",
+                   (f"**Ponto de operação youden:** o limiar youden varia muito entre sementes "
+                    f"({_f(min(li_y))} a {_f(max(li_y))} nos dois modelos); quando a precisão "
+                    "youden cai e o recall youden sobe junto, é troca de ponto de operação na "
+                    "curva, não piora do modelo — a comparação de ordenação é a AUROC.")]
     # ---- curva
     t = cv["tabela"]
     linhas += ["", f"## {5 if REF in pr else 4}. Curva de aprendizado (dados v2)", "",
@@ -759,9 +831,12 @@ def texto(d: dict, av: dict, cv: dict, ct: dict, tempos: dict) -> str:
                ("- **Pesos:** o peso usado é recalculado sobre as fotos rotuladas de cada "
                 "conjunto (N do pool / n rotuladas na célula lote × categoria); a coluna "
                 "`peso_unido` dos consolidados (piloto + principal de 1.000) não é usada."),
-               ("- **500 → 1.000:** a diferença pareada reamostra fotos do teste com as sementes "
-                "fixas (média das 3 em cada lado); não reamostra o pool de treino nem o estágio 1. "
-                "O modelo das 500 parou na validação dele (184 fotos), o das 1.000 na atual; os "
+               ("- **500 → 1.000:** o IC pareado reamostra fotos do teste e sementes (execuções); "
+                "não reamostra o pool de treino nem o estágio 1. Com 3 sementes por modelo, a "
+                "parte de sementes do IC é grosseira. "
+                "O modelo das 500 parou na validação dele ("
+                f"{d['referencia']['particao']['validacao']['fotos'] if d['referencia'] else '—'} "
+                "fotos), o das 1.000 na atual; os "
                 "limiares dos dois saem da validação atual. O treino das 1.000 contém o das 500, "
                 "então a comparação mede \"mais fotos do mesmo sorteio\", não outro desenho."
                 if REF in pr else None),
@@ -810,8 +885,11 @@ def _texto_referencia(d: dict) -> str:
             f"({pt['validacao']['fotos']} fotos). Os pesos não tinham sido gravados, só os logits; "
             f"ele foi treinado de novo com o mesmo protocolo (sementes "
             f"{', '.join(map(str, r['sementes']))}, mesmo estágio 1, mesma ordem de fotos) e os "
-            "logits nas fotos de validação e teste daquela rodada batem com os gravados até "
-            f"{r['max_dif_logits']:.1e}. Os dois modelos são avaliados nas MESMAS "
+            + ("logits nas fotos de validação e teste daquela rodada batem com os gravados até "
+               f"{r['max_dif_logits']:.1e}." if not np.isnan(r["max_dif_logits"]) else
+               "logits NÃO foram conferidos (a rodada de referência não tem logits gravados "
+               "para essas sementes): não há prova de que é o mesmo modelo.")
+            + " Os dois modelos são avaliados nas MESMAS "
             f"{len(d['rot']['teste'])} fotos do teste atual (as {pt['teste']['fotos']} do teste "
             "antigo estão entre elas), com limiares escolhidos pela mesma regra na MESMA "
             "validação (a atual): a diferença 1.000 − 500 é pareada por foto e não mistura "
@@ -819,33 +897,64 @@ def _texto_referencia(d: dict) -> str:
 
 
 def antes_depois(av: dict) -> str:
-    """Leitura de 1.000 - 500 a partir dos ICs pareados: onde o ganho e detectavel, onde nao."""
+    """Leitura de 1.000 - 500 a partir dos ICs pareados (fotos e sementes reamostradas).
+    Ganho/piora so com o IC excluindo zero com folga >= LIMITE_ZERO; abaixo disso, "no limite";
+    IC com zero e as diferencas por semente todas do mesmo sinal: "mesma direcao, nao
+    demonstrado"."""
     dif = f"v2-{REF}"
-    grupos = {"ganho": [], "perda": [], "empate": []}
+    grupos = {"ganho": [], "perda": [], "limite": [], "direcao": [], "empate": []}
     for k, nome in COMPARA_500:
         if k not in av["ponto"].get(dif, {}):
             continue
         txt = f"{nome} {_vic(av, dif, k, sinal=True)}"
+        sinal = "ganho" if av["ponto"][dif][k] > 0 else "piora"
         if not _exclui_zero(av, dif, k):
-            grupos["empate"].append(txt)
+            if _mesma_direcao(av, "v2", REF, k):
+                grupos["direcao"].append(f"{txt} ({sinal}; por semente "
+                                         f"{_txt_sementes(av, 'v2', REF, k)})")
+            else:
+                grupos["empate"].append(txt + (" (no limite)" if _no_limite(av, dif, k) else ""))
+        elif _no_limite(av, dif, k):
+            grupos["limite"].append(f"{txt} ({sinal})")
         else:
-            grupos["ganho" if av["ponto"][dif][k] > 0 else "perda"].append(txt)
+            grupos["ganho" if sinal == "ganho" else "perda"].append(txt)
+    folga = _f(LIMITE_ZERO, 2)
     partes = []
     if grupos["ganho"]:
-        partes.append("Ganho detectável (IC pareado exclui zero): " + "; ".join(grupos["ganho"])
-                      + ".")
+        partes.append(f"Ganho detectável (IC pareado exclui zero com folga de {folga} ou mais): "
+                      + "; ".join(grupos["ganho"]) + ".")
     else:
-        partes.append("Nenhum ganho detectável: em nenhuma métrica o IC pareado de 1.000 − 500 "
-                      "exclui zero.")
+        partes.append("Nenhum ganho detectável com folga: em nenhuma métrica o IC pareado de "
+                      f"1.000 − 500 fica a {folga} ou mais de zero do lado do ganho.")
     if grupos["perda"]:
         partes.append(" Piora detectável: " + "; ".join(grupos["perda"]) + ".")
+    if grupos["limite"]:
+        partes.append(f" No limite (IC exclui zero por menos de {folga}; a classificação depende "
+                      "do bootstrap): " + "; ".join(grupos["limite"]) + ".")
+    if grupos["direcao"]:
+        partes.append(" Mesma direção nas sementes, não demonstrado (IC inclui zero, mas a "
+                      "diferença tem o mesmo sinal em cada semente): "
+                      + "; ".join(grupos["direcao"]) + ".")
     if grupos["empate"]:
         partes.append(" Sem diferença detectável (IC inclui zero): " + "; ".join(grupos["empate"])
                       + ".")
     partes.append(f" Contra o v1 (rota composta), AUROC da rota: com 500 "
                   f"{_comparacao(av, REF, 'v1', 'auroc_rota')}; com 1.000 "
-                  f"{_comparacao(av, 'v2', 'v1', 'auroc_rota')}.")
+                  f"{_comparacao(av, 'v2', 'v1', 'auroc_rota')}. Os dois ICs se sobrepõem: "
+                  "isso não mostra que \"com 500 não separava e com 1.000 separa\".")
     return "".join(partes)
+
+
+def _leitura_degrau(v: dict) -> str:
+    """O ultimo degrau da rota lido pelo IC: sobe, ou ausencia de evidencia (nao plato)."""
+    g, f = v["degrau"], v["faixa"]
+    lo, hi = g["ic95"]
+    if lo > 0:
+        return f"No último degrau ({g['de']} → {g['para']}) a rota ainda sobe de forma detectável. "
+    return (f"Só no último degrau ({g['de']} → {g['para']}) o ganho não é demonstrado: o IC "
+            f"({_f(lo, 3, True)} a {_f(hi, 3, True)}) inclui zero mas também ganhos de até "
+            f"{_f(hi, 3, True)}, então é ausência de evidência, não platô; o ganho de "
+            f"{f['de']} a {f['para']} fotos, acima, é o que está demonstrado. ")
 
 
 def rotulagem_dirigida(cv: dict, av: dict, ct: dict) -> str:
@@ -874,11 +983,7 @@ def rotulagem_dirigida(cv: dict, av: dict, ct: dict) -> str:
     partes = [
         f"**Rota e legível:** AUROC da rota {faixa('auroc_rota')} e {degrau('auroc_rota')}; "
         f"AUROC de legível {faixa('auroc_legivel')} e {degrau('auroc_legivel')}. "
-        + ("No último degrau a rota ainda sobe de forma detectável. " if sobe("auroc_rota",
-                                                                             "degrau")
-           else "No último degrau a rota não sobe de forma detectável (IC inclui zero ou é "
-                "negativo): mais fotos do mesmo sorteio não têm ganho de rota demonstrado na "
-                "faixa medida. "),
+        + _leitura_degrau(var["auroc_rota"]),
         f"**Eletromecânico:** {el_tr} fotos no treino, {el_te} no teste; recall de cena no v2 "
         f"{_vic(av, 'v2', 'cena_recall_eletromecanico', pct=True)}. Na curva (de "
         f"{_f(t['eletro_treino'].iloc[0], 0)} para {_f(t['eletro_treino'].iloc[-1], 0)} "

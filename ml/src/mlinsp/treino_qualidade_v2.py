@@ -146,22 +146,37 @@ def logits_v1(args, imgs: dict, device) -> dict:
     return {s: qualidade.prever(m, imgs[s], device) for s in ("validacao", "teste")}
 
 
+def dif_logits(novo: dict[str, dict[str, np.ndarray]], antigo: dict[str, np.ndarray]) -> float:
+    """Maior |diferenca| entre `novo` ({conjunto: {saida: logits}}) e um npz gravado (chaves
+    `<conjunto>_<saida>`). Falha se nenhuma chave casa ou se as formas diferem: comparar nada
+    nao pode passar por "identico"."""
+    difs = []
+    for s, saidas in novo.items():
+        for k, v in saidas.items():
+            if f"{s}_{k}" not in antigo:
+                continue
+            if antigo[f"{s}_{k}"].shape != v.shape:
+                raise ValueError(f"{s}_{k}: forma {v.shape} diferente da gravada "
+                                 f"{antigo[f'{s}_{k}'].shape}")
+            difs.append(float(np.abs(v - antigo[f"{s}_{k}"]).max()))
+    if not difs:
+        raise ValueError("nenhuma saida em comum com os logits gravados da referencia")
+    return max(difs)
+
+
 def conferir_referencia(args, m, imgs_ref: dict, n: int, seed: int, device) -> float:
     """Maior |diferenca| entre os logits do retreino e os gravados pela rodada de referencia
-    (validacao e teste DELA, mesma ordem de fotos). NaN se a rodada nao gravou essa semente."""
+    (validacao e teste DELA, mesma ordem de fotos). NaN, com aviso, se a rodada nao gravou
+    essa semente (o relatorio diz entao que a reproducao nao foi conferida)."""
     arq = (args.artefatos / "qualidade_v2"
            / f"logits_{args.chave_referencia}_{nome_execucao('v2', n, 0, seed, False)}.npz")
     if not arq.exists():
+        print(f"AVISO: {arq.name} nao existe; reproducao da referencia NAO conferida", flush=True)
         return float("nan")
     with np.load(arq) as z:
         antigo = dict(z)
-    dif = 0.0
-    for s in ("validacao", "teste"):
-        novo = qualidade.prever(m, imgs_ref[s], device)
-        for k, v in novo.items():
-            if f"{s}_{k}" in antigo:
-                dif = max(dif, float(np.abs(v - antigo[f"{s}_{k}"]).max()))
-    return dif
+    return dif_logits({s: qualidade.prever(m, imgs_ref[s], device)
+                       for s in ("validacao", "teste")}, antigo)
 
 
 def executar(args) -> None:
@@ -311,6 +326,11 @@ def main(argv: list[str] | None = None) -> int:
     args.rotulador_v2 = args.rotulador_v2 or args.base / "_rotulador_v2"
     if args.referencia is None and (args.rotulador_v2 / REFERENCIA).exists():
         args.referencia = args.rotulador_v2 / REFERENCIA
+    elif args.referencia is not None and not args.referencia.exists():
+        raise SystemExit(f"--referencia {args.referencia}: arquivo nao existe")
+    if "referencia" in args.etapas and args.referencia is None:
+        print(f"AVISO: etapa referencia pulada: {args.rotulador_v2 / REFERENCIA} nao existe "
+              "(passe --referencia)", flush=True)
     executar(args)
     return 0
 

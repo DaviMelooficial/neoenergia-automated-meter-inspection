@@ -299,6 +299,7 @@ def test_texto_do_relatorio_nao_declara_vencedor_com_ic_que_inclui_zero(monkeypa
     from mlinsp import relatorio_qualidade_v2 as rel
 
     monkeypatch.setattr(rel, "N_BOOT", 30)
+    monkeypatch.setattr(rel, "N_BOOT_CURVA", 30)
     d, ct, cv = _cenario_relatorio(rel, np.random.default_rng(1))
     av = rel.avaliar(d)
     assert av["ponto"]["v2-v1"]["auroc_rota"] == 0.0
@@ -341,7 +342,7 @@ def test_texto_do_relatorio_nao_declara_vencedor_com_ic_que_inclui_zero(monkeypa
 def test_curva_mede_variacao_sem_extrapolar(monkeypatch):
     from mlinsp import relatorio_qualidade_v2 as rel
 
-    monkeypatch.setattr(rel, "N_BOOT", 40)
+    monkeypatch.setattr(rel, "N_BOOT_CURVA", 40)
     rng = np.random.default_rng(3)
     d, _, _ = _cenario_relatorio(rel, rng)
     te = d["rot"]["teste"]
@@ -388,7 +389,7 @@ def test_plano_da_referencia_e_retomada():
 def test_curva_com_tres_tamanhos_separa_faixa_de_degrau(monkeypatch):
     from mlinsp import relatorio_qualidade_v2 as rel
 
-    monkeypatch.setattr(rel, "N_BOOT", 40)
+    monkeypatch.setattr(rel, "N_BOOT_CURVA", 40)
     rng = np.random.default_rng(5)
     d, _, _ = _cenario_relatorio(rel, rng)
     te = d["rot"]["teste"]
@@ -521,6 +522,7 @@ def test_ic_reamostra_sementes_alem_das_fotos(monkeypatch):
     from mlinsp import relatorio_qualidade_v2 as rel
 
     monkeypatch.setattr(rel, "N_BOOT", 200)
+    monkeypatch.setattr(rel, "SEEDS_BOOT", (1, 2))
     rng = np.random.default_rng(7)
     d, _, _ = _cenario_relatorio(rel, rng)
     for s, r in d["rot"].items():
@@ -599,3 +601,70 @@ def test_leitura_lab2_sai_dos_numeros():
     firme = _av_dif({"v2+lab2-v2": {"auroc_rota": (0.03, 0.02, 0.04)}})
     assert rel._leitura_lab2(firme).startswith("A variante v2 + Lab 2 se separa do v2 em: rota")
     assert rel._leitura_lab2(_av_dif({})) == ""
+
+
+def test_firme_so_se_estavel_em_todas_as_seeds_de_bootstrap():
+    """Caso do recall de digital: limite inferior 0,0144 / 0,0116 / 0,0125 / 0,0108 / 0,0081
+    nas seeds de bootstrap -> a classificacao muda entre elas -> "no limite", nao firme."""
+    from mlinsp import relatorio_qualidade_v2 as rel
+
+    def av_com(los):
+        ics = [{"v2-v2_ref": {"k": [lo, 0.14]}} for lo in los]
+        return {"ponto": {"v2-v2_ref": {"k": 0.078}}, "ic": ics[0], "ic_seeds": ics}
+
+    instavel = av_com([0.0144, 0.0116, 0.0125, 0.0108, 0.0081])
+    assert rel._exclui_zero(instavel, "v2-v2_ref", "k")
+    assert not rel._firme(instavel, "v2-v2_ref", "k")
+    assert rel._no_limite(instavel, "v2-v2_ref", "k")
+    estavel = av_com([0.0144, 0.0116, 0.0125, 0.0108, 0.0101])
+    assert rel._firme(estavel, "v2-v2_ref", "k") and not rel._no_limite(estavel, "v2-v2_ref", "k")
+    # exclui zero em uma seed so (e inclui nas outras): no limite
+    uma = av_com([0.002, -0.001, -0.003, -0.001, -0.002])
+    assert rel._no_limite(uma, "v2-v2_ref", "k")
+    # nunca exclui zero: nem firme nem no limite
+    nunca = av_com([-0.001] * 5)
+    assert not rel._exclui_zero(nunca, "v2-v2_ref", "k") and not rel._no_limite(nunca, "v2-v2_ref", "k")
+    # lados opostos entre seeds nao e firme
+    misto = {"ponto": {"m": {"k": 0.0}}, "ic": {"m": {"k": [0.02, 0.05]}},
+             "ic_seeds": [{"m": {"k": [0.02, 0.05]}}, {"m": {"k": [-0.05, -0.02]}}]}
+    assert not rel._firme(misto, "m", "k")
+
+
+def test_reamostra_pareia_pelo_numero_da_semente():
+    from mlinsp import relatorio_qualidade_v2 as rel
+
+    # v2 em ordem 2, 0, 1; ref em 0, 1, 2; lab2 so com as sementes 0 e 1 (sorteio proprio)
+    sc = {"v2": ["v2_s2", "v2_s0", "v2_s1"], "v2_ref": ["r_s0", "r_s1", "r_s2"],
+          "v2+lab2": ["l_s0", "l_s1"], "v1": ["x"]}
+    lim = {m: [f"lim_{x}" for x in v] for m, v in sc.items()}
+    sem = {"v2": [2, 0, 1], "v2_ref": [0, 1, 2], "v2+lab2": [0, 1]}
+    rng = np.random.default_rng(1)
+    for _ in range(30):
+        sc_b, lim_b = rel._reamostra_execucoes(sc, lim, rng, sem)
+        assert [x[-1] for x in sc_b["v2"]] == [x[-1] for x in sc_b["v2_ref"]]
+        assert [f"lim_{x}" for x in sc_b["v2"]] == lim_b["v2"]
+        assert {x[-1] for x in sc_b["v2+lab2"]} <= {"0", "1"} and len(sc_b["v2+lab2"]) == 2
+        assert sc_b["v1"] == ["x"]
+
+
+def test_leitura_lab2_lista_firmes_e_no_limite():
+    from mlinsp import relatorio_qualidade_v2 as rel
+
+    av = _av_dif({"v2+lab2-v2": {"auroc_rota": (0.03, 0.02, 0.04),
+                                 "precisao95_reprovar_recall": (0.031, 0.001, 0.061)}})
+    txt = rel._leitura_lab2(av)
+    assert txt.startswith("A variante v2 + Lab 2 se separa do v2 em: rota")
+    assert "no limite: recall precisao95" in txt
+
+
+def test_antes_depois_avisa_quando_o_v2_segue_abaixo_do_v1():
+    from mlinsp import relatorio_qualidade_v2 as rel
+
+    av = _av_dif({"v2-v2_ref": {"cena_recall_digital": (0.078, 0.012, 0.143)},
+                  "v2": {"cena_recall_digital": (0.869, 0.8, 0.93)},
+                  "v1": {"cena_recall_digital": (0.931, 0.9, 0.96)},
+                  "v2_ref-v1": {"auroc_rota": (0.02, -0.002, 0.05)},
+                  "v2-v1": {"auroc_rota": (0.03, 0.01, 0.06)}})
+    txt = rel.antes_depois(av)
+    assert ("recall de digital +0,078 (+0,012 a +0,143) (o v2 segue abaixo do v1 nessa métrica "
+            "(86,9% contra 93,1%))") in txt

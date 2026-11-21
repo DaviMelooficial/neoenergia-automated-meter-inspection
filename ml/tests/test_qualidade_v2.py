@@ -1,5 +1,6 @@
 """qualidade@v2: rotulos v2.2, mapeamentos, alvos, perda, parada e metricas ponderadas (sem fotos)."""
 
+import json
 import tempfile
 from pathlib import Path
 
@@ -250,7 +251,7 @@ def _cenario_relatorio(rel, rng):
     sc = {}
     for s, r in rot.items():
         a, b = scores(r), scores(r)
-        sc[s] = {"v2": [a, a], "v2+lab2": [b, a], "v1": [a],
+        sc[s] = {"v2": [a, a], "v2_ref": [a, a], "v2+lab2": [b, a], "v1": [a],
                  "v1_politica": [{"p_reprovar": a["p_reprovar"], "p_legivel": a["p_legivel"]}],
                  "heuristica": [{"p_reprovar": rng.random(len(r)), "p_legivel": rng.random(len(r))}]}
     d = {"rot": rot, "sc": sc, "principal": pd.DataFrame({"val_perda": [1.0, 1.1],
@@ -258,7 +259,10 @@ def _cenario_relatorio(rel, rng):
          "desenho": {"chave": "x", "sem_split_removidas": 0, "device": "cpu",
                      "lab2_treino": {"fotos": 77, "cena": {"digital": 40}, "legivel": {"1": 40}}},
          "reprodutibilidade": {"semente": 0, "max_dif_logits": 0.0}, "paridade_v1": 1e-7,
-         "n_total": 338}
+         "n_total": 613,
+         "referencia": {"chave": "b3a7", "n_treino": 338, "sementes": [0, 1],
+                        "max_dif_logits": 0.0,
+                        "particao": {"validacao": {"fotos": 184}, "teste": {"fotos": 178}}}}
     classes = ["digital/ilegivel", "digital/legivel", "eletromecanico/ilegivel",
                "eletromecanico/legivel", "sem_display"]
     ct = {"por_split": pd.DataFrame({"treino": [78, 114, 26, 26, 94], "validacao": [1] * 5,
@@ -267,25 +271,26 @@ def _cenario_relatorio(rel, rng):
                                   "teste": [1] * 5},
                                  index=["reflexo", "foco", "obstrucao", "distancia",
                                         "display_apagado"]),
-          "prox_split": pd.Series({"treino": 275, "validacao": 111, "teste": 114}),
           "conjuntos": {"piloto": {"fotos": 200, "rotuladores": ["2"], "adjudicadas": 91,
                                    "ordem": [1, 200]}},
           "ilegivel_sem_motivo": 7,
-          "esperado": {"classe": dict.fromkeys(classes, 10.0),
-                       "motivo": {"reflexo": 20.0, "display_apagado": 2.0}},
+          "raras_por_categoria": pd.DataFrame(
+              {"rotuladas": [789, 111, 300], "eletromecanico": [109, 38, 18],
+               "display_apagado": [7, 3, 1], "outro": [0, 0, 1], "pool": [8387, 1063, 1307]},
+              index=["comum", "eletromecanico", "sem_display"]),
+          "eletro_por_split": pd.Series({"treino": 52, "validacao": 10, "teste": 12}),
           "treino_motivo": {"reflexo": 30, "foco": 30, "obstrucao": 15, "distancia": 21,
                             "display_apagado": 4},
           "treino_classe": pd.Series([78, 114, 26, 26, 94], index=classes)}
-    proj = {"potencia": {"a": 0.92, "b": 1.0, "c": 0.9, "nivel_atual": 0.9, "ganho": 0.009,
-                         "ganho_ic95": [0.001, 0.019], "c_perfil": [0.2, 2.6]},
-            "log": {"ganho": 0.019, "ganho_ic95": [0.009, 0.031]},
-            "ultimo_degrau": {"de": 254, "para": 338, "delta": 0.007, "ic95": [-0.006, 0.021]}}
-    tab = pd.DataFrame({"execucoes": [9, 3], "auroc_rota_media": [0.9, 0.91],
-                        "auroc_rota_desvio": [0.01, 0.01], "auroc_legivel_media": [0.85, 0.86],
-                        "auroc_legivel_desvio": [0.01, 0.01]}, index=pd.Index([254, 338], name="n"))
-    ex = pd.DataFrame({"n": [169, 169, 338], "sorteio": [0, 1, 0], "semente": [0, 0, 0]})
-    cv = {"tabela": tab, "projecao": {"auroc_rota": proj, "auroc_legivel": proj}, "n_novo": 613,
-          "execucoes": ex}
+    var = {m: {"degrau": {"de": 460, "para": 613, "delta": 0.004, "ic95": [-0.006, 0.014]},
+               "faixa": {"de": 153, "para": 613, "delta": 0.03, "ic95": [0.01, 0.05]}}
+           for m in ("auroc_rota", "auroc_legivel", "recall_eletromecanico")}
+    tab = pd.DataFrame({"execucoes": [9, 3], "eletro_treino": [26.0, 52.0],
+                        **{f"{m}_{e}": [0.9, 0.91] if e == "media" else [0.01, 0.01]
+                           for m in var for e in ("media", "desvio")}},
+                       index=pd.Index([306, 613], name="n"))
+    ex = pd.DataFrame({"n": [306, 306, 613], "sorteio": [0, 1, 0], "semente": [0, 0, 0]})
+    cv = {"tabela": tab, "variacao": var, "execucoes": ex}
     return d, ct, cv
 
 
@@ -300,17 +305,73 @@ def test_texto_do_relatorio_nao_declara_vencedor_com_ic_que_inclui_zero(monkeypa
     d.update(rel.referencia_motivo(ct, rel._vetores(d["rot"]["teste"])))
     assert "empate foco = reflexo (30 cada)" in d["motivo_referencia_txt"]
     assert d["motivo_base_top1"] == max(d["motivo_base_por_classe"].values())
-    d["recomendacao"] = rel.recomendacao(cv, av, ct)
+    d["dirigida"] = rel.rotulagem_dirigida(cv, av, ct)
+    d["antes_depois"] = rel.antes_depois(av)
     md = rel.texto(d, av, cv, ct, {"mediana": 1.0, "total": 60.0, "execucoes": 2})
     conclusao = md.split("Gerado por")[0]
     assert "IC inclui zero" in conclusao and "v2 melhor" not in conclusao
     assert "é a melhor" not in md
-    assert "77 rótulos" in md and "163" not in md
+    assert "+ 77 fotos do treino do Lab 2" in md and "163" not in md
     assert "qualidade@v1 (score de política)" in md
-    assert "IC pareado" in d["recomendacao"] and "não vai conseguir" not in d["recomendacao"]
+    # v2 e v2 com 500 tem os mesmos scores: nenhum ganho pode ser declarado
+    assert d["antes_depois"].startswith("Nenhum ganho detectável")
+    assert "## 4. 500 → 1.000" in md and "## 5. Curva" in md and "## 6. Limitações" in md
+    # a curva so e lida pelo IC: faixa exclui zero (sobe), ultimo degrau nao
+    assert "não sobe de forma detectável" in d["dirigida"]
+    assert "o recall subiu com o tamanho do treino" in d["dirigida"]
+    assert "~1 a cada 37 fotos rotuladas" in d["dirigida"]
+    assert "34,2% de eletromecânicos (38 de 111)" in d["dirigida"]
+    assert "extrapol" not in d["dirigida"] and "projeç" not in md.lower()
     assert "conservador" in md and "(pp)" not in md
     assert "As 7 fotos ilegíveis" in md and "piloto 200 fotos (ordem 1–200, 2 rotulador" in md
     assert "2 sorteio(s) × 1 semente(s) nas frações 50%" in md and "OCR" not in md
     assert "Treino 20/05 + 21/05; validação 22/05; teste 03/07" in md
     # sem `outro` na tabela de motivo: nao quebra e conta zero
     assert "`outro` (0 fotos, 0 no treino)" in md
+
+
+def test_curva_mede_variacao_sem_extrapolar(monkeypatch):
+    from mlinsp import relatorio_qualidade_v2 as rel
+
+    monkeypatch.setattr(rel, "N_BOOT", 40)
+    rng = np.random.default_rng(3)
+    d, _, _ = _cenario_relatorio(rel, rng)
+    te = d["rot"]["teste"]
+    y = q2.y_reprovar(te).astype(float)
+    cena = q2.alvos_v2(te)["cena"]
+
+    def logits(ruido):
+        z = rng.normal(0, ruido, len(te))
+        return {"cena": np.eye(3)[cena] * 4 + rng.normal(0, ruido * 4, (len(te), 3)),
+                "legivel": (1 - 2 * y) * 2 + z, "motivo": np.zeros((len(te), 4)),
+                "defeitos": np.zeros((len(te), 4))}
+
+    linhas, runs = [], {}
+    for n, ruido in ((10, 3.0), (20, 0.3)):
+        for sem in (0, 1):
+            linhas.append({"variante": "v2", "n": n, "sorteio": 0, "semente": sem,
+                           "repeticao": False,
+                           "n_cena": json.dumps({"digital": n, "eletromecanico": n // 5})})
+            runs[f"v2_n{n}_d0_s{sem}"] = {"teste": logits(ruido)}
+    d.update(ex=pd.DataFrame(linhas), runs=runs)
+    cv = rel.curva_aprendizado(d)
+    assert list(cv["tabela"].index) == [10, 20]
+    assert cv["tabela"]["eletro_treino"].tolist() == [2.0, 4.0]
+    for m, _ in rel.METRICAS_CURVA:
+        v = cv["variacao"][m]
+        assert v["faixa"] == {**v["degrau"], "de": 10}  # com dois tamanhos, faixa = degrau
+        assert v["faixa"]["para"] == 20 and v["faixa"]["delta"] > 0
+        assert v["faixa"]["ic95"][0] <= v["faixa"]["delta"] <= v["faixa"]["ic95"][1]
+    assert "projecao" not in cv and "n_novo" not in cv
+
+
+def test_plano_da_referencia_e_retomada():
+    from mlinsp import treino_qualidade_v2 as tq
+
+    p = tq.plano(["principal", "referencia"], [0, 1], 613, 163, [0.5], 1, set(), n_ref=338)
+    assert p[-2:] == [(tq.VARIANTE_REF, 338, 0, 0, False), (tq.VARIANTE_REF, 338, 0, 1, False)]
+    feitas = {(tq.VARIANTE_REF, 338, 0, 0, False)}
+    assert tq.plano(["referencia"], [0, 1], 613, 0, [0.5], 1, feitas, n_ref=338) == [
+        (tq.VARIANTE_REF, 338, 0, 1, False)]
+    # sem consolidado de referencia nao ha o que treinar
+    assert tq.plano(["referencia"], [0], 613, 0, [0.5], 1, set()) == []

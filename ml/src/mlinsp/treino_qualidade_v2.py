@@ -9,7 +9,13 @@ Execucoes (todas com o estagio 1 do M7 reaproveitado por semente, ver `qualidade
 - lab2: treino v2 + os 163 rotulos humanos do treino do Lab 2 mapeados
   (`qualidade_v2.rotulos_lab2_mapeados`), mesmas sementes;
 - curva: subamostras aninhadas e estratificadas (cena x legivel) do treino v2 nas --fracoes,
-  --sorteios sorteios x as sementes; a fracao 1 e a execucao principal.
+  --sorteios sorteios x as sementes; a fracao 1 e a execucao principal;
+- referencia: o modelo de um conjunto de rotulos anterior (--referencia, padrao o principal de
+  500 arquivado em 07/11), treinado de novo com o MESMO protocolo daquela rodada (treino e
+  parada nos conjuntos dela) e avaliado na validacao e no teste atuais, para comparar antes e
+  depois pareado nas mesmas fotos. Os pesos de 07/11 nao foram gravados, so os logits; o
+  retreino e conferido contra eles nas fotos do teste daquela rodada
+  (`max_dif_logits_referencia`, ~0 = mesmo modelo).
 Tambem grava os logits do qualidade@v1 (rodada do M7, semente exportada) na validacao e no
 teste, e os rotulos de cada conjunto sem leitura (para o relatorio).
 
@@ -37,9 +43,14 @@ from mlinsp.relatorio_heuristicas import ler_exportacao
 
 SPLITS = ("treino", "validacao", "teste")
 SEMENTE_SORTEIO = 20261107
-VERSAO_DESENHO = 1
+VERSAO_DESENHO = 2
 CONSOLIDADOS = ("piloto/saida_adjudicada/piloto_consolidado.csv",
                 "principal/saida/principal_consolidado.csv")
+# principal das primeiras 500 fotos, arquivado quando o principal chegou a 1.000, e o desenho
+# em que ele foi treinado (07/11)
+REFERENCIA = "principal/arquivo_500_20261107/principal_consolidado.csv"
+CHAVE_REFERENCIA = "b3a7e90242ba"
+VARIANTE_REF = "v2_ref"
 CHAVE_LINHA = ["variante", "n", "sorteio", "semente", "repeticao"]
 
 
@@ -47,8 +58,21 @@ def dados(args) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, dict]:
     """(base particionada, rotulos v2 com split/caminho/peso, amostra, contagens). Foto
     rotulada sem split (removida por vazamento na particao) sai e e contada."""
     part = qualidade.base_particionada(args.base)
-    rot = q2.ler_rotulos_v2([args.rotulador_v2 / c for c in CONSOLIDADOS])
     amostra = pd.read_csv(args.rotulador_v2 / "amostra.csv", dtype=str).set_index("arquivo")
+    rot, cont = rotulos_particionados(part, amostra,
+                                      [args.rotulador_v2 / c for c in CONSOLIDADOS])
+    return part, rot, amostra, cont
+
+
+def consolidados_referencia(args) -> list[Path]:
+    """Os consolidados da rodada de referencia (piloto + o principal arquivado), na MESMA
+    ordem em que ela os leu: a ordem das fotos decide os lotes do treino."""
+    return [args.rotulador_v2 / CONSOLIDADOS[0], args.referencia]
+
+
+def rotulos_particionados(part: pd.DataFrame, amostra: pd.DataFrame,
+                          consolidados: list[Path]) -> tuple[pd.DataFrame, dict]:
+    rot = q2.ler_rotulos_v2(consolidados)
     faltam = rot.index.difference(part.index)
     if len(faltam):
         raise SystemExit(f"{len(faltam)} fotos rotuladas fora do manifesto da base")
@@ -60,7 +84,7 @@ def dados(args) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, dict]:
     for s in ("validacao", "teste"):
         sel = rot["split"] == s
         rot.loc[sel, "peso"] = q2.pesos_amostrais(rot[sel], amostra)
-    return part, rot, amostra, {"sem_split_removidas": sem_split}
+    return rot, {"sem_split_removidas": sem_split}
 
 
 def lab2_treino(args, part: pd.DataFrame, rot_v2: pd.DataFrame) -> pd.DataFrame:
@@ -71,22 +95,30 @@ def lab2_treino(args, part: pd.DataFrame, rot_v2: pd.DataFrame) -> pd.DataFrame:
     return q2.rotulos_lab2_mapeados(lab).join(lab[["caminho", "lote", "split"]])
 
 
-def chave_desenho(cfg, sint, rot: pd.DataFrame, lab: pd.DataFrame, device_tipo: str):
+def _sha_rotulos(rot: pd.DataFrame) -> str:
+    return curva._sha(rot[["split", "cena", "legivel", "motivo"]].reset_index().astype(str)
+                      .values.tolist())
+
+
+def chave_desenho(cfg, sint, rot: pd.DataFrame, lab: pd.DataFrame, device_tipo: str,
+                  rot_ref: pd.DataFrame | None = None, chave_ref: str | None = None):
     comp = {
         "versao": VERSAO_DESENHO,
         "config": curva._cfg_sem_sementes(cfg),
         "sintetico": curva._sha(sint.fontes),
-        "rotulos_v2": curva._sha(rot[["split", "cena", "legivel", "motivo"]]
-                                 .reset_index().astype(str).values.tolist()),
+        "rotulos_v2": _sha_rotulos(rot),
         "rotulos_lab2": curva._sha(lab[["cena", "legivel"]].reset_index().astype(str)
                                    .values.tolist()),
         "semente_sorteio": SEMENTE_SORTEIO,
         "device": device_tipo,
+        "referencia": None if rot_ref is None else {"rotulos": _sha_rotulos(rot_ref),
+                                                    "chave": chave_ref},
     }
     return curva._sha(comp), comp
 
 
-def plano(etapas, sementes, n_total: int, n_lab2: int, fracoes, sorteios, feitas: set):
+def plano(etapas, sementes, n_total: int, n_lab2: int, fracoes, sorteios, feitas: set,
+          n_ref: int | None = None):
     p = []
     if "principal" in etapas:
         p += [("v2", n_total, 0, s, False) for s in sementes]
@@ -96,6 +128,8 @@ def plano(etapas, sementes, n_total: int, n_lab2: int, fracoes, sorteios, feitas
     if "curva" in etapas:
         tamanhos = sorted({round(f * n_total) for f in fracoes if f < 1})
         p += [("v2", n, d, s, False) for d in range(sorteios) for n in tamanhos for s in sementes]
+    if "referencia" in etapas and n_ref:
+        p += [(VARIANTE_REF, n_ref, 0, s, False) for s in sementes]
     return [x for x in p if x not in feitas]
 
 
@@ -112,6 +146,24 @@ def logits_v1(args, imgs: dict, device) -> dict:
     return {s: qualidade.prever(m, imgs[s], device) for s in ("validacao", "teste")}
 
 
+def conferir_referencia(args, m, imgs_ref: dict, n: int, seed: int, device) -> float:
+    """Maior |diferenca| entre os logits do retreino e os gravados pela rodada de referencia
+    (validacao e teste DELA, mesma ordem de fotos). NaN se a rodada nao gravou essa semente."""
+    arq = (args.artefatos / "qualidade_v2"
+           / f"logits_{args.chave_referencia}_{nome_execucao('v2', n, 0, seed, False)}.npz")
+    if not arq.exists():
+        return float("nan")
+    with np.load(arq) as z:
+        antigo = dict(z)
+    dif = 0.0
+    for s in ("validacao", "teste"):
+        novo = qualidade.prever(m, imgs_ref[s], device)
+        for k, v in novo.items():
+            if f"{s}_{k}" in antigo:
+                dif = max(dif, float(np.abs(v - antigo[f"{s}_{k}"]).max()))
+    return dif
+
+
 def executar(args) -> None:
     cfg = qualidade.Config(sementes=tuple(args.sementes))
     torch.set_num_threads(args.threads)
@@ -123,12 +175,17 @@ def executar(args) -> None:
     arq_csv = dir_rep / "execucoes.csv"
     t0 = time.perf_counter()
 
-    part, rot, _, cont = dados(args)
+    part, rot, amostra, cont = dados(args)
     lab = lab2_treino(args, part, rot)
+    rot_ref = None
+    if args.referencia is not None:
+        rot_ref, _ = rotulos_particionados(part, amostra, consolidados_referencia(args))
+        conj_ref = {s: rot_ref[rot_ref["split"] == s] for s in SPLITS}
     p_ruim = ler_exportacao(args.exportacao)["p_ruim"]
     sint = qualidade.conjunto_sintetico(part, p_ruim, cfg.n_fontes_sinteticas,
                                         cfg.semente_sintetico, cache=args.artefatos / "m7")
-    chave, comp = chave_desenho(cfg, sint, rot, lab, device.type)
+    chave, comp = chave_desenho(cfg, sint, rot, lab, device.type, rot_ref,
+                                args.chave_referencia if rot_ref is not None else None)
     ant = curva.ler_execucoes(arq_csv, chave)
     feitas = {(v, int(n), int(d), int(s), bool(r)) for v, n, d, s, r in
               ant[CHAVE_LINHA].itertuples(index=False)} if len(ant) else set()
@@ -156,19 +213,30 @@ def executar(args) -> None:
                         "legivel": lab["legivel"].map(
                             lambda v: "sem alvo" if pd.isna(v) else str(int(v)))
                         .value_counts().to_dict()},
-        "rodada_v1": json.loads((args.artefatos / "qualidade@v1.json").read_text())["rodada"]})
+        "rodada_v1": json.loads((args.artefatos / "qualidade@v1.json").read_text())["rodada"],
+        "referencia_particao": None if rot_ref is None else {
+            s: {"fotos": len(d), "principal": int((d["conjunto"] == "principal").sum())}
+            for s, d in conj_ref.items()}})
 
     fazer = plano(args.etapas, list(cfg.sementes), len(conj["treino"]), len(lab), args.fracoes,
-                  args.sorteios, feitas)
+                  args.sorteios, feitas, len(conj_ref["treino"]) if rot_ref is not None else None)
     print(f"{len(fazer)} execucoes a fazer ({len(feitas)} ja no csv); preparo "
           f"{time.perf_counter() - t0:.0f} s", flush=True)
-    ck = {}
+    ck, ref = {}, None
     for variante, n, sorteio, seed, rep in fazer:
         if seed not in ck:
             ck[seed] = curva.estagio1_reaproveitado(seed, cfg, sint, device, args.artefatos / "curva")
             print(f"estagio 1 semente {seed}: chave {ck[seed]['chave']}", flush=True)
         t = time.perf_counter()
-        if variante == "v2+lab2":
+        img_va, a_va, y_va = imgs["validacao"], alvos["validacao"], y_rep_va
+        if variante == VARIANTE_REF:
+            if ref is None:
+                ref = {s: qualidade.carregar_lote(list(d["caminho"])) for s, d in conj_ref.items()}
+            # treino E parada nos conjuntos da rodada de referencia: o mesmo modelo de la
+            img_tr, rot_tr = ref["treino"], conj_ref["treino"]
+            img_va, a_va = ref["validacao"], q2.alvos_v2(conj_ref["validacao"])
+            y_va = q2.y_reprovar(conj_ref["validacao"])
+        elif variante == "v2+lab2":
             img_tr = torch.cat([imgs["treino"], img_lab])
             rot_tr = pd.concat([conj["treino"][["cena", "legivel", "motivo"]],
                                 lab[["cena", "legivel", "motivo"]]])
@@ -178,8 +246,11 @@ def executar(args) -> None:
         m, g, hist = curva.restaurar(ck[seed], device)
         q2.adaptar_cabecas(m)
         m, hist = q2.estagio2_v2(m, g, hist, cfg, sint, img_tr, q2.alvos_v2(rot_tr),
-                                 imgs["validacao"], alvos["validacao"], y_rep_va, device)
+                                 img_va, a_va, y_va, device)
         lg = {s: qualidade.prever(m, imgs[s], device) for s in ("validacao", "teste")}
+        dif_ref = np.nan
+        if variante == VARIANTE_REF:
+            dif_ref = conferir_referencia(args, m, ref, n, seed, device)
         dur = time.perf_counter() - t
         nome = nome_execucao(variante, n, sorteio, seed, rep)
         np.savez(dir_art / f"logits_{chave}_{nome}.npz",
@@ -200,6 +271,8 @@ def executar(args) -> None:
             "teste_auroc_legivel_sem_peso": round(float(roc_auc_score(
                 alvos["teste"]["legivel"][ok].astype(int), sc["p_legivel"][ok])), 5),
             "segundos_estagio2": round(dur, 1),
+            # so na referencia: diferenca maxima para os logits gravados na rodada original
+            "max_dif_logits_referencia": dif_ref,
         }
         curva.anexar_linha(arq_csv, linha)
         qualidade.salvar_json(dir_art / f"hist_{chave}_{nome}.json", hist)
@@ -222,8 +295,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--rotulos-lab2", type=Path, default=Path("../lab-02/rotulos/rotulos.csv"))
     ap.add_argument("--saida", type=Path, default=Path("reports/qualidade_v2"))
     ap.add_argument("--artefatos", type=Path, default=Path("artifacts"))
-    ap.add_argument("--etapas", nargs="+", default=["principal", "lab2", "curva"],
-                    choices=["principal", "lab2", "curva"])
+    ap.add_argument("--etapas", nargs="+", default=["principal", "lab2", "curva", "referencia"],
+                    choices=["principal", "lab2", "curva", "referencia"])
+    ap.add_argument("--referencia", type=Path, default=None,
+                    help=f"consolidado do principal da rodada de referencia (padrao: "
+                         f"<rotulador-v2>/{REFERENCIA}, se existir)")
+    ap.add_argument("--chave-referencia", default=CHAVE_REFERENCIA,
+                    help="chave do desenho da rodada de referencia (para conferir os logits)")
     ap.add_argument("--sementes", type=int, nargs="+", default=list(qualidade.Config.sementes))
     ap.add_argument("--fracoes", type=float, nargs="+", default=[0.25, 0.5, 0.75])
     ap.add_argument("--sorteios", type=int, default=3)
@@ -231,6 +309,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="threads de CPU do torch (o treino roda no MPS; a CPU e dividida)")
     args = ap.parse_args(argv)
     args.rotulador_v2 = args.rotulador_v2 or args.base / "_rotulador_v2"
+    if args.referencia is None and (args.rotulador_v2 / REFERENCIA).exists():
+        args.referencia = args.rotulador_v2 / REFERENCIA
     executar(args)
     return 0
 

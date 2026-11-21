@@ -1,4 +1,5 @@
-"""Relatorio do qualidade@v2: metricas de produto no teste, comparacoes e curva de aprendizado.
+"""Relatorio do qualidade@v2: metricas de produto no teste, comparacoes, antes e depois da
+rodada de referencia (500 fotos do principal) e curva de aprendizado.
 
     uv run python -m mlinsp.relatorio_qualidade_v2 --base "../Base cliente" \
         --exportacao artifacts/heuristicas_exportacao.csv
@@ -9,7 +10,8 @@ metricas_teste.csv, curva.csv, curva_aprendizado.png e precisao_cobertura.png.
 
 Regras:
 - Tudo o que e escolhido (limiar de cada fila, semente para a matriz) sai da VALIDACAO (22/05);
-  o teste (03/07) so recebe. Limiar por modelo e por semente, com a mesma regra para todos.
+  o teste (03/07) so recebe. Limiar por modelo e por semente, com a mesma regra e a MESMA
+  validacao (a atual) para todos, inclusive o modelo da referencia (que parou na validacao dela).
 - Metricas ponderadas pelo peso amostral (N/n da celula lote x categoria): estimam o pool, nao
   a amostra, que reforcou sem_display e eletromecanico. As versoes sem peso ficam no json.
 - IC 95% por bootstrap de fotos do teste, estratificado pela celula do peso (2000 reamostras);
@@ -41,13 +43,15 @@ N_BOOT = 2000
 SEMENTE_BOOT = 20261107
 ALVO_PRECISAO = 0.95
 COBERTURAS = np.round(np.arange(0.05, 1.0001, 0.05), 2)
-MODELOS = ("v2", "v2+lab2", "v1", "v1_politica", "heuristica")
-NOME = {"v2": "qualidade@v2", "v2+lab2": "v2 + Lab 2", "v1": "qualidade@v1 (rota composta)",
-        "v1_politica": "qualidade@v1 (score de política)", "heuristica": "heurística@v1"}
+REF = "v2_ref"  # = treino_qualidade_v2.VARIANTE_REF
+MODELOS = ("v2", REF, "v2+lab2", "v1", "v1_politica", "heuristica")
+NOME = {"v2": "qualidade@v2", REF: "qualidade@v2 com 500", "v2+lab2": "v2 + Lab 2",
+        "v1": "qualidade@v1 (rota composta)", "v1_politica": "qualidade@v1 (score de política)",
+        "heuristica": "heurística@v1"}
 # Pares (a, b) com diferenca pareada a - b. A comparacao principal com o v1 usa a rota composta
 # (a mesma formula da v2 sobre as saidas do v1); o score de politica (p_ilegivel) e secundario.
-DIFERENCAS = (("v2", "v1"), ("v2", "v1_politica"), ("v2", "heuristica"), ("v2+lab2", "v2"),
-              ("v2+lab2", "v1"), ("v2+lab2", "v1_politica"))
+DIFERENCAS = (("v2", "v1"), ("v2", "v1_politica"), ("v2", "heuristica"), ("v2", REF),
+              (REF, "v1"), ("v2+lab2", "v2"), ("v2+lab2", "v1"), ("v2+lab2", "v1_politica"))
 OPERACOES = ("precisao95", "youden")
 
 
@@ -91,8 +95,11 @@ def carregar(args) -> dict:
                                                            "defeitos")} for s in rot}
     principal = ex[(ex["variante"] == "v2") & (ex["n"] == n_total) & ~ex["repeticao"]]
     lab2 = ex[(ex["variante"] == "v2+lab2") & ~ex["repeticao"]]
+    ref = ex[(ex["variante"] == REF) & ~ex["repeticao"]]
     for s in rot:
-        for mod, linhas in (("v2", principal), ("v2+lab2", lab2)):
+        for mod, linhas in (("v2", principal), ("v2+lab2", lab2), (REF, ref)):
+            if not len(linhas):
+                continue
             sc[s][mod] = [q2.scores_v2(runs[nome_execucao(x.variante, x.n, x.sorteio, x.semente,
                                                           False)][s])
                           for x in linhas.sort_values("semente").itertuples(index=False)]
@@ -109,9 +116,15 @@ def carregar(args) -> dict:
         b = runs[nome_execucao(x.variante, x.n, x.sorteio, x.semente, False)]
         reprod = {"semente": int(x.semente), "max_dif_logits": max(
             float(np.abs(a[s][k] - b[s][k]).max()) for s in a for k in a[s])}
+    referencia = None
+    if len(ref):
+        referencia = {"chave": desenho["referencia"]["chave"], "n_treino": int(ref["n"].iloc[0]),
+                      "sementes": sorted(map(int, ref["semente"])),
+                      "max_dif_logits": float(ref["max_dif_logits_referencia"].max()),
+                      "particao": desenho["referencia_particao"]}
     return {"desenho": desenho, "ex": ex, "rot": rot, "sc": sc, "runs": runs,
             "n_total": n_total, "contrato": contrato, "paridade_v1": paridade,
-            "reprodutibilidade": reprod, "principal": principal}
+            "reprodutibilidade": reprod, "principal": principal, "referencia": referencia}
 
 
 def _vetores(r: pd.DataFrame) -> dict:
@@ -193,7 +206,7 @@ def avaliar(d: dict) -> dict:
     # dispersao entre sementes (so v2): metrica por semente no teste inteiro
     sementes = {mod: [metricas({mod: [s]}, te, {mod: [li]}, tudo)[mod]
                       for s, li in zip(d["sc"]["teste"][mod], lim[mod])]
-                for mod in ("v2", "v2+lab2")}
+                for mod in ("v2", REF, "v2+lab2") if mod in d["sc"]["teste"]}
     # validacao (para a escolha da semente da matriz e para o relatorio)
     val = metricas(d["sc"]["validacao"], va, lim, np.arange(len(va["y"])))
     melhor = int(d["principal"].sort_values(["val_perda", "semente"]).iloc[0]["semente"])
@@ -225,83 +238,79 @@ def avaliar(d: dict) -> dict:
 
 # ---------------------------------------------------------------- curva
 
+ELETRO = q2.CENAS_V2.index("eletromecanico")
+METRICAS_CURVA = (("auroc_rota", "AUROC da rota"), ("auroc_legivel", "AUROC de legível"),
+                  ("recall_eletromecanico", "recall de eletromecânico (cena)"))
 
-def curva_aprendizado(d: dict, n_novo: int) -> dict:
-    """Metrica por execucao da curva (variante v2, todos os tamanhos), ajuste a - b n^-c nas
-    medias e projecao para n_novo, com IC por bootstrap (fotos do teste + execucoes)."""
+
+def _metricas_curva(s: dict, te: dict, i: np.ndarray) -> tuple[float, float, float]:
+    """(AUROC da rota, AUROC de legivel com display, recall ponderado de eletromecanico) nas
+    fotos `i` do teste."""
+    y, w, leg, cena = te["y"][i], te["w"][i], te["leg"][i], te["cena"][i]
+    di, el = ~np.isnan(leg), cena == ELETRO
+    rec = float("nan")
+    if el.any():
+        rec = float((w[el] * (s["p_cena"][i][el].argmax(1) == ELETRO)).sum() / w[el].sum())
+    return (q2.auroc_ponderado(y, s["p_reprovar"][i], w),
+            q2.auroc_ponderado(leg[di], s["p_legivel"][i][di], w[di]), rec)
+
+
+def curva_aprendizado(d: dict) -> dict:
+    """Metricas por execucao da curva (variante v2, todos os tamanhos) no teste e a variacao
+    MEDIDA entre tamanhos: o ultimo degrau e do menor ao maior, com IC por bootstrap das fotos
+    do teste (estratificado) e das execucoes de cada tamanho. Nada e extrapolado alem do maior
+    tamanho medido."""
     te = _vetores(d["rot"]["teste"])
     ex = d["ex"][(d["ex"]["variante"] == "v2") & ~d["ex"]["repeticao"]].copy()
-    sc = {}
-    for x in ex.itertuples(index=False):
-        nome = nome_execucao(x.variante, x.n, x.sorteio, x.semente, False)
-        sc[nome] = q2.scores_v2(d["runs"][nome]["teste"])
     ex["nome"] = [nome_execucao(x.variante, x.n, x.sorteio, x.semente, False)
                   for x in ex.itertuples(index=False)]
-    disp = ~np.isnan(te["leg"])
-
-    def met(nome, i):
-        s = sc[nome]
-        di = disp[i]
-        return (q2.auroc_ponderado(te["y"][i], s["p_reprovar"][i], te["w"][i]),
-                q2.auroc_ponderado(te["leg"][i][di], s["p_legivel"][i][di], te["w"][i][di]))
-
+    sc = {nome: q2.scores_v2(d["runs"][nome]["teste"]) for nome in ex["nome"]}
     tudo = np.arange(len(te["y"]))
-    vals = np.array([met(n, tudo) for n in ex["nome"]])
-    ex["auroc_rota"], ex["auroc_legivel"] = vals[:, 0], vals[:, 1]
+    vals = np.array([_metricas_curva(sc[n], te, tudo) for n in ex["nome"]])
+    mets = [m for m, _ in METRICAS_CURVA]
+    for j, m in enumerate(mets):
+        ex[m] = vals[:, j]
+    ex["eletro_treino"] = [json.loads(t).get("eletromecanico", 0) for t in ex["n_cena"]]
     ns = sorted(ex["n"].unique())
     por_n = {n: list(ex.loc[ex["n"] == n, "nome"]) for n in ns}
-    tab = ex.groupby("n").agg(execucoes=("nome", "size"),
-                              auroc_rota_media=("auroc_rota", "mean"),
-                              auroc_rota_desvio=("auroc_rota", "std"),
-                              auroc_legivel_media=("auroc_legivel", "mean"),
-                              auroc_legivel_desvio=("auroc_legivel", "std"))
-    pts = np.array([d["n_total"], n_novo], float)
-    nsf = np.array(ns, float)
+    agg = {"execucoes": ("nome", "size"), "eletro_treino": ("eletro_treino", "mean")}
+    for m in mets:
+        agg[f"{m}_media"], agg[f"{m}_desvio"] = (m, "mean"), (m, "std")
+    tab = ex.groupby("n").agg(**agg)
     rng = np.random.default_rng(SEMENTE_BOOT)
-    mets = ("auroc_rota", "auroc_legivel")
-    ep = {m: np.maximum((tab[f"{m}_desvio"].fillna(0) / np.sqrt(tab["execucoes"])).to_numpy(),
-                        3e-3) for m in mets}
-    boot = {m: {"pot": [], "log": [], "degrau": []} for m in mets}
+    boot = {m: {"degrau": [], "faixa": []} for m in mets}
     for i in q2.reamostras_estratificadas(te["estrato"], N_BOOT, SEMENTE_BOOT + 1):
         if te["y"][i].min() == te["y"][i].max():
             continue
         escolha = {n: [por_n[n][k] for k in rng.integers(0, len(por_n[n]), len(por_n[n]))]
                    for n in ns}
-        cache = {nome: met(nome, i) for nome in {x for v in escolha.values() for x in v}}
+        cache = {nome: _metricas_curva(sc[nome], te, i)
+                 for nome in {x for v in escolha.values() for x in v}}
         for j, m in enumerate(mets):
-            medias = np.array([np.mean([cache[x][j] for x in escolha[n]]) for n in ns])
-            fb = curva.prever(curva.perfil(nsf, medias, ep[m]), pts)
-            boot[m]["pot"].append(fb[1] - fb[0])
-            boot[m]["log"].append(curva.ajuste_log(nsf, medias, ep[m])[1] * np.log(pts[1] / pts[0]))
+            medias = [np.mean([cache[x][j] for x in escolha[n]]) for n in ns]
             boot[m]["degrau"].append(medias[-1] - medias[-2])
-    res = {}
+            boot[m]["faixa"].append(medias[-1] - medias[0])
+    var = {}
     for m in mets:
         media = tab[f"{m}_media"].to_numpy()
-        aj = curva.perfil(nsf, media, ep[m])
-        f = curva.prever(aj, pts)
-        lg = curva.ajuste_log(nsf, media, ep[m])
-        f_log = np.minimum(lg[0] + lg[1] * np.log(pts), 1.0)
-        res[m] = {
-            "potencia": {"a": aj["a"], "b": aj["b"], "c": aj["c"],
-                         "nivel_atual": float(f[0]), "nivel_novo": float(f[1]),
-                         "ganho": float(f[1] - f[0]), "ganho_ic95": q2.ic95(boot[m]["pot"]),
-                         "c_perfil": [float(aj["perfil"][:, 0].min()),
-                                      float(aj["perfil"][:, 0].max())]},
-            "log": {"b_por_ln": float(lg[1]), "ganho": float(f_log[1] - f_log[0]),
-                    "ganho_ic95": q2.ic95(boot[m]["log"])},
-            "ultimo_degrau": {"de": int(ns[-2]), "para": int(ns[-1]),
-                              "delta": float(media[-1] - media[-2]),
-                              "ic95": q2.ic95(boot[m]["degrau"])},
-        }
-    return {"tabela": tab, "execucoes": ex, "projecao": res, "n_novo": int(n_novo)}
+        var[m] = {"degrau": {"de": int(ns[-2]), "para": int(ns[-1]),
+                             "delta": float(media[-1] - media[-2]),
+                             "ic95": q2.ic95(boot[m]["degrau"])},
+                  "faixa": {"de": int(ns[0]), "para": int(ns[-1]),
+                            "delta": float(media[-1] - media[0]),
+                            "ic95": q2.ic95(boot[m]["faixa"])}}
+    return {"tabela": tab, "execucoes": ex, "variacao": var}
 
 
 # ---------------------------------------------------------------- contagens
 
+RARAS = ("eletromecanico", "display_apagado", "outro")
+
 
 def contagens(args, d: dict) -> dict:
-    """Contagens por particao e classe, o que as 500 fotos seguintes (ordem 501-1000 do
-    principal) acrescentam por particao, e a projecao de exemplos por classe no treino."""
+    """Contagens por particao e classe e, por categoria do sorteio (o que o qualidade@v1
+    previu para a foto), quantas das fotos rotuladas sairam de cada classe rara: e o
+    rendimento medido de rotular mais fotos de cada categoria."""
     part = qualidade.base_particionada(args.base)
     v2 = q2.ler_rotulos_v2([args.rotulador_v2 / c for c in CONSOLIDADOS])
     v2 = v2.drop(columns="lote").join(part[["split"]])
@@ -313,19 +322,16 @@ def contagens(args, d: dict) -> dict:
         columns=["treino", "validacao", "teste"])
     motivo = pd.crosstab(v2["motivo"].replace("", "(sem motivo)"), v2["split"]).reindex(
         columns=["treino", "validacao", "teste"], fill_value=0)
-    amostra["ordem"] = amostra["ordem"].astype(int)
-    prox = amostra[(amostra["conjunto"] == "principal") & (amostra["ordem"] > 500)
-                   & ~amostra.index.isin(v2.index)].join(part[["split"]])
-    prox_split = prox["split"].value_counts().reindex(["treino", "validacao", "teste"]).fillna(0)
-    # taxa de cada classe/motivo por categoria nas fotos do principal ja rotuladas (mesmo
-    # desenho de sorteio das proximas), aplicada a categoria das proximas fotos de treino
-    ja = v2[v2["conjunto"] == "principal"] if "conjunto" in v2 else v2
-    prox_tr = prox[prox["split"] == "treino"]["categoria"].value_counts()
-    esperado = {}
-    for col in ("classe", "motivo"):
-        taxa = pd.crosstab(ja["categoria"], ja[col], normalize="index")
-        esp = (taxa.mul(prox_tr.reindex(taxa.index).fillna(0), axis=0)).sum()
-        esperado[col] = esp.round(1).to_dict()
+    raras = pd.DataFrame({
+        "rotuladas": v2.groupby("categoria").size(),
+        "eletromecanico": v2["cena"].eq("eletromecanico").groupby(v2["categoria"]).sum(),
+        "display_apagado": v2["motivo"].eq("display_apagado").groupby(v2["categoria"]).sum(),
+        "outro": v2["motivo"].eq("outro").groupby(v2["categoria"]).sum(),
+    }).astype(int)
+    pool = (amostra.drop_duplicates(["lote", "categoria"])
+            .assign(n=lambda a: a["n_categoria_pool"].astype(int))
+            .groupby("categoria")["n"].sum())
+    raras["pool"] = pool.reindex(raras.index).fillna(0).astype(int)
     # descricao dos conjuntos rotulados (colunas sem leitura)
     meta = pd.concat([pd.read_csv(args.rotulador_v2 / c, dtype=str, keep_default_na=False,
                                   usecols=["nome_arquivo", "conjunto", "n_rotuladores", "origem"])
@@ -338,16 +344,20 @@ def contagens(args, d: dict) -> dict:
                            "ordem": [int(ordem.min()), int(ordem.max())]}
     sem_motivo = int(((v2["cena"] != "sem_display") & (v2["legivel"] == 0)
                       & (v2["motivo"] == "")).sum())
-    return {"por_split": por_split, "motivo": motivo, "prox_split": prox_split.astype(int),
-            "conjuntos": conjuntos, "ilegivel_sem_motivo": sem_motivo,
-            "prox_treino_categoria": prox_tr.to_dict(), "esperado": esperado,
+    eletro_split = v2[v2["cena"] == "eletromecanico"]["split"].value_counts().reindex(
+        ["treino", "validacao", "teste"], fill_value=0)
+    return {"por_split": por_split, "motivo": motivo, "conjuntos": conjuntos,
+            "ilegivel_sem_motivo": sem_motivo, "raras_por_categoria": raras,
+            "eletro_por_split": eletro_split.astype(int),
             "treino_motivo": motivo["treino"].to_dict(), "treino_classe": por_split["treino"]}
 
 
 # ---------------------------------------------------------------- graficos
 
 
-def graficos(av: dict, cv: dict, dir_rep: Path) -> None:
+def graficos(av: dict, cv: dict, dir_rep: Path, ref_pontos: dict | None = None) -> None:
+    """`ref_pontos`: {metrica: (n, [valor por semente])} do modelo da referencia, marcado a
+    parte na curva (o treino dele nao e subamostra do treino atual)."""
     fig, ax = plt.subplots(figsize=(6, 4))
     for mod, c in av["curvas"].items():
         ax.plot(COBERTURAS, c, "o-", ms=3, label=NOME[mod])
@@ -361,19 +371,17 @@ def graficos(av: dict, cv: dict, dir_rep: Path) -> None:
     fig.savefig(dir_rep / "precisao_cobertura.png", dpi=110)
     plt.close(fig)
 
-    fig, eixos = plt.subplots(1, 2, figsize=(10, 3.8))
+    fig, eixos = plt.subplots(1, len(METRICAS_CURVA), figsize=(14, 3.8))
     t, ex = cv["tabela"], cv["execucoes"]
-    grade = np.linspace(min(t.index), cv["n_novo"], 100)
-    for ax, met, tit in zip(eixos, ("auroc_rota", "auroc_legivel"),
-                            ("AUROC da rota (sugere reprovar)", "AUROC de legível (com display)")):
+    for ax, (met, tit) in zip(eixos, METRICAS_CURVA):
         ax.scatter(ex["n"], ex[met], s=8, alpha=0.4, color="C0")
-        ax.errorbar(t.index, t[f"{met}_media"], yerr=t[f"{met}_desvio"].fillna(0), fmt="o",
-                    color="C0", label="medido (média ± desvio)")
-        p = cv["projecao"][met]["potencia"]
-        ax.plot(grade, p["a"] - p["b"] * grade ** -p["c"], "--", color="C1",
-                label="a - b·n^-c (extrapolado após o último ponto)")
-        ax.axvline(cv["n_novo"], color="grey", ls=":", lw=1)
-        ax.set_title(tit, fontsize=9)
+        ax.errorbar(t.index, t[f"{met}_media"], yerr=t[f"{met}_desvio"].fillna(0), fmt="o-",
+                    color="C0", label="subamostras do treino atual (média ± desvio)")
+        if ref_pontos and met in ref_pontos:
+            n_ref, v = ref_pontos[met]
+            ax.errorbar([n_ref], [np.mean(v)], yerr=[np.std(v, ddof=1) if len(v) > 1 else 0],
+                        fmt="s", color="C3", label="modelo das 500 (07/11)")
+        ax.set_title(tit + " no teste", fontsize=9)
         ax.set_xlabel("fotos rotuladas no treino")
         ax.legend(fontsize=7)
     fig.tight_layout()
@@ -436,11 +444,6 @@ def _no_limite(av, mod, k) -> bool:
     return bool(min(abs(lo), abs(hi)) < LIMITE_ZERO)
 
 
-def _meia_largura(av, mod, k) -> float:
-    lo, hi = av["ic"][mod][k]
-    return (hi - lo) / 2
-
-
 METRICAS_SEPARA = (("auroc_rota", "AUROC da rota"), ("auroc_legivel", "AUROC de legível"),
                    ("precisao95_reprovar_recall", "recall da fila de reprovar (precisao95)"),
                    ("youden_reprovar_recall", "recall da fila de reprovar (youden)"),
@@ -481,7 +484,7 @@ def _onde_separa(av, d) -> str:
 
 
 def texto(d: dict, av: dict, cv: dict, ct: dict, tempos: dict) -> str:
-    n_tot, n_novo = d["n_total"], cv["n_novo"]
+    n_tot = d["n_total"]
     pr = av["ponto"]
     nt = len(d["rot"]["teste"])
     linhas = ["# qualidade@v2: modelo de qualidade com o esquema de rótulo v2.2", ""]
@@ -507,19 +510,21 @@ def texto(d: dict, av: dict, cv: dict, ct: dict, tempos: dict) -> str:
         "",
         "> **Onde o esquema v2 se separa do v1.** " + _onde_separa(av, d),
         "",
-        (f"> **As 500 fotos seguintes (ordem 501–1000)** levam o treino de {n_tot} para {n_novo} "
-         f"fotos ({ct['prox_split']['treino']} novas; as outras "
-         f"{ct['prox_split']['validacao']} e {ct['prox_split']['teste']} vão para validação e "
-         "teste). " + d["recomendacao"]),
-        "",
     ]
+    if REF in pr:
+        concl += [(f"> **500 → 1.000 fotos do principal** (treino de {d['referencia']['n_treino']} "
+                   f"para {n_tot} fotos; modelos das duas rodadas nas mesmas {nt} fotos de teste, "
+                   f"diferença pareada). AUROC da rota {_vic(av, REF, 'auroc_rota')} → "
+                   f"{_vic(av, 'v2', 'auroc_rota')}. " + d["antes_depois"]), ""]
+    concl += ["> **O que a curva diz sobre rotulagem dirigida.** " + d["dirigida"], ""]
     linhas += concl
     linhas += [
         "Gerado por `ml/src/mlinsp/relatorio_qualidade_v2.py` a partir de `execucoes.csv`, "
         "`desenho.json` (desenho `" + d["desenho"]["chave"] + "`) e dos logits em "
         "`ml/artifacts/qualidade_v2/` (fora do git: um clone limpo não reproduz esta página sem "
         "retreinar). Reproduzir: `make qualidade-v2-consolidar`, `make qualidade-v2-treinar` e `make qualidade-v2-relatorio`. Números por modelo "
-        "em `metricas_teste.csv` e `resumo.json`; por execução da curva em `curva.csv`.",
+        "em `metricas_teste.csv` e `resumo.json`; por execução da curva em `curva.csv`. O "
+        "relatório da rodada das 500 (07/11) está no histórico do git (commit 4d84215).",
         "",
         "## 1. Desenho",
         "",
@@ -591,7 +596,7 @@ def texto(d: dict, av: dict, cv: dict, ct: dict, tempos: dict) -> str:
     # ---- metricas
     linhas += ["## 2. Rota de produto no teste (03/07)", "",
                (f"Prevalência ponderada de \"deveria reprovar\" no teste: "
-               f"{_p(av['prevalencia_reprovar'])}. v2 e v2 + Lab 2: média das 3 sementes "
+               f"{_p(av['prevalencia_reprovar'])}. v2, v2 com 500 e v2 + Lab 2: média das 3 sementes "
                "(limiar de cada semente escolhido na validação)."), "",
                ("| Modelo | AUROC rota | AUROC legível | Precisão reprovar | Recall reprovar | "
                "Precisão confirmar | Recall confirmar | Cobertura reprovar |"),
@@ -658,7 +663,7 @@ def texto(d: dict, av: dict, cv: dict, ct: dict, tempos: dict) -> str:
                ("| Modelo | Acurácia cena | Recall digital | Recall eletromecânico | "
                "Precisão eletromecânico | Recall sem_display | Motivo top-1 | Motivo top-2 |"),
                "| --- | --- | --- | --- | --- | --- | --- | --- |"]
-    for mod in ("v2", "v2+lab2", "v1", "v2-v1"):
+    for mod in ("v2", REF, "v2+lab2", "v1", "v2-v1"):
         if mod not in pr:
             continue
         nome = "qualidade@v2 − qualidade@v1 (diferença, em fração)" if mod == "v2-v1" else NOME[mod].split(" (")[0]
@@ -687,56 +692,56 @@ def texto(d: dict, av: dict, cv: dict, ct: dict, tempos: dict) -> str:
         r = av["matriz_cena_v1"].loc[i]
         linhas.append(f"| {c} | {r[0]} | {r[1]} | {r[2]} |")
 
+    # ---- 500 -> 1000
+    if REF in pr:
+        linhas += ["", "## 4. 500 → 1.000 fotos do principal (pareado no teste atual)", "",
+                   _texto_referencia(d), "",
+                   ("| Métrica | v2 com 500 | v2 com 1.000 | 1.000 − 500 (pareada) | "
+                    "qualidade@v1 (rota composta) |"), "| --- | --- | --- | --- | --- |"]
+        for k, nome in COMPARA_500:
+            if k not in pr[REF] or k not in pr["v2"]:
+                continue
+            pct = not k.startswith("auroc")
+            linhas.append(f"| {nome} | {_vic(av, REF, k, pct=pct)} | {_vic(av, 'v2', k, pct=pct)} "
+                          f"| {_comparacao(av, 'v2', REF, k)} | "
+                          + (_vic(av, "v1", k, pct=pct) if k in pr["v1"] else "—") + " |")
+        linhas += ["", ("Diferenças em fração (0,100 = 10 pp). A leitura (onde o ganho é ou "
+                        "não detectável) está na conclusão, no topo.")]
     # ---- curva
     t = cv["tabela"]
-    linhas += ["", "## 4. Curva de aprendizado (dados v2)", "",
+    linhas += ["", f"## {5 if REF in pr else 4}. Curva de aprendizado (dados v2)", "",
                _texto_curva(cv, n_tot), "",
-               "| Fotos no treino | Execuções | AUROC rota | AUROC legível |",
-               "| --- | --- | --- | --- |"]
+               ("| Fotos no treino | Execuções | Eletromecânicos no treino (média) | AUROC rota | "
+                "AUROC legível | Recall eletromecânico |"),
+               "| --- | --- | --- | --- | --- | --- |"]
     for n, r in t.iterrows():
-        linhas.append(f"| {n} | {int(r['execucoes'])} | {_f(r['auroc_rota_media'])} ± "
-                      f"{_f(r['auroc_rota_desvio'])} | {_f(r['auroc_legivel_media'])} ± "
-                      f"{_f(r['auroc_legivel_desvio'])} |")
+        linhas.append(f"| {n} | {int(r['execucoes'])} | {_f(r['eletro_treino'], 0)} | "
+                      + " | ".join(f"{_f(r[f'{m}_media'])} ± {_f(r[f'{m}_desvio'])}"
+                                   for m, _ in METRICAS_CURVA) + " |")
     linhas += ["", "![curva](curva_aprendizado.png)", "",
-               (f"**Projeção para {n_novo} fotos de treino** (extrapolação de "
-               f"{_f(np.log2(n_novo / n_tot), 2)} dobra além do último ponto; ajuste "
-               "a − b·n^(−c) nas médias com pesos 1/EP², c em grade; IC por bootstrap das fotos "
-               "do teste e das execuções de cada tamanho, que trata como fixos o pool de treino e "
-               "o estágio 1, por isso é otimista):"), "",
-               "| Métrica | Nível em " + str(n_tot) + " (ajuste) | Ganho a − b·n^(−c) | IC 95% | "
-               "c (perfil 95%) | Ganho log-linear | IC 95% |",
-               "| --- | --- | --- | --- | --- | --- | --- |"]
-    for met, nome in (("auroc_rota", "AUROC rota"), ("auroc_legivel", "AUROC legível")):
-        p, lg = cv["projecao"][met]["potencia"], cv["projecao"][met]["log"]
-        linhas.append(f"| {nome} | {_f(p['nivel_atual'])} | {_f(p['ganho'], 3, True)} | "
-                      f"{_f(p['ganho_ic95'][0], 3, True)} a {_f(p['ganho_ic95'][1], 3, True)} | "
-                      f"{_f(p['c'], 2)} ({_f(p['c_perfil'][0], 2)} a {_f(p['c_perfil'][1], 2)}) | "
-                      f"{_f(lg['ganho'], 3, True)} | {_f(lg['ganho_ic95'][0], 3, True)} a "
-                      f"{_f(lg['ganho_ic95'][1], 3, True)} |")
-    hw = av["ic"]["v2"]["auroc_rota"]
-    linhas += ["",
-               (f"**O teste também cresce:** com +{ct['prox_split']['teste']} fotos o teste vai de "
-               f"{len(d['rot']['teste'])} para {len(d['rot']['teste']) + ct['prox_split']['teste']}"
-               f"; a meia-largura do IC da AUROC da rota cairia de ~{_f((hw[1] - hw[0]) / 2)} "
-               f"para ~{_f((hw[1] - hw[0]) / 2 * np.sqrt(len(d['rot']['teste']) / (len(d['rot']['teste']) + ct['prox_split']['teste'])))}"
-               " (escala 1/√n)."), "",
-               "### Classes que continuam com pouco exemplo", "",
-               ("Exemplos de treino hoje e o esperado depois das 500 (taxa de cada classe por "
-               "categoria de sorteio no principal 1–500, aplicada à categoria das "
-               f"{ct['prox_split']['treino']} fotos novas de treino):"), "",
-               "| Classe / motivo | Treino hoje | + esperado | Treino depois |",
-               "| --- | --- | --- | --- |"]
-    for c, v in ct["treino_classe"].items():
-        e = ct["esperado"]["classe"].get(c, 0)
-        linhas.append(f"| {c} | {v} | {_f(e, 0)} | {_f(v + e, 0)} |")
-    for c, v in ct["treino_motivo"].items():
-        if c == "(sem motivo)":
-            continue
-        e = ct["esperado"]["motivo"].get(c, 0)
-        linhas.append(f"| motivo {c} | {v} | {_f(e, 0)} | {_f(v + e, 0)} |")
+               ("**Variação medida** (média das execuções de cada tamanho; IC 95% por bootstrap "
+                "das fotos do teste e das execuções de cada tamanho, que trata como fixos o pool "
+                "de treino e o estágio 1; nada é extrapolado além do maior tamanho):"), "",
+               "| Métrica | Do menor ao maior | IC 95% | Último degrau | IC 95% |",
+               "| --- | --- | --- | --- | --- |"]
+    for m, nome in METRICAS_CURVA:
+        f, g = cv["variacao"][m]["faixa"], cv["variacao"][m]["degrau"]
+        linhas.append(f"| {nome} | {f['de']} → {f['para']}: {_f(f['delta'], 3, True)} | "
+                      f"{_f(f['ic95'][0], 3, True)} a {_f(f['ic95'][1], 3, True)} | "
+                      f"{g['de']} → {g['para']}: {_f(g['delta'], 3, True)} | "
+                      f"{_f(g['ic95'][0], 3, True)} a {_f(g['ic95'][1], 3, True)} |")
+    rc = ct["raras_por_categoria"]
+    linhas += ["", "### Rotulagem dirigida: eletromecânico, display_apagado e outro", "",
+               ("A leitura está na conclusão, no topo. Rendimento medido por categoria do sorteio (a categoria é o que o qualidade@v1 "
+                "previu para a foto; piloto + principal, sem peso):"), "",
+               ("| Categoria do sorteio | Fotos no pool | Rotuladas | Eletromecânico | "
+                "display_apagado | outro |"), "| --- | --- | --- | --- | --- | --- |"]
+    for cat, r in rc.iterrows():
+        linhas.append(f"| {cat} | {r['pool']} | {r['rotuladas']} | " + " | ".join(
+            f"{r[c]} ({_p(r[c] / r['rotuladas'])})" for c in RARAS) + " |")
 
     # ---- limitacoes
-    linhas += ["", "## 5. Limitações", "",
+    linhas += ["", f"## {6 if REF in pr else 5}. Limitações", "",
                (f"- **Teste de um lote só (03/07), {len(d['rot']['teste'])} fotos**; métricas "
                "ponderadas dependem do peso de poucas fotos nas células pequenas (eletromecânico e "
                "sem_display pesam menos que o comum, porque foram reforçados)."),
@@ -754,9 +759,12 @@ def texto(d: dict, av: dict, cv: dict, ct: dict, tempos: dict) -> str:
                ("- **Pesos:** o peso usado é recalculado sobre as fotos rotuladas de cada "
                 "conjunto (N do pool / n rotuladas na célula lote × categoria); a coluna "
                 "`peso_unido` dos consolidados (piloto + principal de 1.000) não é usada."),
-               ("- **Projeção:** as duas formas (a − b·n^(−c) e log-linear) dão números "
-                "diferentes e estão lado a lado; nenhuma é medida. A log-linear não satura e tende "
-                "a superestimar."),
+               ("- **500 → 1.000:** a diferença pareada reamostra fotos do teste com as sementes "
+                "fixas (média das 3 em cada lado); não reamostra o pool de treino nem o estágio 1. "
+                "O modelo das 500 parou na validação dele (184 fotos), o das 1.000 na atual; os "
+                "limiares dos dois saem da validação atual. O treino das 1.000 contém o das 500, "
+                "então a comparação mede \"mais fotos do mesmo sorteio\", não outro desenho."
+                if REF in pr else None),
                ("- **v1 com dois scores de rota:** a comparação principal aplica ao v1 a mesma "
                 "fórmula da v2 (p(sem_display) do v1 = ocorrência + não medidor); o score que a "
                 "política do v1 usa em produção (p_ilegível) aparece como linha secundária."),
@@ -766,10 +774,12 @@ def texto(d: dict, av: dict, cv: dict, ct: dict, tempos: dict) -> str:
                "v2.2 chama de sem_display fotos de medidor longe/escuro que o Lab 2 chamaria de "
                "digital ilegível."),
                ("- **Curva:** mede \"mais fotos dos mesmos lotes de treino\", com o estágio 1 fixo; "
-               "o IC da projeção não reamostra o pool nem o estágio 1. A projeção é extrapolação."),
+               "o IC da variação não reamostra o pool nem o estágio 1. Nada é extrapolado além do "
+               "maior tamanho; o rendimento por categoria do sorteio é contagem sem peso, e o "
+               "efeito de rótulos dirigidos sobre as métricas não está medido."),
                ("- **Fora do escopo:** ONNX, backend e calibração de temperatura da v2 (os limiares "
                "são cortes em score, não probabilidades calibradas)."),
-               "", "## 6. Tempos", "",
+               "", f"## {7 if REF in pr else 6}. Tempos", "",
                (f"- Estágio 2 por execução ({d['desenho']['device'].upper()}; o tempo depende da "
                 "carga da máquina): "
                f"mediana {_f(tempos['mediana'], 0)} s, total {_f(tempos['total'] / 60, 0)} min em "
@@ -778,74 +788,132 @@ def texto(d: dict, av: dict, cv: dict, ct: dict, tempos: dict) -> str:
     return "\n".join(x for x in linhas if x is not None)
 
 
-# ---------------------------------------------------------------- main
+# ---------------------------------------------------------------- 500 -> 1000 e rotulagem dirigida
 
 
-def recomendacao(cv: dict, av: dict, ct: dict) -> str:
-    """O que os numeros dizem sobre rotular as proximas 500 (cada frase condicionada aos ICs)."""
-    P, L = cv["projecao"]["auroc_rota"], cv["projecao"]["auroc_legivel"]
+COMPARA_500 = (("auroc_rota", "AUROC da rota"), ("auroc_legivel", "AUROC de legível"),
+               ("precisao95_reprovar_recall", "recall da fila de reprovar (precisao95)"),
+               ("precisao95_reprovar_precisao", "precisão da fila de reprovar (precisao95)"),
+               ("youden_reprovar_recall", "recall da fila de reprovar (youden)"),
+               ("youden_reprovar_precisao", "precisão da fila de reprovar (youden)"),
+               ("cena_recall_digital", "recall de digital"),
+               ("cena_recall_eletromecanico", "recall de eletromecânico"),
+               ("cena_recall_sem_display", "recall de sem_display"),
+               ("motivo_top1", "motivo top-1"), ("motivo_top2", "motivo top-2"))
 
-    def proj(x, forma):
-        g, (lo, hi) = x[forma]["ganho"], x[forma]["ganho_ic95"]
-        return f"{_f(g, 3, True)} (IC {_f(lo, 3, True)} a {_f(hi, 3, True)})"
 
-    def exclui(x, forma):
-        lo, hi = x[forma]["ganho_ic95"]
-        return lo > 0 or hi < 0
+def _texto_referencia(d: dict) -> str:
+    r = d["referencia"]
+    pt = r["particao"]
+    return (f"O modelo das 500 é a rodada de 07/11 (desenho `{r['chave']}`): treino de "
+            f"{r['n_treino']} fotos e parada na validação daquela rodada "
+            f"({pt['validacao']['fotos']} fotos). Os pesos não tinham sido gravados, só os logits; "
+            f"ele foi treinado de novo com o mesmo protocolo (sementes "
+            f"{', '.join(map(str, r['sementes']))}, mesmo estágio 1, mesma ordem de fotos) e os "
+            "logits nas fotos de validação e teste daquela rodada batem com os gravados até "
+            f"{r['max_dif_logits']:.1e}. Os dois modelos são avaliados nas MESMAS "
+            f"{len(d['rot']['teste'])} fotos do teste atual (as {pt['teste']['fotos']} do teste "
+            "antigo estão entre elas), com limiares escolhidos pela mesma regra na MESMA "
+            "validação (a atual): a diferença 1.000 − 500 é pareada por foto e não mistura "
+            "o efeito do limiar escolhido com mais ou menos fotos de validação.")
 
-    todas = all(exclui(x, f) for x in (P, L) for f in ("potencia", "log"))
-    n_te, n_te_novo = av["n_teste"], len_teste_novo(ct, av)
-    escala = np.sqrt(n_te / n_te_novo)
-    ganhos = sorted((P["potencia"]["ganho"], P["log"]["ganho"]))
-    alvo = [(k, nome) for k, nome in METRICAS_SEPARA
-            if k.startswith(("motivo", "cena_recall_eletromecanico"))]
-    alvo = [(k, nome) for k, nome in alvo if k in av["ponto"].get("v2-v1", {})]
-    separa = [f"{nome} ({_vic(av, 'v2-v1', k, sinal=True)}, "
-              + ("v2 melhor" if av["ponto"]["v2-v1"][k] > 0 else "v2 pior") + ")"
-              for k, nome in alvo if _exclui_zero(av, "v2-v1", k)]
-    nao_separa = [f"{nome} ({_vic(av, 'v2-v1', k, sinal=True)})" for k, nome in alvo
-                  if not _exclui_zero(av, "v2-v1", k)]
-    partes = [
-        "Projeção da curva (extrapolação de "
-        f"{_f(np.log2(cv['n_novo'] / cv['tabela'].index.max()), 2)} dobra, não medida): AUROC da "
-        f"rota {proj(P, 'potencia')} na forma a − b·n^(−c) e {proj(P, 'log')} na log-linear; "
-        f"AUROC de legível {proj(L, 'potencia')} e {proj(L, 'log')}. "
-        + ("Os quatro ICs excluem zero, mas não reamostram o pool nem o estágio 1 (otimistas). "
-           if todas else "Nem todos os ICs excluem zero. ")
-        + f"Último degrau medido ({P['ultimo_degrau']['de']} → {P['ultimo_degrau']['para']}): "
-        f"rota {_f(P['ultimo_degrau']['delta'], 3, True)} (IC "
-        f"{_f(P['ultimo_degrau']['ic95'][0], 3, True)} a "
-        f"{_f(P['ultimo_degrau']['ic95'][1], 3, True)})."]
-    dl = "v2+lab2-v2"
-    if dl in av["ponto"]:
-        sinal = _exclui_zero(av, dl, "auroc_rota")
-        partes.append(
-            f" Medida direta de \"mais rótulo\": somar os {av['n_lab2']} rótulos do Lab 2 "
-            f"(mapeados) ao treino v2 deu, na AUROC da rota, "
-            f"{_comparacao(av, 'v2+lab2', 'v2', 'auroc_rota')}; no recall da fila de reprovar, "
-            f"{_comparacao(av, 'v2+lab2', 'v2', 'precisao95_reprovar_recall')}"
-            + ("; é evidência de que mais rótulo humano ajuda (não do Lab 2 em si)"
-               if sinal else "; inconclusivo")
-            + f". Contra o v1, v2 + Lab 2 fica em {_comparacao(av, 'v2+lab2', 'v1', 'auroc_rota')}"
-            + (" — nem com esses rótulos a rota se separa do v1." if not _exclui_zero(
-                av, "v2+lab2-v1", "auroc_rota") else "."))
-    partes.append(_leitura(av, ganhos, escala, n_te_novo, separa, nao_separa))
-    raras = [m for m in q2.MOTIVOS_FORA
-             if ct["treino_motivo"].get(m, 0) + ct["esperado"]["motivo"].get(m, 0) < 10]
-    eletro = ct["treino_classe"].filter(like="eletromecanico").sum()
-    eletro_esp = sum(v for k, v in ct["esperado"]["classe"].items() if "eletromecanico" in k)
-    partes.append(
-        " Classes que as 500 não resolvem: eletromecânico (recall de cena "
-        f"{_p(av['ponto']['v2']['cena_recall_eletromecanico'])}; o treino passa de "
-        f"{int(eletro)} para ~{_f(eletro + eletro_esp, 0)})"
-        + (f" e os motivos {', '.join(raras)} (< 10 exemplos de treino mesmo depois): pedem "
-           "sorteio dirigido, não mais fotos aleatórias." if raras else "."))
+
+def antes_depois(av: dict) -> str:
+    """Leitura de 1.000 - 500 a partir dos ICs pareados: onde o ganho e detectavel, onde nao."""
+    dif = f"v2-{REF}"
+    grupos = {"ganho": [], "perda": [], "empate": []}
+    for k, nome in COMPARA_500:
+        if k not in av["ponto"].get(dif, {}):
+            continue
+        txt = f"{nome} {_vic(av, dif, k, sinal=True)}"
+        if not _exclui_zero(av, dif, k):
+            grupos["empate"].append(txt)
+        else:
+            grupos["ganho" if av["ponto"][dif][k] > 0 else "perda"].append(txt)
+    partes = []
+    if grupos["ganho"]:
+        partes.append("Ganho detectável (IC pareado exclui zero): " + "; ".join(grupos["ganho"])
+                      + ".")
+    else:
+        partes.append("Nenhum ganho detectável: em nenhuma métrica o IC pareado de 1.000 − 500 "
+                      "exclui zero.")
+    if grupos["perda"]:
+        partes.append(" Piora detectável: " + "; ".join(grupos["perda"]) + ".")
+    if grupos["empate"]:
+        partes.append(" Sem diferença detectável (IC inclui zero): " + "; ".join(grupos["empate"])
+                      + ".")
+    partes.append(f" Contra o v1 (rota composta), AUROC da rota: com 500 "
+                  f"{_comparacao(av, REF, 'v1', 'auroc_rota')}; com 1.000 "
+                  f"{_comparacao(av, 'v2', 'v1', 'auroc_rota')}.")
     return "".join(partes)
 
 
-# Diferenca verdadeira = meia-largura do IC95 da ~50% de poder; (1,96 + 0,84) / 1,96 = 1,43
-# meias-larguras da ~80% (teste bilateral a 5%).
-FATOR_PODER_80 = (1.96 + 0.84) / 1.96
+def rotulagem_dirigida(cv: dict, av: dict, ct: dict) -> str:
+    """O que a curva e as contagens MEDIDAS dizem sobre rotular eletromecanico, display_apagado
+    e outro de proposito (cada frase condicionada a um IC ou a uma contagem)."""
+    var = cv["variacao"]
+
+    def faixa(m):
+        f = var[m]["faixa"]
+        return (f"{_f(f['delta'], 3, True)} de {f['de']} para {f['para']} fotos (IC "
+                f"{_f(f['ic95'][0], 3, True)} a {_f(f['ic95'][1], 3, True)})")
+
+    def degrau(m):
+        g = var[m]["degrau"]
+        return (f"{_f(g['delta'], 3, True)} no último degrau, {g['de']} → {g['para']} (IC "
+                f"{_f(g['ic95'][0], 3, True)} a {_f(g['ic95'][1], 3, True)})")
+
+    def sobe(m, parte):
+        return var[m][parte]["ic95"][0] > 0
+
+    rc = ct["raras_por_categoria"]
+    taxa = rc[list(RARAS)].div(rc["rotuladas"], axis=0)
+    t = cv["tabela"]
+    el_tr = int(ct["treino_classe"].filter(like="eletromecanico").sum())
+    el_te = int(ct["eletro_por_split"]["teste"])
+    partes = [
+        f"**Rota e legível:** AUROC da rota {faixa('auroc_rota')} e {degrau('auroc_rota')}; "
+        f"AUROC de legível {faixa('auroc_legivel')} e {degrau('auroc_legivel')}. "
+        + ("No último degrau a rota ainda sobe de forma detectável. " if sobe("auroc_rota",
+                                                                             "degrau")
+           else "No último degrau a rota não sobe de forma detectável (IC inclui zero ou é "
+                "negativo): mais fotos do mesmo sorteio não têm ganho de rota demonstrado na "
+                "faixa medida. "),
+        f"**Eletromecânico:** {el_tr} fotos no treino, {el_te} no teste; recall de cena no v2 "
+        f"{_vic(av, 'v2', 'cena_recall_eletromecanico', pct=True)}. Na curva (de "
+        f"{_f(t['eletro_treino'].iloc[0], 0)} para {_f(t['eletro_treino'].iloc[-1], 0)} "
+        f"eletromecânicos no treino, em média) o recall variou {faixa('recall_eletromecanico')}"
+        + ("; o recall subiu com o tamanho do treino (que trouxe junto mais eletromecânicos) "
+           "dentro da faixa medida. " if sobe("recall_eletromecanico", "faixa") else
+           "; a curva não mostra efeito detectável do tamanho do treino (e do número de "
+           "eletromecânicos que vem com ele) sobre o recall. "),
+    ]
+    if "eletromecanico" in taxa.index and "comum" in taxa.index:
+        partes.append(
+            f"No sorteio, a categoria \"eletromecanico\" (previsão do v1) rendeu "
+            f"{_p(taxa.loc['eletromecanico', 'eletromecanico'])} de eletromecânicos "
+            f"({rc.loc['eletromecanico', 'eletromecanico']} de "
+            f"{rc.loc['eletromecanico', 'rotuladas']}), contra "
+            f"{_p(taxa.loc['comum', 'eletromecanico'])} na \"comum\"; o pool tem "
+            f"{rc.loc['eletromecanico', 'pool']} fotos nessa categoria, "
+            f"{rc.loc['eletromecanico', 'rotuladas']} já rotuladas. Dirigir a rotulagem por ela "
+            "traz mais eletromecânicos por foto; se isso sobe o recall não está medido aqui. ")
+    for m in ("display_apagado", "outro"):
+        tot, tr = int(rc[m].sum()), int(ct["treino_motivo"].get(m, 0))
+        melhor = taxa[m].idxmax()
+        partes.append(
+            f"**{m}:** {tot} foto(s) em todos os rótulos ({tr} no treino), fora da cabeça de "
+            "motivo; a curva não mede nada sobre esta classe. "
+            + (f"A categoria de maior rendimento ({melhor}) deu {_p(taxa.loc[melhor, m])} "
+               f"({rc.loc[melhor, m]} de {rc.loc[melhor, 'rotuladas']}, ~1 a cada "
+               f"{round(1 / taxa.loc[melhor, m])} fotos rotuladas; taxa de poucas ocorrências, "
+               "incerta): nenhuma categoria do sorteio passa disso; juntar exemplos dela pede "
+               "outro critério de busca, que estes dados não testam. "
+               if tot else "Nenhuma ocorrência nos rótulos atuais. "))
+    return "".join(partes)
+
+
+# ---------------------------------------------------------------- main
 
 
 def _texto_particao() -> str:
@@ -867,55 +935,6 @@ def _texto_curva(cv: dict, n_tot: int) -> str:
             f"{sub['sorteio'].nunique()} sorteio(s) × {sub['semente'].nunique()} semente(s) nas "
             f"frações {fr}; 100% ({n_tot} fotos) = as execuções principais (sementes "
             f"{', '.join(map(str, sem))}). Validação e teste fixos. Métricas ponderadas no teste.")
-
-
-def _detectavel(g: float, hw: float) -> str:
-    if g >= FATOR_PODER_80 * hw:
-        return "provavelmente"
-    return "no limite" if g >= hw else "dificilmente"
-
-
-def _leitura(av, ganhos, escala, n_te_novo, separa, nao_separa) -> str:
-    """Compara o ganho projetado com as meias-larguras dos ICs PAREADOS (antes x depois no mesmo
-    teste e v2 x v1), escaladas por raiz(n_teste / n_teste_novo)."""
-    g_min, g_max = ganhos
-    txt = (f" **Leitura:** o ganho de rota projetado para as 500 vai de {_f(g_min, 3, True)} a "
-           f"{_f(g_max, 3, True)}. Antes e depois no mesmo teste é uma comparação pareada")
-    if "v2+lab2-v2" in av["ic"]:
-        hw = _meia_largura(av, "v2+lab2-v2", "auroc_rota")
-        hw_n = hw * escala
-        txt += (f": a meia-largura do IC pareado de um degrau de treino (v2 + Lab 2 − v2) é "
-                f"{_f(hw)} hoje e ~{_f(hw_n)} com {n_te_novo} fotos de teste. Um ganho igual à "
-                "meia-largura tem ~50% de chance de ser detectado e um de "
-                f"{_f(FATOR_PODER_80, 2)}× a meia-largura (~{_f(FATOR_PODER_80 * hw_n)}), ~80%: "
-                f"no topo da faixa ({_f(g_max, 3, True)}) o ganho {_detectavel(g_max, hw_n)} "
-                f"seria detectável; no piso ({_f(g_min, 3, True)}), {_detectavel(g_min, hw_n)}.")
-    else:
-        txt += "."
-    if "v2-v1" in av["ic"]:
-        hw1 = _meia_largura(av, "v2-v1", "auroc_rota")
-        hw1_n = hw1 * escala
-        base = av["ponto"]["v2-v1"]["auroc_rota"]
-        txt += (f" Contra o v1 o IC pareado é mais largo ({_f(hw1)} hoje, ~{_f(hw1_n)} com "
-                f"{n_te_novo}) e a diferença hoje é {_f(base, 3, True)}: mesmo no topo da faixa "
-                f"({_f(base + g_max, 3, True)}), demonstrar com as 500 que a rota supera o v1 "
-                + {"provavelmente": "é provável (~80% de chance ou mais).",
-                   "no limite": "fica no limite (~50% de chance): não dá para contar com isso.",
-                   "dificilmente": "é improvável (menos de ~50% de chance)."}[
-                    _detectavel(base + g_max, hw1_n)])
-    txt += (" O que as 500 compram com certeza é teste maior e mais exemplos de motivo e de "
-            "eletromecânico. "
-            + "Entre motivo top-1, motivo top-2 e recall de eletromecânico, "
-            + (f"o v2 se separa do v1 em: {'; '.join(separa)}. " if separa
-               else "o v2 não se separa do v1 em nenhuma. ")
-            + (f"Não se separa em: {'; '.join(nao_separa)}." if nao_separa else "")
-            + " (Todas as métricas, nos dois sentidos, estão em \"Onde o esquema v2 se separa "
-            "do v1\".)")
-    return txt
-
-
-def len_teste_novo(ct: dict, av: dict) -> int:
-    return int(av["n_teste"] + ct["prox_split"]["teste"])
 
 
 def referencia_motivo(ct: dict, te: dict) -> dict:
@@ -962,16 +981,21 @@ def main(argv: list[str] | None = None) -> int:
     d = carregar(args)
     ct = contagens(args, d)
     av = avaliar(d)
-    n_novo = d["n_total"] + int(ct["prox_split"]["treino"])
-    cv = curva_aprendizado(d, n_novo)
+    cv = curva_aprendizado(d)
     d.update(referencia_motivo(ct, _vetores(d["rot"]["teste"])))
-    av["n_teste"] = len(d["rot"]["teste"])
-    av["n_lab2"] = d["desenho"]["lab2_treino"]["fotos"]
-    d["recomendacao"] = recomendacao(cv, av, ct)
+    d["dirigida"] = rotulagem_dirigida(cv, av, ct)
+    d["antes_depois"] = antes_depois(av) if REF in av["ponto"] else ""
     ex = d["ex"]
     tempos = {"mediana": float(ex["segundos_estagio2"].median()),
               "total": float(ex["segundos_estagio2"].sum()), "execucoes": len(ex)}
-    graficos(av, cv, args.saida)
+    ref_pontos = None
+    if REF in av["sementes"]:
+        ref_pontos = {m: (d["referencia"]["n_treino"],
+                          [x.get(k, np.nan) for x in av["sementes"][REF]])
+                      for m, k in (("auroc_rota", "auroc_rota"),
+                                   ("auroc_legivel", "auroc_legivel"),
+                                   ("recall_eletromecanico", "cena_recall_eletromecanico"))}
+    graficos(av, cv, args.saida, ref_pontos)
     _plano(av).to_csv(args.saida / "metricas_teste.csv", index=False)
     cv["execucoes"].drop(columns="nome").to_csv(args.saida / "curva.csv", index=False)
     qualidade.salvar_json(args.saida / "resumo.json", {
@@ -984,15 +1008,16 @@ def main(argv: list[str] | None = None) -> int:
         "prevalencia_reprovar_teste": av["prevalencia_reprovar"],
         "precisao_por_cobertura": {"coberturas": COBERTURAS, **av["curvas"]},
         "curva": {"tabela": cv["tabela"].reset_index().to_dict("records"),
-                  "projecao": cv["projecao"], "n_novo": cv["n_novo"]},
+                  "variacao": cv["variacao"]},
         "contagens": {"por_split": ct["por_split"].to_dict(), "motivo": ct["motivo"].to_dict(),
-                      "proximas_500": ct["prox_split"].to_dict(),
-                      "esperado_treino": ct["esperado"]},
+                      "raras_por_categoria": ct["raras_por_categoria"].to_dict()},
         "paridade_v1": d["paridade_v1"], "reprodutibilidade": d["reprodutibilidade"],
+        "referencia": d["referencia"],
         "tempos": tempos,
     })
     (args.saida / "relatorio.md").write_text(texto(d, av, cv, ct, tempos), encoding="utf-8")
-    print(d["recomendacao"])
+    print(d["antes_depois"])
+    print(d["dirigida"])
     return 0
 
 

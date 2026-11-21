@@ -1,6 +1,6 @@
 {
- "chave": "b3a7e90242ba",
- "versao": 1,
+ "chave": "b9aecaf9856b",
+ "versao": 2,
  "config": {
   "n_fontes_sinteticas": 2500,
   "semente_sintetico": 20261016,
@@ -19,10 +19,14 @@
   "extra": {}
  },
  "sintetico": "d9517abe3161",
- "rotulos_v2": "3887d5fb5cee",
+ "rotulos_v2": "2b504e6b5ae4",
  "rotulos_lab2": "5ac4b50fbc4f",
  "semente_sorteio": 20261107,
  "device": "mps",
+ "referencia": {
+  "rotulos": "3887d5fb5cee",
+  "chave": "b3a7e90242ba"
+ },
  "sem_split_removidas": 0,
  "particao": {
   "treino": {
@@ -30,19 +34,19 @@
     "200526",
     "210526"
    ],
-   "fotos": 338
+   "fotos": 613
   },
   "validacao": {
    "lotes": [
     "220526"
    ],
-   "fotos": 184
+   "fotos": 295
   },
   "teste": {
    "lotes": [
     "030726"
    ],
-   "fotos": 178
+   "fotos": 292
   }
  },
  "lab2_treino": {
@@ -59,5 +63,19 @@
    "sem alvo": 5
   }
  },
- "rodada_v1": "20261016-213656"
+ "rodada_v1": "20261016-213656",
+ "referencia_particao": {
+  "treino": {
+   "fotos": 338,
+   "principal": 236
+  },
+  "validacao": {
+   "fotos": 184,
+   "principal": 135
+  },
+  "teste": {
+   "fotos": 178,
+   "principal": 129
+  }
+ }
 }

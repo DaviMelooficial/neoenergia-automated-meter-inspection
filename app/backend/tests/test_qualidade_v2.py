@@ -463,3 +463,18 @@ def test_validacao_legada_grava_p_reprovar_da_triagem(db_session, tmp_path):
     db_session.flush()
     assert (lei.status_atual, lei.fila_sugerida) == ("fila_humana", "confirmar_leitura")
     assert (lei.p_reprovar, lei.politica_sugestao) == (0.02, "politica@v1")
+
+
+def test_politica_ativa_em_cache_por_processo(modelo, monkeypatch):
+    """O contrato nao muda sem reiniciar: a API nao rele o json a cada request."""
+    from inspecao.inference import detector
+    from inspecao.monitoramento import sinais
+
+    s = Settings(detector_qualidade="onnx", modelo_qualidade_path=modelo)
+    monkeypatch.setattr("inspecao.config.get_settings", lambda: s)
+    leituras = []
+    original = detector.nome_do_detector
+    monkeypatch.setattr(detector, "nome_do_detector", lambda st: leituras.append(1) or original(st))
+    assert sinais.politica_ativa().versao == "politica@v3"
+    assert sinais.politica_ativa().versao == "politica@v3"
+    assert len(leituras) == 1

@@ -7,9 +7,9 @@ que estavam sugeridas (`revisoes_humanas.fila_sugerida`, `politica_sugestao`).
 Separacoes, para o numero nao se medir sozinho:
 - unitaria x lote: o numero principal e o da decisao UNITARIA. Aprovar em lote a fila
   `confirmar_leitura` concorda por construcao; o lote aparece a parte (`filas_lote`);
-- por politica: as sugestoes da v3 nao se misturam com as das politicas antigas (as
-  rejeicoes convertidas pela migracao e qualquer recalculo com v1/v2), em `por_politica`
-  ou com o filtro `politica`.
+- por politica: o topo (`decididas`/`filas`) e de UMA politica, a pedida ou, sem filtro, a
+  vigente (a do detector configurado). As outras (as rejeicoes convertidas pela migracao,
+  qualquer recalculo com v1/v2) so aparecem em `por_politica`, que traz todas.
 
 Por fila:
 - `concordancia`: em `sugere_reprovar`, a fracao reprovada; em `confirmar_leitura`, a
@@ -20,7 +20,8 @@ Por fila:
 - `motivo_top1_modelo` / `motivo_top2_modelo`: o mesmo, so com o vocabulario do modelo
   (reflexo, foco, obstrucao, distancia). Saem do denominador as reprovacoes por `outro` e
   `display_apagado` e as leituras com cena prevista `sem_display` (sem display, o motivo do
-  modelo e so informativo).
+  modelo e so informativo). So existe para politica com cabeca de motivo (`do_contrato`, a
+  v3): nas outras o motivo sugerido vem das classes de defeito e o campo fica nulo.
 O motivo e a cena sugeridos ficam na leitura e nao mudam depois da decisao (decisao humana
 nunca e reaberta). So decisoes de contas reais (`contas_teste`). Decisao sem fila gravada
 (anterior a solucao v2) fica de fora.
@@ -39,6 +40,7 @@ from inspecao.enums import (
     FilaSugerida,
     MotivoReprovacao,
 )
+from inspecao.inference import politica as politica_mod
 from inspecao.inference.politica import MOTIVOS_V2
 from inspecao.models import Leitura, RevisaoHumana
 
@@ -71,7 +73,12 @@ def _topk(linhas: Sequence, so_do_modelo: bool) -> tuple[int, int, int]:
     return n, top1, top2
 
 
-def _por_fila(linhas: Sequence) -> list[dict[str, Any]]:
+def _tem_cabeca_de_motivo(politica: str | None) -> bool:
+    registrada = politica_mod.POLITICAS.get(politica or "")
+    return registrada is not None and registrada.do_contrato
+
+
+def _por_fila(linhas: Sequence, do_modelo: bool) -> list[dict[str, Any]]:
     filas = []
     for fila in FilaSugerida:
         da_fila = [x for x in linhas if x.fila == fila.value]
@@ -79,7 +86,7 @@ def _por_fila(linhas: Sequence) -> list[dict[str, Any]]:
         lado = LADO_SUGERIDO.get(fila)
         concordam = sum(x.decisao == lado.value for x in da_fila) if lado else 0
         n, t1, t2 = _topk(da_fila, so_do_modelo=False)
-        nm, t1m, t2m = _topk(da_fila, so_do_modelo=True)
+        nm, t1m, t2m = _topk(da_fila, so_do_modelo=True) if do_modelo else (None, 0, 0)
         filas.append(
             {
                 "fila": fila,
@@ -92,25 +99,28 @@ def _por_fila(linhas: Sequence) -> list[dict[str, Any]]:
                 "motivo_top1": _fracao(t1, n),
                 "motivo_top2": _fracao(t2, n),
                 "reprovadas_com_motivo_do_modelo": nm,
-                "motivo_top1_modelo": _fracao(t1m, nm),
-                "motivo_top2_modelo": _fracao(t2m, nm),
+                "motivo_top1_modelo": _fracao(t1m, nm) if do_modelo else None,
+                "motivo_top2_modelo": _fracao(t2m, nm) if do_modelo else None,
             }
         )
     return filas
 
 
-def _blocos(linhas: Sequence) -> dict[str, Any]:
-    unitarias = [x for x in linhas if not x.em_lote]
-    em_lote = [x for x in linhas if x.em_lote]
+def _blocos(linhas: Sequence, politica: str | None) -> dict[str, Any]:
+    do_modelo = _tem_cabeca_de_motivo(politica)
+    unitarias = [x for x in linhas if not x.em_lote and x.politica == politica]
+    em_lote = [x for x in linhas if x.em_lote and x.politica == politica]
     return {
         "decididas": len(unitarias),
-        "filas": _por_fila(unitarias),
+        "filas": _por_fila(unitarias, do_modelo),
         "decididas_em_lote": len(em_lote),
-        "filas_lote": _por_fila(em_lote),
+        "filas_lote": _por_fila(em_lote, do_modelo),
     }
 
 
-def concordancia_por_fila(db: Session, politica: str | None = None) -> dict[str, Any]:
+def concordancia_por_fila(db: Session, politica: str) -> dict[str, Any]:
+    """Topo: so a `politica` (quem chama passa a pedida ou a vigente). `por_politica`:
+    todas, inclusive a do topo."""
     consulta = (
         select(
             RevisaoHumana.fila_sugerida.label("fila"),
@@ -124,11 +134,7 @@ def concordancia_por_fila(db: Session, politica: str | None = None) -> dict[str,
         .join(Leitura, Leitura.id == RevisaoHumana.leitura_id)
         .where(RevisaoHumana.fila_sugerida.is_not(None), usuario_real(RevisaoHumana.usuario_id))
     )
-    if politica is not None:
-        consulta = consulta.where(RevisaoHumana.politica_sugestao == politica)
     linhas = db.execute(consulta).all()
-    politicas = sorted({x.politica for x in linhas}, key=lambda p: (p is None, p or ""))
-    por_politica = [
-        {"politica": p} | _blocos([x for x in linhas if x.politica == p]) for p in politicas
-    ]
-    return {"politica": politica, "por_politica": por_politica} | _blocos(linhas)
+    politicas = sorted({x.politica for x in linhas}, key=politica_mod.ordem_da_versao)
+    por_politica = [{"politica": p} | _blocos(linhas, p) for p in politicas]
+    return {"politica": politica, "por_politica": por_politica} | _blocos(linhas, politica)

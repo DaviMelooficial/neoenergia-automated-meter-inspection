@@ -235,7 +235,9 @@ export interface paths {
         /**
          * Resumo
          * @description Contagem da fila humana por fila sugerida: `total` pendente e `livres` para este
-         *     usuario (sem reserva ativa de outro). As 4 filas vem sempre, mesmo vazias.
+         *     usuario (sem reserva ativa de outro). As 4 filas vem sempre, mesmo vazias; cada uma
+         *     com a contagem por motivo top-1 sugerido (`motivos`, so os presentes). Traz tambem a
+         *     politica vigente (a do detector configurado).
          */
         get: operations["resumo_fila_humana_resumo_get"];
         put?: never;
@@ -339,7 +341,11 @@ export interface paths {
          *     (o proprio analista ja decidiu o item: reenvio); `indisponivel` (texto constante da
          *     unitaria, para decidida por outro, reservada por outro ou fora da fila). Com
          *     `chave_idempotencia`, o item que este analista ja decidiu com a mesma chave volta
-         *     `ok=true` com a revisao gravada.
+         *     `ok=true` com a revisao gravada, se a decisao e o motivo forem os mesmos; senao,
+         *     `chave_com_outra_decisao`. Reenvio CONCORRENTE com a mesma chave: a segunda requisicao
+         *     nao ve as revisoes da primeira antes do commit dela; espera o lock da leitura e responde
+         *     `ja_decidida_por_voce` para esses itens. Nunca ha dupla decisao (o lock da leitura e a
+         *     checagem de status garantem).
          */
         post: operations["decidir_em_lote_fila_humana_decisao_lote_post"];
         delete?: never;
@@ -557,7 +563,9 @@ export interface paths {
          * Concordancia Sugestao
          * @description Por fila sugerida: decisoes do analista, concordancia com o lado sugerido e acerto
          *     do motivo sugerido (top-1 e top-2, amplo e no vocabulario do modelo). Unitarias no
-         *     principal, lote a parte, e por politica. Definicao em `monitoramento.sugestao`.
+         *     principal, lote a parte, e por politica. O topo e de uma politica so: a pedida ou, sem
+         *     `politica`, a vigente (detector configurado; sem ele, 503). Definicao em
+         *     `monitoramento.sugestao`.
          */
         get: operations["concordancia_sugestao_metricas_sugestao_get"];
         put?: never;
@@ -908,7 +916,7 @@ export interface components {
             motivo_top2: number | null;
             /**
              * Reprovadas Com Motivo Do Modelo
-             * @description reprovadas por reflexo, foco, obstrucao ou distancia, com motivo sugerido e cena prevista diferente de sem_display: o denominador do top-k do modelo
+             * @description reprovadas por reflexo, foco, obstrucao ou distancia, com motivo sugerido e cena prevista diferente de sem_display: o denominador do top-k do modelo. Nulo (e os top-k do modelo tambem) em politica sem cabeca de motivo (so a v3 tem)
              */
             reprovadas_com_motivo_do_modelo?: number | null;
             /** Motivo Top1 Modelo */
@@ -965,16 +973,20 @@ export interface components {
         };
         /**
          * ConcordanciaSugestaoOut
-         * @description `decididas`/`filas`: so decisoes UNITARIAS (o numero principal; aprovar em lote a fila
-         *     `confirmar_leitura` concorda por construcao). Lote a parte em `filas_lote`. Com
-         *     `politica`, tudo restrito a ela; sem, `por_politica` separa as politicas.
+         * @description `decididas`/`filas`: so decisoes UNITARIAS (o numero principal; decidir em lote
+         *     concorda com a sugestao por construcao) e de UMA politica, a de `politica` (a pedida ou,
+         *     sem filtro, a vigente). Lote a parte em `filas_lote`. `por_politica` traz todas as
+         *     politicas, cada uma com os seus blocos.
          */
         ConcordanciaSugestaoOut: {
             /** Decididas */
             decididas: number;
             /** Filas */
             filas: components["schemas"]["ConcordanciaFilaOut"][];
-            /** Politica */
+            /**
+             * Politica
+             * @description a politica que o topo representa: a pedida em `politica` ou a vigente
+             */
             politica?: string | null;
             /** Decididas Em Lote */
             decididas_em_lote?: number | null;
@@ -1119,7 +1131,7 @@ export interface components {
              * Recusa
              * @description codigo da recusa
              */
-            recusa?: ("nao_encontrada" | "indisponivel" | "fila_mudou" | "ja_decidida_por_voce") | null;
+            recusa?: ("nao_encontrada" | "indisponivel" | "fila_mudou" | "ja_decidida_por_voce" | "chave_com_outra_decisao") | null;
         };
         /** DecisaoLoteOut */
         DecisaoLoteOut: {
@@ -1647,6 +1659,13 @@ export interface components {
             /** Ate */
             ate: string | null;
         };
+        /** PoliticaVigenteOut */
+        PoliticaVigenteOut: {
+            /** Versao */
+            versao: string;
+            /** Rodada */
+            rodada?: string | null;
+        };
         /** ProdutividadeOut */
         ProdutividadeOut: {
             /** Usuario Id */
@@ -1761,6 +1780,8 @@ export interface components {
             livres: number;
             /** Filas */
             filas: components["schemas"]["ResumoFilaOut"][];
+            /** @description politica do detector configurado (a que sugere agora); nula se a API nao consegue resolve-la */
+            politica_vigente?: components["schemas"]["PoliticaVigenteOut"] | null;
         };
         /**
          * ResumoFilaOut
@@ -1774,6 +1795,22 @@ export interface components {
              * Livres
              * @description sem reserva ativa de outro analista
              */
+            livres: number;
+            /**
+             * Motivos
+             * @description contagem por motivo top-1 sugerido, so os motivos presentes na fila
+             */
+            motivos?: components["schemas"]["ResumoMotivoOut"][] | null;
+        };
+        /**
+         * ResumoMotivoOut
+         * @description Leituras da fila cujo motivo sugerido mais provavel (top-1) e `motivo`.
+         */
+        ResumoMotivoOut: {
+            motivo: components["schemas"]["MotivoAnalista"];
+            /** Total */
+            total: number;
+            /** Livres */
             livres: number;
         };
         /** RevisaoOut */
@@ -2325,7 +2362,7 @@ export interface operations {
                 /** @description so sugestoes desta politica (ex.: politica@v3) */
                 politica?: string | null;
                 /** @description so leituras cujo motivo sugerido mais provavel (top-1) e este */
-                motivo?: ("reflexo" | "foco" | "obstrucao" | "distancia") | null;
+                motivo?: components["schemas"]["MotivoAnalista"] | null;
                 /** @description so leituras sem fila sugerida (dado anterior a solucao v2) */
                 sem_sugestao?: boolean;
                 ordenar?: "antigas" | "recentes";
@@ -2400,7 +2437,7 @@ export interface operations {
                 /** @description so sugestoes desta politica (ex.: politica@v3) */
                 politica?: string | null;
                 /** @description so leituras cujo motivo sugerido mais provavel (top-1) e este */
-                motivo?: ("reflexo" | "foco" | "obstrucao" | "distancia") | null;
+                motivo?: components["schemas"]["MotivoAnalista"] | null;
                 /** @description so leituras sem fila sugerida (dado anterior a solucao v2) */
                 sem_sugestao?: boolean;
             };

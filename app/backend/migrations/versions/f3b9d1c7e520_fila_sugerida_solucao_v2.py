@@ -15,11 +15,16 @@ Esquema:
   sugeria quando o analista decidiu).
 
 Dados (upgrade):
-1. Toda leitura em `rejeitada_qualidade`, `auto_rejeitada`, `auto_aprovada` ou `sem_foto`
-   volta para `fila_humana` (nenhuma delas tem decisao humana: esses estados so eram
-   alcancados pela maquina ou pela ingestao). Excecao: a leitura cuja decisao automatica ja
-   foi conferida por um segundo revisor (auditoria amostral decidida) fica como esta, com a
-   medida que ela sustenta; a migracao conta essas leituras no log (no banco do projeto, 0). Fila sugerida: rejeitada_qualidade e
+0. Leitura em estado automatico cuja decisao ja foi conferida por um auditor humano
+   (auditoria amostral decidida, a mais recente): a decisao do AUDITOR vira a decisao humana
+   da leitura. Ganha uma `revisoes_humanas` do auditor (decisao, motivo, observacao e data da
+   auditoria) e uma linha de historico `aprovada_humano`/`reprovada_humano` (`ator`
+   usuario:<auditor>, `detalhe.migracao` `solucao_v2_decisao_da_auditoria`, `origem`
+   auditoria, `auditoria_id`, `revisao_id`, `de`). A auditoria segue valendo como medida da
+   decisao da maquina. A migracao conta essas leituras no log (no banco do projeto, 0).
+1. Toda outra leitura em `rejeitada_qualidade`, `auto_rejeitada`, `auto_aprovada` ou
+   `sem_foto` volta para `fila_humana` (nenhuma delas tem decisao humana: esses estados so
+   eram alcancados pela maquina ou pela ingestao). Fila sugerida: rejeitada_qualidade e
    auto_rejeitada -> `sugere_reprovar`; auto_aprovada -> `confirmar_leitura`; sem_foto ->
    `sem_foto`. `p_reprovar` = a confianca (p_ruim) da linha do historico que pos a leitura
    no estado. Cada uma ganha uma linha de historico (`ator` sistema, `detalhe.motivo`
@@ -34,6 +39,9 @@ Dados (upgrade):
    preenche sem abrir imagem.
 
 Downgrade:
+0. A leitura do passo 0 cuja linha da migracao ainda e a ultima volta ao estado
+   automatico; a revisao e a linha criadas sao apagadas, e as auditorias pendentes
+   invalidadas sao revalidadas.
 1. A leitura do passo 1 que continua pendente na fila humana (a linha do historico da
    migracao ainda e a ultima) volta ao estado anterior; a linha e apagada e as auditorias
    invalidadas pela migracao que continuam pendentes sao revalidadas. As que o analista ja
@@ -57,6 +65,7 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 MOTIVO = 'solucao_v2_sem_decisao_automatica'
+MIGRACAO_AUDITORIA = 'solucao_v2_decisao_da_auditoria'
 MOTIVO_DOWNGRADE = 'downgrade_solucao_v2'
 FILAS = ('sugere_reprovar', 'atencao', 'confirmar_leitura', 'sem_foto')
 FILA_DO_ESTADO = {
@@ -105,14 +114,82 @@ def upgrade() -> None:
         "EXISTS (SELECT 1 FROM auditorias_amostrais a WHERE a.leitura_id = l.id "
         "AND a.origem <> 'fila' AND a.decisao IS NOT NULL)"
     )
-    ficam = op.get_bind().scalar(
+    auditadas = op.get_bind().scalar(
         sa.text(
             f"SELECT count(*) FROM leituras l WHERE l.status_atual IN ({estados}) AND {auditada}"
         )
     )
     log.info(
-        'solucao v2: %d leituras em estado automatico com auditoria decidida ficam como estao',
-        ficam,
+        'solucao v2: %d leituras em estado automatico com auditoria decidida recebem a '
+        'decisao do auditor como decisao humana',
+        auditadas,
+    )
+    op.execute(
+        f"""
+        WITH aud AS (
+            SELECT DISTINCT ON (l.id) l.id AS leitura_id, l.status_atual AS de,
+                   a.id AS auditoria_id, a.revisor_id, a.decisao, a.motivo, a.observacao,
+                   a.decidida_em,
+                   (SELECT h.confianca FROM historico_status h
+                     WHERE h.leitura_id = l.id AND h.status = l.status_atual
+                     ORDER BY h.id DESC LIMIT 1) AS p
+              FROM leituras l
+              JOIN auditorias_amostrais a ON a.leitura_id = l.id
+             WHERE l.status_atual IN ({estados})
+               AND a.origem <> 'fila' AND a.decisao IS NOT NULL
+             ORDER BY l.id, a.decidida_em DESC, a.id DESC
+        ),
+        invalidadas AS (
+            UPDATE auditorias_amostrais a
+               SET invalidada_em = now(), reservado_por = NULL, reservado_ate = NULL
+              FROM aud
+             WHERE a.leitura_id = aud.leitura_id
+               AND a.origem <> 'fila'
+               AND a.decisao IS NULL
+               AND a.invalidada_em IS NULL
+            RETURNING a.leitura_id, a.id
+        ),
+        por_leitura AS (
+            SELECT leitura_id, jsonb_agg(id ORDER BY id) AS ids
+              FROM invalidadas GROUP BY leitura_id
+        ),
+        revisoes AS (
+            INSERT INTO revisoes_humanas
+                   (leitura_id, usuario_id, decisao, motivo, observacao, criado_em,
+                    fila_sugerida)
+            SELECT leitura_id, revisor_id, decisao, motivo, observacao, decidida_em,
+                   CASE de {casos} END
+              FROM aud
+            RETURNING id, leitura_id
+        ),
+        historico AS (
+            INSERT INTO historico_status (leitura_id, status, ator, confianca, detalhe)
+            SELECT aud.leitura_id,
+                   CASE aud.decisao WHEN 'aprovada' THEN 'aprovada_humano'
+                        ELSE 'reprovada_humano' END,
+                   'usuario:' || aud.revisor_id, aud.p,
+                   jsonb_strip_nulls(jsonb_build_object(
+                       'migracao', '{MIGRACAO_AUDITORIA}',
+                       'origem', 'auditoria',
+                       'de', aud.de,
+                       'auditoria_id', aud.auditoria_id,
+                       'revisao_id', r.id,
+                       'motivo', aud.motivo,
+                       'auditorias_invalidadas', COALESCE(pl.ids, '[]'::jsonb)))
+              FROM aud
+              JOIN revisoes r ON r.leitura_id = aud.leitura_id
+              LEFT JOIN por_leitura pl ON pl.leitura_id = aud.leitura_id
+            RETURNING leitura_id
+        )
+        UPDATE leituras l
+           SET status_atual = CASE aud.decisao WHEN 'aprovada' THEN 'aprovada_humano'
+                                  ELSE 'reprovada_humano' END,
+               fila_sugerida = CASE aud.de {casos} END,
+               p_reprovar = aud.p
+          FROM aud
+         WHERE l.id = aud.leitura_id
+           AND l.id IN (SELECT leitura_id FROM historico)
+        """
     )
     op.execute(
         f"""
@@ -187,6 +264,42 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute(
+        f"""
+        WITH decididas AS (
+            SELECT h.id AS historico_id, h.leitura_id, h.detalhe
+              FROM historico_status h
+              JOIN leituras l ON l.id = h.leitura_id
+             WHERE h.detalhe->>'migracao' = '{MIGRACAO_AUDITORIA}'
+               AND l.status_atual IN ('aprovada_humano', 'reprovada_humano')
+               AND h.id = (SELECT max(h2.id) FROM historico_status h2
+                            WHERE h2.leitura_id = h.leitura_id)
+        ),
+        revalidadas AS (
+            UPDATE auditorias_amostrais a
+               SET invalidada_em = NULL
+              FROM decididas d
+             WHERE a.leitura_id = d.leitura_id
+               AND a.decisao IS NULL
+               AND a.invalidada_em IS NOT NULL
+               AND d.detalhe->'auditorias_invalidadas' @> to_jsonb(a.id)
+        ),
+        revisoes AS (
+            DELETE FROM revisoes_humanas r
+             USING decididas d
+             WHERE r.id = (d.detalhe->>'revisao_id')::bigint
+        ),
+        restauradas AS (
+            UPDATE leituras l
+               SET status_atual = d.detalhe->>'de'
+              FROM decididas d
+             WHERE l.id = d.leitura_id
+        )
+        DELETE FROM historico_status h
+         USING decididas d
+         WHERE h.id = d.historico_id
+        """
+    )
     op.execute(
         f"""
         WITH migradas AS (

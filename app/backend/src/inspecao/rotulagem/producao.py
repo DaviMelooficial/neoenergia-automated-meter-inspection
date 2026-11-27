@@ -20,12 +20,15 @@ defeitos de uma aprovada ficam nulos e nao `false`. Reprovar por `outro` pode se
 divergencia de leitura com foto boa: `legivel` fica nulo.
 
 Decisao em lote (solucao v2): o rotulo nao ganha coluna nova; a origem vem da revisao
-(`rotulos.revisao_id` -> `revisoes_humanas.em_lote`, `fila_sugerida`). Aprovar em lote a fila
-`confirmar_leitura` e confirmar a sugestao da maquina num clique, sem olhar foto por foto
-com o mesmo cuidado: o consumidor de active learning (`monitoramento.sinais.
-veredito_producao`, que alimenta o contador da auto-aprovacao, o drift e a concordancia
-maquina x humano) exclui esses rotulos por padrao (`aprovacao_em_lote_confirmada`). As
-reprovacoes em lote e as aprovacoes em lote de outras filas continuam valendo.
+(`rotulos.revisao_id` -> `revisoes_humanas.em_lote`). Num lote o analista confirma a
+sugestao da maquina para varias fotos com um clique, sem o mesmo exame foto a foto: aprovar
+em lote `confirmar_leitura` e reprovar em lote `sugere_reprovar` concordam com a maquina por
+construcao. Como evidencia contra a maquina, esses rotulos inflariam a concordancia
+maquina x humano e puxariam a fracao legivel do drift para o lado da sugestao. Por isso os
+consumidores de active learning (`monitoramento.sinais.veredito_producao`, que alimenta o
+contador da auto-aprovacao, o drift e a concordancia maquina x humano) excluem por padrao
+qualquer rotulo de decisao em lote (`decisao_em_lote`), como o `/metricas/sugestao` separa o
+lote do numero principal. O rotulo continua gravado (a decisao valeu); so nao e medida.
 
 As rodadas cegas (a, b, desempate) nao sao afetadas: elas so consultam a propria
 rodada e o `lab02`, e os indices unicos delas filtram por rodada.
@@ -40,7 +43,7 @@ from sqlalchemy import exists, select
 from sqlalchemy.orm import Session
 
 from inspecao.contas_teste import email_de_teste
-from inspecao.enums import DecisaoHumana, FilaSugerida, MotivoReprovacao, RodadaRotulagem
+from inspecao.enums import DecisaoHumana, MotivoReprovacao, RodadaRotulagem
 from inspecao.models import Foto, RevisaoHumana, Rotulo, Usuario
 
 MOTIVO_PARA_COLUNA: dict[MotivoReprovacao, str] = {
@@ -108,11 +111,6 @@ def registrar(
     return rotulo
 
 
-def aprovacao_em_lote_confirmada():
-    """O rotulo veio de uma aprovacao em lote da fila `confirmar_leitura` (ver docstring)."""
-    return exists().where(
-        RevisaoHumana.id == Rotulo.revisao_id,
-        RevisaoHumana.em_lote.is_(True),
-        RevisaoHumana.decisao == DecisaoHumana.APROVADA.value,
-        RevisaoHumana.fila_sugerida == FilaSugerida.CONFIRMAR_LEITURA.value,
-    )
+def decisao_em_lote():
+    """O rotulo veio de uma decisao em lote (ver docstring): fora das medidas por padrao."""
+    return exists().where(RevisaoHumana.id == Rotulo.revisao_id, RevisaoHumana.em_lote.is_(True))

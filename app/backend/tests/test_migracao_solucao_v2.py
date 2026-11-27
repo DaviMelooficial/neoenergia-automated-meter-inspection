@@ -145,8 +145,8 @@ def test_migracao_upgrade_e_downgrade_com_dados():
             }
             assert estado == {
                 rej: ("fila_humana", "sugere_reprovar", 0.97),
-                # decisao automatica ja auditada por humano: fica como esta
-                rej_auditada: ("rejeitada_qualidade", None, None),
+                # decisao automatica ja auditada: a decisao do auditor (aprovada) vira a humana
+                rej_auditada: ("aprovada_humano", "sugere_reprovar", 0.9),
                 auto_ap: ("fila_humana", "confirmar_leitura", 0.01),
                 sem: ("fila_humana", "sem_foto", None),
                 fila_hum: ("fila_humana", "atencao", 0.4),
@@ -162,7 +162,7 @@ def test_migracao_upgrade_e_downgrade_com_dados():
             )
             assert politicas == {
                 rej: "politica@v1",
-                rej_auditada: None,
+                rej_auditada: "politica@v1",
                 auto_ap: None,  # a linha antiga nao tinha politica no detalhe
                 sem: None,
                 fila_hum: "politica@v1",
@@ -194,6 +194,34 @@ def test_migracao_upgrade_e_downgrade_com_dados():
             )
             # a pendente deixa de valer; a decidida continua como medida daquela decisao
             assert auds == {aud_pendente: True, aud_decidida: False}
+            revisao = c.execute(
+                text(
+                    "SELECT id, usuario_id, decisao, fila_sugerida FROM revisoes_humanas "
+                    "WHERE leitura_id = :i"
+                ),
+                {"i": rej_auditada},
+            ).one()
+            assert (revisao.usuario_id, revisao.decisao, revisao.fila_sugerida) == (
+                revisor,
+                "aprovada",
+                "sugere_reprovar",
+            )
+            ultima_aud = c.execute(
+                text(
+                    "SELECT status, ator, detalhe FROM historico_status WHERE leitura_id = :i "
+                    "ORDER BY id DESC LIMIT 1"
+                ),
+                {"i": rej_auditada},
+            ).one()
+            assert (ultima_aud.status, ultima_aud.ator) == ("aprovada_humano", f"usuario:{revisor}")
+            assert ultima_aud.detalhe == {
+                "migracao": "solucao_v2_decisao_da_auditoria",
+                "origem": "auditoria",
+                "de": "rejeitada_qualidade",
+                "auditoria_id": aud_decidida,
+                "revisao_id": revisao.id,
+                "auditorias_invalidadas": [],
+            }
             colunas = set(
                 c.scalars(
                     text(
@@ -250,6 +278,10 @@ def test_migracao_upgrade_e_downgrade_com_dados():
             assert c.scalar(
                 text("SELECT invalidada_em IS NULL FROM auditorias_amostrais WHERE id = :i"),
                 {"i": aud_pendente},
+            )
+            assert not c.scalar(
+                text("SELECT count(*) FROM revisoes_humanas WHERE leitura_id = :i"),
+                {"i": rej_auditada},
             )
             ultima_nova = c.execute(
                 text(

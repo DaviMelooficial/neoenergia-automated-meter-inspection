@@ -201,10 +201,9 @@ export function Fila() {
 
         <Tabs.Panel value={LEGADO} pt="sm">
           <Stack gap="sm">
-            <Alert color="gray">
-              Leituras que entraram na fila antes da solução v2, sem fila sugerida. A API não filtra
-              só estas: a fila abaixo traz a próxima leitura livre de qualquer fila.
-            </Alert>
+            <Text size="sm" c="dimmed">
+              Leituras que entraram na fila antes da solução v2, sem fila sugerida. Revise uma a uma.
+            </Text>
             <FilaUmaAUma fila={null} onDecidiu={atualizarResumo} />
           </Stack>
         </Tabs.Panel>

@@ -69,6 +69,15 @@ const ITENS = [
   item(6, null, 0.94),
 ];
 
+// "Servidor" da listagem: filtra pelo 1o motivo sugerido como a API (`motivo=`).
+let servidor: LeituraResumoOut[] = ITENS;
+function listarComoApi(params: { motivo?: string; pagina?: number; por_pagina?: number } = {}) {
+  const itens = params.motivo
+    ? servidor.filter((l) => l.motivo_sugerido?.[0]?.motivo === params.motivo)
+    : servidor;
+  return Promise.resolve({ itens, total: itens.length, pagina: params.pagina ?? 1, por_pagina: params.por_pagina ?? 48 });
+}
+
 function renderizar(props: Partial<Parameters<typeof GradeLote>[0]> = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const onDecidiu = vi.fn();
@@ -94,14 +103,20 @@ const contagem = () => screen.getByTestId("contagem-selecao");
 describe("GradeLote", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    f.listar.mockResolvedValue({ itens: ITENS, total: ITENS.length, pagina: 1, por_pagina: 48 });
+    servidor = ITENS;
+    f.listar.mockImplementation(listarComoApi);
     vi.mocked(operacao.fotoBlob).mockImplementation(async () => "blob:mock");
   });
 
   it("checkbox, todas da pagina e Shift+clique para faixa", async () => {
     renderizar();
     await screen.findByTestId("grade-lote");
-    expect(f.listar).toHaveBeenCalledWith({ fila: "sugere_reprovar", pagina: 1, por_pagina: 48 });
+    expect(f.listar).toHaveBeenCalledWith({
+      fila: "sugere_reprovar",
+      motivo: undefined,
+      pagina: 1,
+      por_pagina: 48,
+    });
     expect(screen.getByTestId("btn-reprovar-lote")).toBeDisabled();
 
     fireEvent.click(sel(2));
@@ -129,16 +144,21 @@ describe("GradeLote", () => {
     expect(sel(3)).not.toBeChecked(); // abrir nao seleciona
   });
 
-  it("filtro por motivo sugerido: lote homogeneo e pergunta com a contagem e o motivo", async () => {
+  it("filtro por motivo vai para a API: total do motivo, lote homogeneo e pergunta com contagem", async () => {
     renderizar();
     await screen.findByTestId("grade-lote");
     const filtro = screen.getByTestId("filtro-motivo");
-    expect(within(filtro).getByText("Todos (6)")).toBeInTheDocument();
-    expect(within(filtro).getByText("Foco (3)")).toBeInTheDocument();
-    expect(within(filtro).getByText("Reflexo (2)")).toBeInTheDocument();
-    expect(within(filtro).getByText("sem motivo sugerido (1)")).toBeInTheDocument();
+    // sem contagem por motivo inventada: a API nao a fornece
+    expect(within(filtro).getByText("Todos")).toBeInTheDocument();
+    expect(within(filtro).getByText("Reflexo")).toBeInTheDocument();
+    expect(screen.getByTestId("total-filtro")).toHaveTextContent("6 na fila");
+    expect(screen.getByTestId("total-filtro")).toHaveTextContent("a API não dá a contagem por motivo");
 
-    fireEvent.click(within(filtro).getByText("Foco (3)"));
+    fireEvent.click(within(filtro).getByText("Foco"));
+    await waitFor(() =>
+      expect(screen.getByTestId("total-filtro")).toHaveTextContent("3 na fila com 1º motivo Foco"),
+    );
+    expect(f.listar).toHaveBeenLastCalledWith(expect.objectContaining({ motivo: "foco", pagina: 1 }));
     expect(screen.queryByTestId("item-2")).not.toBeInTheDocument();
     expect(screen.getByTestId("item-4")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("sel-todas"));
@@ -180,43 +200,49 @@ describe("GradeLote", () => {
 
   it("sucesso parcial: aceitas saem, recusadas ficam visiveis com o motivo da recusa", async () => {
     f.decidirLote.mockResolvedValue({
-      decisao: "reprovada",
+      decisao: "aprovada",
       aceitas: 2,
-      recusadas: 1,
+      recusadas: 3,
       itens: [
         { id: 1, ok: true, revisao_id: 101, erro: null },
-        { id: 3, ok: false, revisao_id: null, erro: "item indisponivel para decisao" },
+        { id: 2, ok: false, revisao_id: null, erro: "x", recusa: "ja_decidida_por_voce" },
+        { id: 3, ok: false, revisao_id: null, erro: "item indisponivel para decisao", recusa: "indisponivel" },
         { id: 4, ok: true, revisao_id: 102, erro: null },
+        { id: 5, ok: false, revisao_id: null, erro: "fila mudou", recusa: "fila_mudou" },
       ],
     });
     const { onDecidiu } = renderizar();
     await screen.findByTestId("grade-lote");
-    // a nova consulta da pagina ja nao traz as decididas nem a recusada (reservada por outro)
-    f.listar.mockResolvedValue({
-      itens: ITENS.filter((l) => ![1, 3, 4].includes(l.id)),
-      total: 3,
-      pagina: 1,
-      por_pagina: 48,
-    });
-    fireEvent.click(within(screen.getByTestId("filtro-motivo")).getByText("Foco (3)"));
-    fireEvent.click(screen.getByTestId("sel-todas"));
-    fireEvent.click(screen.getByTestId("btn-reprovar-lote"));
+    fireEvent.click(sel(1));
+    fireEvent.click(sel(5), { shiftKey: true });
+    // a nova consulta ja nao traz as decididas nem a recusada 3 (reservada por outro)
+    servidor = ITENS.filter((l) => ![1, 2, 3, 4].includes(l.id));
+    fireEvent.click(screen.getByTestId("btn-aprovar-lote"));
     fireEvent.click(await screen.findByTestId("confirmar-lote"));
 
     const resultado = await screen.findByTestId("resultado-lote");
     expect(f.decidirLote).toHaveBeenCalledWith({
-      ids: [1, 3, 4],
-      decisao: "reprovada",
-      motivo_analista: "foco",
+      ids: [1, 2, 3, 4, 5],
+      decisao: "aprovada",
+      motivo_analista: null,
       observacao: null,
+      fila: "sugere_reprovar",
+      chave_idempotencia: expect.any(String),
     });
-    expect(resultado).toHaveTextContent("Lote registrado: 2 aceitas, 1 recusada");
-    expect(resultado).toHaveTextContent("leitura #3: item indisponivel para decisao");
+    // ja decidida por voce conta como sucesso, nao como recusa
+    expect(resultado).toHaveTextContent("Lote registrado: 2 aceitas, 1 já decidida por você, 2 recusadas");
+    expect(resultado).toHaveTextContent(
+      "leitura #3: decidida ou reservada por outro analista, ou já fora da fila",
+    );
+    expect(resultado).toHaveTextContent("leitura #5: a sugestão do modelo mudou de fila");
+    expect(resultado).not.toHaveTextContent("leitura #2:");
     expect(screen.queryByTestId("item-1")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("item-2")).not.toBeInTheDocument();
     expect(screen.queryByTestId("item-4")).not.toBeInTheDocument();
     await waitFor(() => expect(f.listar).toHaveBeenCalledTimes(2)); // pagina consultada de novo
     expect(screen.getByTestId("item-3")).toBeInTheDocument();
-    expect(screen.getByTestId("recusada-3")).toHaveTextContent("recusada: item indisponivel para decisao");
+    expect(screen.getByTestId("recusada-3")).toHaveTextContent("recusada: decidida ou reservada por outro");
+    expect(sel(5)).toBeEnabled(); // ainda na consulta: pode ir para outro lote
     expect(sel(3)).toBeDisabled(); // fora da consulta nova: so informativa
     expect(contagem()).toHaveTextContent("0 selecionadas");
     expect(onDecidiu).toHaveBeenCalledTimes(1);
@@ -240,6 +266,39 @@ describe("GradeLote", () => {
     expect(alerta).not.toHaveTextContent(/nada foi decidido/);
     expect(screen.getByTestId("item-2")).toBeInTheDocument();
     expect(contagem()).toHaveTextContent("1 selecionada");
+  });
+
+  it("5xx: Tentar de novo reenvia o mesmo lote com a MESMA chave; dialogo novo gera chave nova", async () => {
+    f.decidirLote
+      .mockRejectedValueOnce(new AxiosError("timeout", "ECONNABORTED"))
+      .mockResolvedValueOnce({
+        decisao: "aprovada",
+        aceitas: 1,
+        recusadas: 0,
+        itens: [{ id: 2, ok: true, revisao_id: 7, erro: null }],
+      })
+      .mockResolvedValueOnce({
+        decisao: "aprovada",
+        aceitas: 1,
+        recusadas: 0,
+        itens: [{ id: 5, ok: true, revisao_id: 8, erro: null }],
+      });
+    renderizar();
+    await screen.findByTestId("grade-lote");
+    fireEvent.click(sel(2));
+    fireEvent.click(screen.getByTestId("btn-aprovar-lote"));
+    fireEvent.click(await screen.findByTestId("confirmar-lote"));
+    fireEvent.click(await screen.findByTestId("reenviar-lote"));
+    await screen.findByTestId("resultado-lote");
+    const [primeira, segunda] = f.decidirLote.mock.calls.map(([d]) => d);
+    expect(segunda.chave_idempotencia).toBe(primeira.chave_idempotencia);
+    expect(segunda.ids).toEqual([2]);
+
+    fireEvent.click(sel(5));
+    fireEvent.click(screen.getByTestId("btn-aprovar-lote"));
+    fireEvent.click(await screen.findByTestId("confirmar-lote"));
+    await waitFor(() => expect(f.decidirLote).toHaveBeenCalledTimes(3));
+    expect(f.decidirLote.mock.calls[2][0].chave_idempotencia).not.toBe(primeira.chave_idempotencia);
   });
 
   it("4xx de validacao no lote: diz que nada foi decidido", async () => {
@@ -353,6 +412,8 @@ describe("GradeLote", () => {
         decisao: "aprovada",
         motivo_analista: null,
         observacao: null,
+        fila: "sem_foto",
+        chave_idempotencia: expect.any(String),
       }),
     );
     await screen.findByTestId("resultado-lote");
@@ -370,6 +431,8 @@ describe("GradeLote", () => {
       decisao: "reprovada",
       motivo_analista: "outro",
       observacao: "registro sem foto",
+      fila: "sem_foto",
+      chave_idempotencia: expect.any(String),
     });
   });
 

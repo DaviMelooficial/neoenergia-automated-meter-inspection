@@ -2,6 +2,7 @@ import { Badge, Group, Progress, Stack, Table, Text, Title } from "@mantine/core
 
 import {
   FILAS,
+  POLITICA_VIGENTE,
   ROTULO_CENA,
   rotuloFila,
   rotuloMotivo,
@@ -48,20 +49,37 @@ export function MotivosSugeridos({ motivos, size = "sm" }: { motivos: MotivoSuge
   );
 }
 
+/** Sugestao de politica diferente da vigente: p_reprovar e cena nao se comparam com a atual. */
+export const sugestaoLegada = (l: LeituraResumoOut) =>
+  l.politica_sugestao != null && l.politica_sugestao !== POLITICA_VIGENTE;
+
 /** Sugestao da maquina na solucao v2: fila, chance de reprovar, cena e motivo provavel. */
 export function SugestaoModelo({ leitura }: { leitura: LeituraResumoOut }) {
   const cor = FILAS.find((f) => f.valor === leitura.fila_sugerida)?.cor ?? "gray";
   const motivos = leitura.motivo_sugerido ?? [];
+  const legada = sugestaoLegada(leitura);
   return (
     <Stack gap={6} data-testid="sugestao-modelo">
       <Group gap={6}>
         <Badge color={cor} variant="light" data-testid="fila-sugerida">
           {rotuloFila(leitura.fila_sugerida)}
         </Badge>
+        {legada && (
+          <Badge color="gray" variant="outline" size="sm" data-testid="sugestao-legada">
+            legado
+          </Badge>
+        )}
         <Text size="xs" c="dimmed">
           só sugere: quem decide é você
         </Text>
       </Group>
+      {leitura.politica_sugestao && (
+        <Text size="xs" c="dimmed" ff="monospace" data-testid="politica-sugestao">
+          {leitura.politica_sugestao}
+          {leitura.rodada_sugestao ? ` · ${leitura.rodada_sugestao}` : ""}
+          {legada && " · política anterior à vigente: chance e cena não se comparam com a atual"}
+        </Text>
+      )}
       {leitura.p_reprovar != null && (
         <Barra rotulo="chance de reprovar" valor={leitura.p_reprovar} cor={cor} />
       )}

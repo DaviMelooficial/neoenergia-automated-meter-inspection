@@ -27,20 +27,37 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { mensagemDeErro, SessaoExpirada } from "../api/client";
 import {
   fila,
-  MOTIVOS,
+  ROTULO_RECUSA,
+  rotuloMotivo,
   type DecisaoLoteOut,
   type FilaSugerida,
   type LeituraResumoOut,
   type MotivoAnalista,
+  type MotivoFiltro,
 } from "../api/servicos";
 import { DialogoLote, type PedidoLote } from "./DialogoLote";
 import { chaveFoto, useFoto } from "./fotos";
-import { MotivosSugeridos, SugestaoModelo } from "./PainelLeitura";
+import { MotivosSugeridos, sugestaoLegada, SugestaoModelo } from "./PainelLeitura";
 import { aplicarClique } from "./selecao";
 import { VisualizadorFoto } from "./VisualizadorFoto";
 
-/** Filtro por 1o motivo sugerido; "sem_motivo" = leitura sem motivo (sem display, por ex.). */
-type FiltroMotivo = MotivoAnalista | "sem_motivo" | null;
+/** Filtro pelo 1o motivo sugerido, aplicado pela API (`motivo=`): paginacao e total valem
+ * para o motivo escolhido. Leitura sem motivo sugerido so aparece em "Todos". */
+type FiltroMotivo = MotivoFiltro | null;
+const MOTIVOS_FILTRO: MotivoFiltro[] = ["foco", "reflexo", "obstrucao", "distancia"];
+
+/** Uma tentativa de lote: o reenvio (resultado incerto) usa a MESMA chave de idempotencia. */
+interface Tentativa {
+  ids: number[];
+  pedido: PedidoLote;
+  chave: string;
+}
+
+function novaChave(): string {
+  const c = globalThis.crypto;
+  if (c && typeof c.randomUUID === "function") return c.randomUUID();
+  return `lote-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
 
 const TAMANHOS = ["48", "96", "192"]; // por_pagina; a API aceita ate 200 por lote
 
@@ -125,6 +142,46 @@ function FotoGrande({ leitura }: { leitura: LeituraResumoOut }) {
  * itens entram, sem pular ninguem) e as recusadas ficam visiveis, com o motivo, ate o
  * analista clicar em "Atualizar lista".
  */
+type ItemLote = DecisaoLoteOut["itens"][number];
+
+const textoRecusa = (i: ItemLote) => (i.recusa ? ROTULO_RECUSA[i.recusa] : (i.erro ?? "recusada"));
+const plural = (n: number, s: string, pl = `${s}s`) => `${n} ${n === 1 ? s : pl}`;
+
+/** Resultado de um lote: aceitas, ja decididas por voce (sucesso de reenvio) e recusadas,
+ * cada recusa com o motivo em texto claro. */
+function ResultadoLote({ r, onFechar }: { r: DecisaoLoteOut; onFechar: () => void }) {
+  const jaMinhas = r.itens.filter((i) => !i.ok && i.recusa === "ja_decidida_por_voce");
+  const recusadas = r.itens.filter((i) => !i.ok && i.recusa !== "ja_decidida_por_voce");
+  const partes = [plural(r.aceitas, "aceita")];
+  if (jaMinhas.length) partes.push(`${jaMinhas.length} já decidida${jaMinhas.length === 1 ? "" : "s"} por você`);
+  partes.push(plural(recusadas.length, "recusada"));
+  return (
+    <Alert
+      color={recusadas.length > 0 ? "yellow" : "green"}
+      title={`Lote registrado: ${partes.join(", ")}`}
+      withCloseButton
+      onClose={onFechar}
+      role="status"
+      data-testid="resultado-lote"
+    >
+      {recusadas.length > 0 ? (
+        <Stack gap={2}>
+          <Text size="sm">
+            As recusadas continuam na grade, marcadas, até você clicar em “Atualizar lista”.
+          </Text>
+          {recusadas.map((i) => (
+            <Text key={i.id} size="sm" ff="monospace">
+              leitura #{i.id}: {textoRecusa(i)}
+            </Text>
+          ))}
+        </Stack>
+      ) : (
+        <Text size="sm">Todas as selecionadas foram decididas.</Text>
+      )}
+    </Alert>
+  );
+}
+
 /** Erro em que a API com certeza nao gravou nada: recusa de validacao (4xx) ou sessao
  * perdida antes da requisicao. Timeout, rede ou 5xx deixam o resultado incerto. */
 function nadaDecidido(err: unknown): boolean {
@@ -149,14 +206,22 @@ export function GradeLote(p: Props) {
   );
   const [resultado, setResultado] = useState<DecisaoLoteOut | null>(null);
   const [erro, setErro] = useState<string | null>(null);
+  // Lote com resultado incerto (timeout, rede, 5xx): "Tentar de novo" reenvia com a mesma chave.
+  const [incerta, setIncerta] = useState<Tentativa | null>(null);
   const [dialogo, setDialogo] = useState<"aprovada" | "reprovada" | null>(null);
   const [enviando, setEnviando] = useState(false);
   const enviandoRef = useRef(false);
   const [aberta, setAberta] = useState<LeituraResumoOut | null>(null);
 
   const consulta = useQuery({
-    queryKey: ["fila-lote", p.fila, pagina, porPagina],
-    queryFn: () => fila.listar({ fila: p.fila, pagina, por_pagina: Number(porPagina) }),
+    queryKey: ["fila-lote", p.fila, filtro, pagina, porPagina],
+    queryFn: () =>
+      fila.listar({
+        fila: p.fila,
+        motivo: filtro ?? undefined,
+        pagina,
+        por_pagina: Number(porPagina),
+      }),
   });
 
   // Lista nova (refetch, pagina, filtro de fila): a ancora antiga nao vale mais.
@@ -173,15 +238,7 @@ export function GradeLote(p: Props) {
   }, [naConsulta, recusadas]);
   const idsAusentes = useMemo(() => new Set(ausentes.map((l) => l.id)), [ausentes]);
   const naPagina = useMemo(() => [...naConsulta, ...ausentes], [naConsulta, ausentes]);
-  const contagemMotivo = useMemo(() => {
-    const c = new Map<MotivoAnalista | "sem_motivo", number>();
-    for (const l of naPagina) c.set(top1(l), (c.get(top1(l)) ?? 0) + 1);
-    return c;
-  }, [naPagina]);
-  const visiveis = useMemo(
-    () => (filtro ? naPagina.filter((l) => top1(l) === filtro) : naPagina),
-    [naPagina, filtro],
-  );
+  const visiveis = naPagina;
   const idsVisiveis = useMemo(
     () => visiveis.filter((l) => !idsAusentes.has(l.id)).map((l) => l.id),
     [visiveis, idsAusentes],
@@ -216,7 +273,7 @@ export function GradeLote(p: Props) {
   // no 1o motivo sugerido, esse. Selecao mista abre sem motivo: o analista escolhe.
   const motivoInicial = (): MotivoAnalista | null => {
     if (p.motivoPadrao) return p.motivoPadrao;
-    if (filtro && filtro !== "sem_motivo") return filtro;
+    if (filtro) return filtro;
     const motivos = new Set(visiveis.filter((l) => selecionados.has(l.id)).map(top1));
     const [unico] = [...motivos];
     return motivos.size === 1 && unico !== "sem_motivo" ? unico : null;
@@ -235,29 +292,34 @@ export function GradeLote(p: Props) {
         ).length
       : 0;
 
-  const confirmar = async (pedido: PedidoLote) => {
+  const enviar = async (t: Tentativa) => {
     if (enviandoRef.current) return; // duplo clique: um lote so
     enviandoRef.current = true;
-    const ids = idsVisiveis.filter((id) => selecionados.has(id));
     setEnviando(true);
     setErro(null);
+    setIncerta(null);
     try {
       const r = await fila.decidirLote({
-        ids,
-        decisao: pedido.decisao,
-        motivo_analista: pedido.motivo,
-        observacao: pedido.observacao,
+        ids: t.ids,
+        decisao: t.pedido.decisao,
+        motivo_analista: t.pedido.motivo,
+        observacao: t.pedido.observacao,
+        fila: p.fila,
+        chave_idempotencia: t.chave,
       });
       setResultado(r);
-      const aceitas = r.itens.filter((i) => i.ok).map((i) => i.id);
-      setDecididas((d) => new Set([...d, ...aceitas]));
+      // "ja decidida por voce" e sucesso (reenvio de algo que ja entrou), nao recusa
+      const decididasAgora = r.itens
+        .filter((i) => i.ok || i.recusa === "ja_decidida_por_voce")
+        .map((i) => i.id);
+      setDecididas((d) => new Set([...d, ...decididasAgora]));
       const porId = new Map(naPagina.map((l) => [l.id, l]));
       setRecusadas((rec) => {
         const novo = new Map(rec);
         for (const i of r.itens) {
           const item = porId.get(i.id);
-          if (i.ok) novo.delete(i.id);
-          else if (item) novo.set(i.id, { item, erro: i.erro ?? "recusada" });
+          if (decididasAgora.includes(i.id)) novo.delete(i.id);
+          else if (item) novo.set(i.id, { item, erro: textoRecusa(i) });
         }
         return novo;
       });
@@ -266,14 +328,17 @@ export function GradeLote(p: Props) {
       // Consulta a pagina de novo: as aceitas saem e os proximos itens entram no lugar,
       // sem o deslocamento de offset que pularia itens na pagina seguinte.
       void consulta.refetch();
-      if (r.aceitas > 0) p.onDecidiu?.();
+      if (decididasAgora.length > 0) p.onDecidiu?.();
     } catch (err) {
-      setErro(
-        nadaDecidido(err)
-          ? `A API recusou o lote; nada foi decidido: ${mensagemDeErro(err, "erro de validação")}`
-          : "Resultado do lote incerto (sem resposta da API ou erro no servidor): parte das fotos pode " +
-              "ter sido decidida. Use “Atualizar lista” antes de tentar de novo.",
-      );
+      if (nadaDecidido(err)) {
+        setErro(`A API recusou o lote; nada foi decidido: ${mensagemDeErro(err, "erro de validação")}`);
+      } else {
+        setErro(
+          "Resultado do lote incerto (sem resposta da API ou erro no servidor): parte das fotos pode ter " +
+            "sido decidida. “Tentar de novo” reenvia o mesmo lote sem duplicar nada; ou use “Atualizar lista”.",
+        );
+        setIncerta(t);
+      }
       setDialogo(null);
     } finally {
       enviandoRef.current = false;
@@ -281,9 +346,15 @@ export function GradeLote(p: Props) {
     }
   };
 
+  // Clique de confirmacao no dialogo: uma tentativa nova, com chave nova.
+  const confirmar = (pedido: PedidoLote) =>
+    enviar({ ids: idsVisiveis.filter((id) => selecionados.has(id)), pedido, chave: novaChave() });
+
   const atualizar = () => {
     setRecusadas(new Map());
     setResultado(null);
+    setIncerta(null);
+    setErro(null);
     limparSelecao();
     void consulta.refetch();
   };
@@ -349,7 +420,7 @@ export function GradeLote(p: Props) {
         </Group>
       </Group>
 
-      {p.modo === "miniaturas" && contagemMotivo.size > 0 && (
+      {p.modo === "miniaturas" && p.acoes.reprovar && (
         <Group gap="xs" align="center">
           <Text size="sm" c="dimmed">
             Motivo sugerido:
@@ -357,62 +428,51 @@ export function GradeLote(p: Props) {
           <Chip.Group
             value={filtro ?? "todos"}
             onChange={(v) => {
-              setFiltro(v === "todos" ? null : (v as FiltroMotivo));
+              setFiltro(v === "todos" ? null : (v as MotivoFiltro));
+              setPagina(1);
               limparSelecao();
             }}
           >
             <Group gap={6} data-testid="filtro-motivo">
               <Chip value="todos" size="xs">
-                Todos ({naPagina.length})
+                Todos
               </Chip>
-              {MOTIVOS.filter((m) => contagemMotivo.has(m.valor)).map((m) => (
-                <Chip key={m.valor} value={m.valor} size="xs">
-                  {m.rotulo} ({contagemMotivo.get(m.valor)})
+              {MOTIVOS_FILTRO.map((m) => (
+                <Chip key={m} value={m} size="xs">
+                  {rotuloMotivo(m)}
                 </Chip>
               ))}
-              {contagemMotivo.has("sem_motivo") && (
-                <Chip value="sem_motivo" size="xs">
-                  sem motivo sugerido ({contagemMotivo.get("sem_motivo")})
-                </Chip>
-              )}
             </Group>
           </Chip.Group>
+          <Text size="xs" c="dimmed" data-testid="total-filtro">
+            {consulta.data
+              ? `${total} na fila${filtro ? ` com 1º motivo ${rotuloMotivo(filtro)}` : ""}`
+              : ""}{" "}
+            (a API não dá a contagem por motivo; escolha um para ver o total)
+          </Text>
         </Group>
       )}
 
-      {resultado && (
-        <Alert
-          color={resultado.recusadas > 0 ? "yellow" : "green"}
-          title={`Lote registrado: ${resultado.aceitas} aceita${resultado.aceitas === 1 ? "" : "s"}, ${
-            resultado.recusadas
-          } recusada${resultado.recusadas === 1 ? "" : "s"}`}
-          withCloseButton
-          onClose={() => setResultado(null)}
-          role="status"
-          data-testid="resultado-lote"
-        >
-          {resultado.recusadas > 0 ? (
-            <Stack gap={2}>
-              <Text size="sm">
-                As recusadas continuam na grade, marcadas. Em geral foram decididas ou reservadas por
-                outro analista; use “Atualizar lista” para tirá-las.
-              </Text>
-              {resultado.itens
-                .filter((i) => !i.ok)
-                .map((i) => (
-                  <Text key={i.id} size="sm" ff="monospace">
-                    leitura #{i.id}: {i.erro ?? "recusada"}
-                  </Text>
-                ))}
-            </Stack>
-          ) : (
-            <Text size="sm">Todas as selecionadas foram decididas.</Text>
-          )}
-        </Alert>
-      )}
+      {resultado && <ResultadoLote r={resultado} onFechar={() => setResultado(null)} />}
       {erro && (
         <Alert color="red" withCloseButton onClose={() => setErro(null)} role="alert">
           {erro}
+          {incerta && (
+            <Group mt="sm">
+              <Button
+                variant="light"
+                color="red"
+                loading={enviando}
+                onClick={() => void enviar(incerta)}
+                data-testid="reenviar-lote"
+              >
+                Tentar de novo
+              </Button>
+              <Button variant="subtle" onClick={atualizar}>
+                Atualizar lista
+              </Button>
+            </Group>
+          )}
         </Alert>
       )}
 
@@ -432,10 +492,10 @@ export function GradeLote(p: Props) {
       ) : visiveis.length === 0 ? (
         <Alert color="green" role="status" title="Nada para decidir aqui">
           {naPagina.length === 0 && total === 0
-            ? "Fila vazia."
-            : filtro
-              ? "Nenhum item com este motivo sugerido nesta página."
-              : "Todos os itens desta página foram decididos."}
+            ? filtro
+              ? "Nenhum item com este 1º motivo sugerido."
+              : "Fila vazia."
+            : "Todos os itens desta página foram decididos."}
           <Group mt="sm">
             <Button variant="light" onClick={atualizar}>
               Atualizar lista
@@ -459,9 +519,16 @@ export function GradeLote(p: Props) {
               <Stack gap={4}>
                 <Group justify="space-between" gap={4}>
                   {caixaSelecao(l)}
-                  <Text size="xs" c="dimmed" ff="monospace">
-                    #{l.id}
-                  </Text>
+                  <Group gap={4}>
+                    {sugestaoLegada(l) && (
+                      <Badge size="xs" color="gray" variant="outline" title={l.politica_sugestao ?? ""}>
+                        legado
+                      </Badge>
+                    )}
+                    <Text size="xs" c="dimmed" ff="monospace">
+                      #{l.id}
+                    </Text>
+                  </Group>
                 </Group>
                 <UnstyledButton
                   onClick={() => setAberta(l)}

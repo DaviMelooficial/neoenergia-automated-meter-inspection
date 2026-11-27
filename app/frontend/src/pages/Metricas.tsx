@@ -5,6 +5,7 @@ import {
   Grid,
   Group,
   Progress,
+  Select,
   SimpleGrid,
   Stack,
   Table,
@@ -12,6 +13,7 @@ import {
   Title,
 } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 
 import {
   FILAS,
@@ -19,6 +21,7 @@ import {
   rotuloFila,
   type AutoAprovacao,
   type ConcordanciaAuditoria,
+  type ConcordanciaFila,
   type ConcordanciaSugestao,
   type LoteDrift,
   type MetricasDrift,
@@ -70,89 +73,202 @@ function Cartao({ titulo, valor, sub }: { titulo: string; valor: string | number
   );
 }
 
+const LADO_SUGERIDO: Partial<Record<string, string>> = {
+  sugere_reprovar: "reprovadas",
+  confirmar_leitura: "aprovadas",
+};
+
+function celulaConcordancia(f: ConcordanciaFila) {
+  return f.concordancia == null ? (
+    <Text span size="xs" c="dimmed">
+      sem lado sugerido
+    </Text>
+  ) : (
+    <>
+      {pct(f.concordancia)}{" "}
+      <Text span size="xs" c="dimmed">
+        {f.fila ? LADO_SUGERIDO[f.fila] : ""}
+      </Text>
+    </>
+  );
+}
+
+function BadgeFila({ fila }: { fila: ConcordanciaFila["fila"] }) {
+  return (
+    <Badge variant="light" color={FILAS.find((x) => x.valor === fila)?.cor ?? "gray"} tt="none">
+      {rotuloFila(fila)}
+    </Badge>
+  );
+}
+
+/** top-k com o n (denominador) ao lado. */
+function topK(t1: number | null | undefined, t2: number | null | undefined, n: number | null | undefined) {
+  if (t1 == null && t2 == null) return "—";
+  return `${pct(t1)} · ${pct(t2)}${n ? ` (n ${num(n)})` : ""}`;
+}
+
+/** Decisoes UNITARIAS por fila: o numero principal da maquina. */
+function TabelaUnitaria({ filas }: { filas: ConcordanciaFila[] }) {
+  return (
+    <Table striped data-testid="tabela-sugestao">
+      <Table.Thead>
+        <Table.Tr>
+          <Table.Th>Fila sugerida</Table.Th>
+          <Table.Th>Decididas</Table.Th>
+          <Table.Th>Aprovadas</Table.Th>
+          <Table.Th>Reprovadas</Table.Th>
+          <Table.Th>Concordância</Table.Th>
+          <Table.Th>Motivo top-1 · top-2 (amplo)</Table.Th>
+          <Table.Th>Motivo top-1 · top-2 (vocabulário do modelo)</Table.Th>
+        </Table.Tr>
+      </Table.Thead>
+      <Table.Tbody>
+        {filas.map((f) => (
+          <Table.Tr key={f.fila ?? "sem"}>
+            <Table.Td>
+              <BadgeFila fila={f.fila} />
+            </Table.Td>
+            <Table.Td>{num(f.decididas)}</Table.Td>
+            <Table.Td>{num(f.aprovadas)}</Table.Td>
+            <Table.Td>{num(f.reprovadas)}</Table.Td>
+            <Table.Td>{celulaConcordancia(f)}</Table.Td>
+            <Table.Td>{topK(f.motivo_top1, f.motivo_top2, f.reprovadas_com_motivo_sugerido)}</Table.Td>
+            <Table.Td>
+              {topK(f.motivo_top1_modelo, f.motivo_top2_modelo, f.reprovadas_com_motivo_do_modelo)}
+            </Table.Td>
+          </Table.Tr>
+        ))}
+      </Table.Tbody>
+    </Table>
+  );
+}
+
 /** Solucao v2: a maquina so sugere a fila; a medida dela e a concordancia do analista com
  * o lado sugerido (sugere reprovar -> reprovou; confirmar leitura -> aprovou) e o acerto do
- * motivo sugerido entre as reprovadas. Atencao e sem foto nao sugerem lado. */
-export function PainelSugestao({ s }: { s: ConcordanciaSugestao }) {
-  const lado: Partial<Record<string, string>> = {
-    sugere_reprovar: "reprovadas",
-    confirmar_leitura: "aprovadas",
-  };
+ * motivo sugerido entre as reprovadas. O numero principal e so de decisoes UNITARIAS: o
+ * lote vem a parte (aprovar em lote "Confirmar leitura" concorda por construcao). */
+export function PainelSugestao({
+  s,
+  politicas,
+  politica,
+  onPolitica,
+}: {
+  s: ConcordanciaSugestao;
+  politicas: string[];
+  politica: string | null;
+  onPolitica: (p: string | null) => void;
+}) {
+  const filasLote = (s.filas_lote ?? []).filter((f) => f.decididas > 0);
+  const porPolitica = politica ? [] : (s.por_politica ?? []);
   return (
     <Card withBorder data-testid="painel-sugestao">
-      <Group justify="space-between" mb="xs">
+      <Group justify="space-between" mb="xs" wrap="wrap">
         <Title order={5}>Concordância com a sugestão</Title>
-        <Text size="sm" c="dimmed">
-          {num(s.decididas)} decisões de analista
-        </Text>
+        <Group gap="sm">
+          <Select
+            aria-label="política da sugestão"
+            data={[{ value: "", label: "Todas as políticas" }, ...politicas.map((p) => ({ value: p, label: p }))]}
+            value={politica ?? ""}
+            onChange={(v) => onPolitica(v ? v : null)}
+            allowDeselect={false}
+            size="xs"
+            w={200}
+            data-testid="seletor-politica"
+          />
+          <Text size="sm" c="dimmed" data-testid="sugestao-unitarias">
+            {num(s.decididas)} decisões unitárias
+          </Text>
+        </Group>
       </Group>
       <Text size="xs" c="dimmed" mb="sm">
-        A máquina só sugere a fila; quem decide é o analista. Concordância: em “Sugere reprovar”, a fração
-        reprovada; em “Confirmar leitura”, a aprovada. Motivo top-1/top-2: entre as reprovadas que tinham
-        motivo sugerido, a fração em que o motivo do analista é o 1º da máquina, ou um dos 2 primeiros. Só
-        contas reais.
+        A máquina só sugere a fila; quem decide é o analista. Número principal: só decisões uma a uma.
+        Concordância: em “Sugere reprovar”, a fração reprovada; em “Confirmar leitura”, a aprovada. Motivo
+        top-1/top-2: entre as reprovadas com motivo sugerido, a fração em que o motivo do analista é o 1º da
+        máquina, ou um dos 2 primeiros; “vocabulário do modelo” conta só reflexo, foco, obstrução e distância
+        com display. Só contas reais.
       </Text>
       {s.decididas === 0 ? (
         <Text size="sm" c="dimmed" data-testid="sugestao-vazia">
-          Nenhuma decisão de analista com fila sugerida ainda.
+          Nenhuma decisão unitária de analista com fila sugerida ainda.
         </Text>
       ) : (
-        <Table striped data-testid="tabela-sugestao">
-          <Table.Thead>
-            <Table.Tr>
-              <Table.Th>Fila sugerida</Table.Th>
-              <Table.Th>Decididas</Table.Th>
-              <Table.Th>Aprovadas</Table.Th>
-              <Table.Th>Reprovadas</Table.Th>
-              <Table.Th>Em lote</Table.Th>
-              <Table.Th>Concordância</Table.Th>
-              <Table.Th>Motivo top-1</Table.Th>
-              <Table.Th>Motivo top-2</Table.Th>
-            </Table.Tr>
-          </Table.Thead>
-          <Table.Tbody>
-            {s.filas.map((f) => (
-              <Table.Tr key={f.fila ?? "sem"}>
-                <Table.Td>
-                  <Badge
-                    variant="light"
-                    color={FILAS.find((x) => x.valor === f.fila)?.cor ?? "gray"}
-                    tt="none"
-                  >
-                    {rotuloFila(f.fila)}
-                  </Badge>
-                </Table.Td>
-                <Table.Td>{num(f.decididas)}</Table.Td>
-                <Table.Td>{num(f.aprovadas)}</Table.Td>
-                <Table.Td>{num(f.reprovadas)}</Table.Td>
-                <Table.Td>{num(f.em_lote)}</Table.Td>
-                <Table.Td>
-                  {f.concordancia == null ? (
-                    <Text span size="xs" c="dimmed">
-                      sem lado sugerido
-                    </Text>
-                  ) : (
-                    <>
-                      {pct(f.concordancia)}{" "}
-                      <Text span size="xs" c="dimmed">
-                        {f.fila ? lado[f.fila] : ""}
-                      </Text>
-                    </>
-                  )}
-                </Table.Td>
-                <Table.Td>{f.motivo_top1 == null ? "—" : pct(f.motivo_top1)}</Table.Td>
-                <Table.Td>
-                  {f.motivo_top2 == null ? "—" : pct(f.motivo_top2)}{" "}
-                  {f.reprovadas_com_motivo_sugerido > 0 && (
-                    <Text span size="xs" c="dimmed">
-                      (n {num(f.reprovadas_com_motivo_sugerido)})
-                    </Text>
-                  )}
-                </Table.Td>
+        <TabelaUnitaria filas={s.filas} />
+      )}
+
+      <Stack gap={4} mt="md" data-testid="sugestao-lote">
+        <Group gap="xs">
+          <Title order={6}>Decisões em lote</Title>
+          <Badge variant="outline" color="gray" size="sm">
+            à parte
+          </Badge>
+          <Text size="sm" c="dimmed">
+            {num(s.decididas_em_lote ?? 0)} decisões
+          </Text>
+        </Group>
+        <Text size="xs" c="dimmed">
+          Fora do número principal: aprovar em lote “Confirmar leitura” concorda com a sugestão por
+          construção, e o lote mede o analista escolhendo a seleção, não a máquina.
+        </Text>
+        {filasLote.length > 0 && (
+          <Table striped>
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>Fila sugerida</Table.Th>
+                <Table.Th>Decididas</Table.Th>
+                <Table.Th>Aprovadas</Table.Th>
+                <Table.Th>Reprovadas</Table.Th>
+                <Table.Th>Concordância</Table.Th>
               </Table.Tr>
-            ))}
-          </Table.Tbody>
-        </Table>
+            </Table.Thead>
+            <Table.Tbody>
+              {filasLote.map((f) => (
+                <Table.Tr key={f.fila ?? "sem"}>
+                  <Table.Td>
+                    <BadgeFila fila={f.fila} />
+                  </Table.Td>
+                  <Table.Td>{num(f.decididas)}</Table.Td>
+                  <Table.Td>{num(f.aprovadas)}</Table.Td>
+                  <Table.Td>{num(f.reprovadas)}</Table.Td>
+                  <Table.Td>{celulaConcordancia(f)}</Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        )}
+      </Stack>
+
+      {porPolitica.length > 0 && (
+        <Stack gap={4} mt="md">
+          <Title order={6}>Por política</Title>
+          <Text size="xs" c="dimmed">
+            p_reprovar e cena só se comparam dentro da mesma política. Decisões unitárias.
+          </Text>
+          <Table striped data-testid="tabela-por-politica">
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>Política</Table.Th>
+                <Table.Th>Unitárias</Table.Th>
+                <Table.Th>Em lote</Table.Th>
+                <Table.Th>Sugere reprovar: reprovadas</Table.Th>
+                <Table.Th>Confirmar leitura: aprovadas</Table.Th>
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {porPolitica.map((pp) => {
+                const fila = (f: string) => pp.filas.find((x) => x.fila === f);
+                return (
+                  <Table.Tr key={pp.politica ?? "sem"}>
+                    <Table.Td ff="monospace">{pp.politica ?? "sem política"}</Table.Td>
+                    <Table.Td>{num(pp.decididas)}</Table.Td>
+                    <Table.Td>{num(pp.decididas_em_lote)}</Table.Td>
+                    <Table.Td>{pct(fila("sugere_reprovar")?.concordancia)}</Table.Td>
+                    <Table.Td>{pct(fila("confirmar_leitura")?.concordancia)}</Table.Td>
+                  </Table.Tr>
+                );
+              })}
+            </Table.Tbody>
+          </Table>
+        </Stack>
       )}
     </Card>
   );
@@ -584,7 +700,18 @@ export function Metricas() {
   const d = useQuery({ queryKey: ["metricas", "drift"], queryFn: metricas.drift });
   const e = useQuery({ queryKey: ["metricas", "auto-aprovacao"], queryFn: metricas.autoAprovacao });
   const a = useQuery({ queryKey: ["metricas", "auditoria"], queryFn: metricas.auditoria });
-  const sg = useQuery({ queryKey: ["metricas", "sugestao"], queryFn: metricas.sugestao });
+  // Sem politica: o geral e a lista de politicas (por_politica). Com politica: so ela.
+  const [politica, setPolitica] = useState<string | null>(null);
+  const sgGeral = useQuery({ queryKey: ["metricas", "sugestao", null], queryFn: () => metricas.sugestao() });
+  const sgPolitica = useQuery({
+    queryKey: ["metricas", "sugestao", politica],
+    queryFn: () => metricas.sugestao(politica ?? undefined),
+    enabled: politica !== null,
+  });
+  const sg = politica ? sgPolitica : sgGeral;
+  const politicas = (sgGeral.data?.por_politica ?? [])
+    .map((pp) => pp.politica)
+    .filter((x): x is string => x != null);
   const m = q.data;
 
   return (
@@ -596,7 +723,7 @@ export function Metricas() {
         </Alert>
       )}
       {sg.data ? (
-        <PainelSugestao s={sg.data} />
+        <PainelSugestao s={sg.data} politicas={politicas} politica={politica} onPolitica={setPolitica} />
       ) : (
         !sg.isError && (
           <Card withBorder>

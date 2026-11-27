@@ -149,4 +149,26 @@ describe("PainelLeitura", () => {
     expect(screen.getByText("40%")).toBeInTheDocument();
     expect(screen.queryByTestId("sugestao-modelo")).not.toBeInTheDocument();
   });
+
+  it("mostra a politica da sugestao discreta e marca como legado a de politica anterior", () => {
+    const base = { ...leitura([]), fila_sugerida: "sugere_reprovar" as const, p_reprovar: 0.9 };
+    const { unmount } = render(
+      <MantineProvider>
+        <PainelLeitura leitura={{ ...base, politica_sugestao: "politica@v3", rodada_sugestao: "r9", cena_prevista: "sem_display" }} />
+      </MantineProvider>,
+    );
+    expect(screen.getByTestId("politica-sugestao")).toHaveTextContent("politica@v3 · r9");
+    expect(screen.queryByTestId("sugestao-legada")).not.toBeInTheDocument();
+    expect(screen.getByTestId("sugestao-modelo")).toHaveTextContent("Cena prevista: sem display");
+    unmount();
+
+    render(
+      <MantineProvider>
+        <PainelLeitura leitura={{ ...base, politica_sugestao: "politica@v1", cena_prevista: "nao_medidor" }} />
+      </MantineProvider>,
+    );
+    expect(screen.getByTestId("sugestao-legada")).toHaveTextContent("legado");
+    expect(screen.getByTestId("politica-sugestao")).toHaveTextContent("política anterior à vigente");
+    expect(screen.getByTestId("sugestao-modelo")).toHaveTextContent("Cena prevista: não é medidor");
+  });
 });

@@ -4,12 +4,13 @@
  */
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
   AutoAprovacao,
   ConcordanciaAuditoria,
+  ConcordanciaFila,
   ConcordanciaSugestao,
   LoteDrift,
   MetricasDrift,
@@ -278,52 +279,65 @@ const auditoria: ConcordanciaAuditoria = {
   ],
 };
 
+const fila = (
+  f: ConcordanciaFila["fila"],
+  d: number,
+  apr: number,
+  rep: number,
+  conc: number | null,
+  extra: Partial<ConcordanciaFila> = {},
+): ConcordanciaFila => ({
+  fila: f,
+  decididas: d,
+  aprovadas: apr,
+  reprovadas: rep,
+  em_lote: 0,
+  concordancia: conc,
+  reprovadas_com_motivo_sugerido: 0,
+  motivo_top1: null,
+  motivo_top2: null,
+  reprovadas_com_motivo_do_modelo: null,
+  motivo_top1_modelo: null,
+  motivo_top2_modelo: null,
+  ...extra,
+});
+
+// So decisoes UNITARIAS em `decididas`/`filas`; o lote vem a parte.
 const sugestao: ConcordanciaSugestao = {
   decididas: 140,
   filas: [
-    {
-      fila: "sugere_reprovar",
-      decididas: 80,
-      aprovadas: 8,
-      reprovadas: 72,
-      em_lote: 60,
-      concordancia: 0.9,
+    fila("sugere_reprovar", 80, 8, 72, 0.9, {
       reprovadas_com_motivo_sugerido: 50,
       motivo_top1: 0.62,
       motivo_top2: 0.84,
+      reprovadas_com_motivo_do_modelo: 40,
+      motivo_top1_modelo: 0.7,
+      motivo_top2_modelo: 0.9,
+    }),
+    fila("atencao", 10, 1, 9, null, { reprovadas_com_motivo_sugerido: 6, motivo_top1: 0.5, motivo_top2: 0.6667 }),
+    fila("confirmar_leitura", 50, 40, 10, 0.8),
+    fila("sem_foto", 0, 0, 0, null),
+  ],
+  politica: null,
+  decididas_em_lote: 300,
+  filas_lote: [
+    fila("sugere_reprovar", 200, 5, 195, 0.975, { em_lote: 200 }),
+    fila("confirmar_leitura", 100, 100, 0, 1, { em_lote: 100 }),
+  ],
+  por_politica: [
+    {
+      politica: "politica@v3",
+      decididas: 120,
+      decididas_em_lote: 280,
+      filas: [fila("sugere_reprovar", 70, 7, 63, 0.9), fila("confirmar_leitura", 50, 40, 10, 0.8)],
+      filas_lote: [],
     },
     {
-      fila: "atencao",
-      decididas: 10,
-      aprovadas: 1,
-      reprovadas: 9,
-      em_lote: 0,
-      concordancia: null,
-      reprovadas_com_motivo_sugerido: 6,
-      motivo_top1: 0.5,
-      motivo_top2: 0.6667,
-    },
-    {
-      fila: "confirmar_leitura",
-      decididas: 50,
-      aprovadas: 40,
-      reprovadas: 10,
-      em_lote: 5,
-      concordancia: 0.8,
-      reprovadas_com_motivo_sugerido: 0,
-      motivo_top1: null,
-      motivo_top2: null,
-    },
-    {
-      fila: "sem_foto",
-      decididas: 0,
-      aprovadas: 0,
-      reprovadas: 0,
-      em_lote: 0,
-      concordancia: null,
-      reprovadas_com_motivo_sugerido: 0,
-      motivo_top1: null,
-      motivo_top2: null,
+      politica: "politica@v1",
+      decididas: 20,
+      decididas_em_lote: 20,
+      filas: [fila("sugere_reprovar", 10, 1, 9, 0.9)],
+      filas_lote: [],
     },
   ],
 };
@@ -349,25 +363,52 @@ describe("Metricas", () => {
     m.sugestao.mockResolvedValue(sugestao);
   });
 
-  it("concordancia com a sugestao por fila, com motivo top-1/top-2", async () => {
+  it("concordancia com a sugestao: numero principal so unitario, top-k amplo e do modelo", async () => {
     renderizar();
     const painel = await screen.findByTestId("painel-sugestao");
-    expect(painel).toHaveTextContent("140 decisões de analista");
-    const linha = (rotulo: string) => within(painel).getByText(rotulo).closest("tr")!;
+    expect(within(painel).getByTestId("sugestao-unitarias")).toHaveTextContent("140 decisões unitárias");
+    const tabela = within(painel).getByTestId("tabela-sugestao");
+    const linha = (rotulo: string) => within(tabela).getByText(rotulo).closest("tr")!;
     const reprovar = linha("Sugere reprovar");
     expect(reprovar).toHaveTextContent("80");
-    expect(reprovar).toHaveTextContent("60"); // em lote
     expect(reprovar).toHaveTextContent(/90,0\s*%.*reprovadas/);
-    expect(reprovar).toHaveTextContent("62,0%");
-    expect(reprovar).toHaveTextContent("84,0%");
-    expect(reprovar).toHaveTextContent("(n 50)");
+    expect(reprovar).toHaveTextContent("62,0% · 84,0% (n 50)");
+    expect(reprovar).toHaveTextContent("70,0% · 90,0% (n 40)"); // vocabulario do modelo
     expect(linha("Atenção")).toHaveTextContent("sem lado sugerido");
     expect(linha("Confirmar leitura")).toHaveTextContent(/80,0\s*%.*aprovadas/);
     expect(linha("Sem foto")).toHaveTextContent("—");
   });
 
+  it("lote a parte e rotulado, fora do numero principal", async () => {
+    renderizar();
+    const lote = await screen.findByTestId("sugestao-lote");
+    expect(lote).toHaveTextContent("Decisões em lote");
+    expect(lote).toHaveTextContent("à parte");
+    expect(lote).toHaveTextContent("300 decisões");
+    expect(within(lote).getByText("Sugere reprovar").closest("tr")).toHaveTextContent("97,5%");
+    expect(within(screen.getByTestId("tabela-sugestao")).queryByText("200")).not.toBeInTheDocument();
+  });
+
+  it("por politica: tabela sem filtro; o seletor pede a politica a API", async () => {
+    renderizar();
+    const tabela = await screen.findByTestId("tabela-por-politica");
+    expect(within(tabela).getByText("politica@v3").closest("tr")).toHaveTextContent("120");
+    expect(within(tabela).getByText("politica@v1")).toBeInTheDocument();
+
+    m.sugestao.mockImplementation(async (p?: string) =>
+      p === "politica@v1"
+        ? { ...sugestao, politica: "politica@v1", decididas: 20, por_politica: [] }
+        : sugestao,
+    );
+    fireEvent.click(screen.getByRole("textbox", { name: "política da sugestão" }));
+    fireEvent.click(await screen.findByRole("option", { name: "politica@v1" }));
+    await waitFor(() => expect(m.sugestao).toHaveBeenCalledWith("politica@v1"));
+    expect(await screen.findByText("20 decisões unitárias")).toBeInTheDocument();
+    expect(screen.queryByTestId("tabela-por-politica")).not.toBeInTheDocument();
+  });
+
   it("sem decisao com fila sugerida: mensagem de vazio", async () => {
-    m.sugestao.mockResolvedValue({ decididas: 0, filas: [] });
+    m.sugestao.mockResolvedValue({ decididas: 0, filas: [], decididas_em_lote: 0, filas_lote: [], por_politica: [] });
     renderizar();
     expect(await screen.findByTestId("sugestao-vazia")).toBeInTheDocument();
   });

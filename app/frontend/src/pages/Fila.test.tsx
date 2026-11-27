@@ -138,13 +138,13 @@ describe("Fila (abas v2)", () => {
     expect(f.listar).toHaveBeenCalledWith(expect.objectContaining({ fila: "sem_foto" }));
   });
 
-  it("aba de legado so aparece com leitura sem sugestao e pede a proxima sem filtro", async () => {
+  it("aba de legado so aparece com leitura sem sugestao e pede so as sem sugestao", async () => {
     f.resumo.mockResolvedValue(resumo([0, 0, 0, 0], 4));
     renderizar();
     const aba = await screen.findByTestId("aba-legado");
     fireEvent.click(aba);
     await screen.findByText("leitura #7");
-    expect(f.proxima).toHaveBeenLastCalledWith([], {});
+    expect(f.proxima).toHaveBeenLastCalledWith([], { sem_sugestao: true });
   });
 
   it("falha no resumo avisa, mas a fila continua utilizavel", async () => {

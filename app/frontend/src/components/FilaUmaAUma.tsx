@@ -40,7 +40,7 @@ function liberarEmSegundoPlano(id: number): void {
 }
 
 interface Props {
-  /** Fila sugerida a trabalhar; nula = sem filtro (inclui leitura sem sugestao, legado). */
+  /** Fila sugerida a trabalhar; nula = so leituras sem sugestao (legado, `sem_sugestao=true`). */
   fila: FilaSugerida | null;
   /** Confirmar leitura: a leitura declarada em destaque, para conferir com o display. */
   destacarLeitura?: boolean;
@@ -66,7 +66,10 @@ export function FilaUmaAUma({ fila: filaSugerida, destacarLeitura = false, onDec
   const atualRef = useRef<LeituraOut | null>(null);
   atualRef.current = atual;
   const montado = useRef(true);
-  const filtro = useMemo(() => (filaSugerida ? { fila: filaSugerida } : {}), [filaSugerida]);
+  const filtro = useMemo(
+    () => (filaSugerida ? { fila: filaSugerida } : { sem_sugestao: true }),
+    [filaSugerida],
+  );
 
   const urlFoto = atual?.foto_principal?.url ?? null;
   const { data: srcFoto, isLoading: carregandoFoto } = useFoto(urlFoto);
@@ -202,7 +205,8 @@ export function FilaUmaAUma({ fila: filaSugerida, destacarLeitura = false, onDec
   if (filaVazia) {
     return (
       <Alert color="green" title="Fila vazia" role="status">
-        Não há itens {filaSugerida ? `em "${rotuloFila(filaSugerida)}"` : ""} aguardando revisão.{" "}
+        Não há itens {filaSugerida ? `em "${rotuloFila(filaSugerida)}"` : "sem sugestão"} aguardando
+        revisão.{" "}
         {decididas > 0 && `Você decidiu ${decididas} nesta sessão.`}
         <Group mt="sm">
           <Button variant="light" onClick={() => void carregarProxima()}>

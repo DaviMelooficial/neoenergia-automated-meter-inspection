@@ -31,6 +31,9 @@ export type MotivoSugerido = S["MotivoSugeridoOut"];
 export type ResumoFilaHumana = S["ResumoFilaHumanaOut"];
 export type DecisaoLoteIn = S["DecisaoLoteIn"];
 export type DecisaoLoteOut = S["DecisaoLoteOut"];
+export type RecusaLote = NonNullable<S["DecisaoLoteItemOut"]["recusa"]>;
+/** Motivos que a API filtra pelo top-1 sugerido (`motivo=` em /fila-humana e /proxima). */
+export type MotivoFiltro = "reflexo" | "foco" | "obstrucao" | "distancia";
 
 export const ORDEM_PAPEL: Record<Papel, number> = { auditor: 1, supervisor: 2, admin: 3 };
 
@@ -84,11 +87,29 @@ export const FILAS: { valor: FilaSugerida; rotulo: string; cor: string; descrica
 export const rotuloFila = (f: FilaSugerida | null | undefined) =>
   f ? (FILAS.find((x) => x.valor === f)?.rotulo ?? f) : "sem sugestão";
 
+/**
+ * Politica da sugestao vigente. A API nao expoe a politica ativa para o papel auditor
+ * (so /metricas, supervisor+), entao o front fixa a versao: sugestao de outra politica e
+ * mostrada como legado (p_reprovar e cena so se comparam dentro da mesma politica).
+ */
+export const POLITICA_VIGENTE = "politica@v3";
+
+/** Cenas do detector: v1 tem 4 (digital, eletromecanico, ocorrencia, nao_medidor); v3 tem 3
+ * (digital, eletromecanico, sem_display). Leia sempre junto com `politica_sugestao`. */
 export const ROTULO_CENA: Record<string, string> = {
   digital: "digital",
   eletromecanico: "eletromecânico",
   ocorrencia: "ocorrência",
   nao_medidor: "não é medidor",
+  sem_display: "sem display",
+};
+
+/** O que cada recusa do lote quer dizer, para o analista. */
+export const ROTULO_RECUSA: Record<RecusaLote, string> = {
+  nao_encontrada: "leitura não encontrada",
+  indisponivel: "decidida ou reservada por outro analista, ou já fora da fila",
+  fila_mudou: "a sugestão do modelo mudou de fila depois da listagem; confira na outra aba",
+  ja_decidida_por_voce: "já decidida por você",
 };
 
 // ------------------------------------------------------------------ auth
@@ -108,14 +129,21 @@ export const fila = {
       lote?: string;
       nota?: string;
       fila?: FilaSugerida;
+      politica?: string;
+      motivo?: MotivoFiltro;
+      sem_sugestao?: boolean;
       ordenar?: "antigas" | "recentes";
       pagina?: number;
       por_pagina?: number;
     } = {},
   ) => api.get<PaginaLeituras>("/fila-humana", { params }).then((r) => r.data),
-  resumo: (lote?: string) =>
-    api.get<ResumoFilaHumana>("/fila-humana/resumo", { params: { lote } }).then((r) => r.data),
-  proxima: (excluir: number[] = [], filtro: { lote?: string; fila?: FilaSugerida } = {}) =>
+  resumo: (params: { lote?: string; politica?: string } = {}) =>
+    api.get<ResumoFilaHumana>("/fila-humana/resumo", { params }).then((r) => r.data),
+  /** `fila` e `sem_sugestao` juntos dao 422: o legado e justamente o que nao tem fila. */
+  proxima: (
+    excluir: number[] = [],
+    filtro: { lote?: string; fila?: FilaSugerida; sem_sugestao?: boolean } = {},
+  ) =>
     api
       .post<LeituraOut>("/fila-humana/proxima", null, {
         params: { excluir, ...filtro },
@@ -168,6 +196,7 @@ export type ConcordanciaAuditoria = S["ConcordanciaAuditoriaOut"];
 export type ItemAuditoria = S["ItemAuditoriaOut"];
 export type ConcordanciaSugestao = S["ConcordanciaSugestaoOut"];
 export type ConcordanciaFila = S["ConcordanciaFilaOut"];
+export type ConcordanciaPolitica = S["ConcordanciaPoliticaOut"];
 export type AuditoriaDecisao = S["AuditoriaDecisaoOut"];
 
 export const metricas = {
@@ -175,7 +204,8 @@ export const metricas = {
   drift: () => api.get<MetricasDrift>("/metricas/drift").then((r) => r.data),
   autoAprovacao: () => api.get<AutoAprovacao>("/metricas/auto-aprovacao").then((r) => r.data),
   auditoria: () => api.get<ConcordanciaAuditoria>("/metricas/auditoria").then((r) => r.data),
-  sugestao: () => api.get<ConcordanciaSugestao>("/metricas/sugestao").then((r) => r.data),
+  sugestao: (politica?: string) =>
+    api.get<ConcordanciaSugestao>("/metricas/sugestao", { params: { politica } }).then((r) => r.data),
 };
 
 // ------------------------------------------------------------------ auditoria amostral

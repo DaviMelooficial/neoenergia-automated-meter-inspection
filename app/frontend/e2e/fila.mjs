@@ -2,7 +2,8 @@
  * Fila da solucao v2, ponta a ponta no Chrome real:
  *   login -> abas com contagem -> decisoes uma a uma SO pelo teclado (Atencao ou
  *   Confirmar leitura) -> lote em "Sugere reprovar" (selecao com Shift+clique, dialogo
- *   de confirmacao, resultado) -> recarregar /fila sem 404 -> conferir no banco via API.
+ *   de confirmacao, resultado; o front manda `fila` e `chave_idempotencia`) -> recarregar
+ *   /fila sem 404 -> conferir no banco via API.
  *
  * Pre-requisitos: stack no ar (make up) com itens em fila_humana ja com fila sugerida, e
  * um usuario auditor com senha ja trocada. Nao roda no `make test`: e um roteiro
@@ -138,9 +139,17 @@ try {
     await page.waitForSelector('[data-testid="resultado-lote"]', { timeout: 15000 });
     const resultado = await page.$eval('[data-testid="resultado-lote"]', (e) => e.textContent);
     console.log(`lote: "${pergunta}" -> ${resultado.split("As recusadas")[0]}`);
+    // recusadas ficam marcadas na grade; "ja decidida por voce" conta como decidida
     for (const id of alvo) {
       const recusada = await page.$(`[data-testid="recusada-${id}"]`);
       if (!recusada) decididas.push({ id, decisao: "reprovada", em_lote: true });
+    }
+    const lote = decididas.filter((d) => d.em_lote);
+    if (lote.length) {
+      const r = await get(`/leituras/${lote[0].id}`);
+      if (r.revisoes.at(-1)?.fila_sugerida !== "sugere_reprovar") {
+        throw new Error(`leitura ${lote[0].id}: revisao do lote sem a fila sugerida`);
+      }
     }
   } else {
     console.log("lote: sugere_reprovar vazia ou E2E_LOTE=0, passo pulado");

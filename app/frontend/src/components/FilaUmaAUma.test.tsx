@@ -257,10 +257,11 @@ describe("FilaUmaAUma", () => {
     expect(filaMock.proxima).toHaveBeenCalledWith([], { fila: "confirmar_leitura" });
   });
 
-  it("sem fila (legado) pede a proxima sem filtro", async () => {
+  it("sem fila (legado) pede so leituras sem sugestao, sem mandar fila junto", async () => {
     renderizar({ fila: null });
     await screen.findByText("leitura #1");
-    expect(filaMock.proxima).toHaveBeenCalledWith([], {});
+    expect(filaMock.proxima).toHaveBeenCalledWith([], { sem_sugestao: true });
+    expect(filaMock.listar).toHaveBeenCalledWith({ sem_sugestao: true, por_pagina: 4 });
   });
 
   it("proxima em voo no unmount: a resposta que chega depois devolve a reserva", async () => {

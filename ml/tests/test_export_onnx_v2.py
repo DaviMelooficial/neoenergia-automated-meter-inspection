@@ -8,7 +8,7 @@ import onnxruntime as ort
 import pandas as pd
 import pytest
 import torch
-from mlinsp import modelo, qualidade
+from mlinsp import export_onnx_v2, modelo, qualidade
 from mlinsp import qualidade_v2 as q2
 from mlinsp.export_onnx import gravar_contrato, publicar
 from mlinsp.export_onnx_v2 import (
@@ -16,6 +16,7 @@ from mlinsp.export_onnx_v2 import (
     SAIDAS,
     conferir_resumo,
     exportar,
+    exportar_verificado,
     limiares_semente,
     metricas_teste,
     modelo_v2,
@@ -23,7 +24,13 @@ from mlinsp.export_onnx_v2 import (
     p_reprovar,
     paridade,
 )
-from mlinsp.treino_qualidade_v2 import arquivo_modelo, semente_producao
+from mlinsp.treino_qualidade_v2 import (
+    TOL_REPRODUCAO,
+    arquivo_modelo,
+    conferir_reproducao,
+    gravar_pesos,
+    semente_producao,
+)
 
 RAIZ = Path(__file__).resolve().parents[2]
 
@@ -143,11 +150,13 @@ def test_conferir_resumo_recusa_limiar_ou_metrica_divergente():
          "motivo_top1": 0.6, "motivo_top2": 0.8}
     resumo = {"limiares": {"v2": [{"precisao95": 0.1, "youden": 0.1}, dict(lim)]},
               "sementes": {"v2": [{}, m]}}
-    conferir_resumo(resumo, [0, 2], 2, lim, teste)  # a semente 2 e a segunda posicao
+    # o resumo guarda as sementes em ordem crescente: a semente 2 e a segunda posicao mesmo
+    # quando a lista chega fora de ordem
+    conferir_resumo(resumo, [2, 0], 2, lim, teste)
     with pytest.raises(SystemExit, match="limiar precisao95"):
-        conferir_resumo(resumo, [0, 2], 2, lim | {"precisao95": 0.81}, teste)
+        conferir_resumo(resumo, [2, 0], 2, lim | {"precisao95": 0.81}, teste)
     with pytest.raises(SystemExit, match="auroc_rota"):
-        conferir_resumo(resumo, [0, 2], 2, lim, teste | {"auroc_rota": 0.95})
+        conferir_resumo(resumo, [2, 0], 2, lim, teste | {"auroc_rota": 0.95})
 
 
 def test_contrato_v2_tem_o_formato_do_v1_mais_os_campos_da_v2(tmp_path):
@@ -196,3 +205,51 @@ def test_semente_de_producao_e_a_de_menor_perda_do_principal():
 def test_nome_do_arquivo_de_pesos():
     assert arquivo_modelo(Path("a"), "b9aecaf9856b", 613, 2) == Path(
         "a/modelo_b9aecaf9856b_v2_n613_s2.pt")
+
+
+def test_exportar_verificado_publica_so_com_paridade_e_nao_deixa_temporario(tmp_path):
+    m, imgs = _modelo(0), _imagens(2)
+    tmp, destino = tmp_path / "qualidade@v2.onnx.tmp", tmp_path / "qualidade@v2.onnx"
+    with pytest.raises(SystemExit, match="paridade torch x onnxruntime falhou"):
+        exportar_verificado(m, imgs, tmp, destino, tolerancia=0.0)
+    assert not tmp.exists() and not destino.exists()
+    par = exportar_verificado(m, imgs, tmp, destino)
+    assert par["criterio"] < 1e-4 and destino.exists() and not tmp.exists()
+    original = destino.read_bytes()
+    with pytest.raises(SystemExit, match="outro sha256"):  # outros pesos sobre o publicado
+        exportar_verificado(_modelo(1), imgs, tmp, destino)
+    assert destino.read_bytes() == original and not tmp.exists()
+
+
+def test_exportar_verificado_apaga_o_temporario_se_a_paridade_quebra(tmp_path, monkeypatch):
+    def falha(*_):
+        raise RuntimeError("onnxruntime caiu")
+
+    monkeypatch.setattr(export_onnx_v2, "paridade", falha)
+    tmp, destino = tmp_path / "qualidade@v2.onnx.tmp", tmp_path / "qualidade@v2.onnx"
+    with pytest.raises(RuntimeError, match="onnxruntime caiu"):
+        exportar_verificado(_modelo(0), _imagens(2), tmp, destino)
+    assert not tmp.exists() and not destino.exists()
+
+
+def test_retreino_so_passa_se_reproduz_os_logits():
+    conferir_reproducao(0.0)
+    conferir_reproducao(TOL_REPRODUCAO)
+    for dif in (TOL_REPRODUCAO * 2, 1e-3, float("nan")):
+        with pytest.raises(SystemExit, match="pesos NAO gravados"):
+            conferir_reproducao(dif)
+
+
+def test_gravar_pesos_nao_sobrescreve_outros_pesos(tmp_path):
+    destino = tmp_path / "modelo.pt"
+    estado = {k: v.clone() for k, v in _modelo(0).state_dict().items()}
+    assert gravar_pesos(estado, destino) is True
+    antes = destino.read_bytes()
+    assert gravar_pesos({k: v.clone() for k, v in estado.items()}, destino) is False  # identico
+    outro = {k: v.clone() for k, v in _modelo(1).state_dict().items()}
+    with pytest.raises(SystemExit, match="outros pesos"):
+        gravar_pesos(outro, destino)
+    faltando = {k: v for k, v in estado.items() if not k.startswith("cabecas.cabecas.motivo")}
+    with pytest.raises(SystemExit, match="outros pesos"):
+        gravar_pesos(faltando, destino)
+    assert destino.read_bytes() == antes

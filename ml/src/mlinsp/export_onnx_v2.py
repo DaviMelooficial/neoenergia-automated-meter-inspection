@@ -120,6 +120,23 @@ def paridade(m: modelo.ModeloTriagem, onnx: Path, imagens: torch.Tensor) -> dict
             "criterio": criterio, "formas": {n: list(out[n].shape) for n in SAIDAS}}
 
 
+def exportar_verificado(m: modelo.ModeloTriagem, imagens: torch.Tensor, temporario: Path,
+                        destino: Path, tolerancia: float = TOLERANCIA) -> dict:
+    """Exporta para `temporario`, mede a paridade e so publica em `destino` se o criterio
+    ficar abaixo de `tolerancia`. O temporario nunca sobra: nem com paridade reprovada, nem
+    com erro no meio, nem com o `publicar` recusando outro sha."""
+    try:
+        exportar(m, temporario)
+        par = paridade(m, temporario, imagens)
+        if not par["criterio"] < tolerancia:
+            raise SystemExit(f"paridade torch x onnxruntime falhou: {par} (tolerancia "
+                             f"{tolerancia})")
+        publicar(temporario, destino)
+    finally:
+        temporario.unlink(missing_ok=True)
+    return par
+
+
 def ler_rotulos(dir_art: Path, chave: str, conjunto: str) -> pd.DataFrame:
     """rotulos_<conjunto>_<chave>.csv gravado pelo treino (sem leitura), como o relatorio le."""
     r = pd.read_csv(dir_art / f"rotulos_{conjunto}_{chave}.csv",
@@ -255,19 +272,13 @@ def main(argv: list[str] | None = None) -> int:
     if len(imagens) < MIN_FOTOS_PARIDADE:
         raise SystemExit(f"so {len(imagens)} fotos para a paridade (minimo {MIN_FOTOS_PARIDADE})")
 
-    temporario = args.artefatos / f"{VERSAO}.onnx.tmp"
-    exportar(m, temporario)
-    par = paridade(m, temporario, imagens)
     # informativo: torch em CPU contra os logits do treino (MPS), nas mesmas fotos
     ref_cpu = qualidade.prever(m, imagens, torch.device("cpu"))
-    par["max_dif_logits_cpu_vs_treino"] = max(
-        float(np.abs(ref_cpu[k] - np.concatenate([lg[s][k] for s in CONJUNTOS])).max())
-        for k in SAIDAS)
-    if not par["criterio"] < TOLERANCIA:
-        temporario.unlink()
-        raise SystemExit(f"paridade torch x onnxruntime falhou: {par} (tolerancia {TOLERANCIA})")
+    dif_cpu = max(float(np.abs(ref_cpu[k] - np.concatenate([lg[s][k] for s in CONJUNTOS])).max())
+                  for k in SAIDAS)
     destino = args.artefatos / f"{VERSAO}.onnx"
-    publicar(temporario, destino)
+    par = exportar_verificado(m, imagens, args.artefatos / f"{VERSAO}.onnx.tmp", destino)
+    par["max_dif_logits_cpu_vs_treino"] = dif_cpu
 
     contrato = montar_contrato(chave=chave, semente=semente, origem=origem_do_codigo(args.repo),
                                onnx=destino, lim=lim, par=par, teste=teste)

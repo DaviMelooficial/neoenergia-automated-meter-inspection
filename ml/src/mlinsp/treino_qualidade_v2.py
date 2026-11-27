@@ -214,6 +214,26 @@ def arquivo_modelo(dir_art: Path, chave: str, n: int, semente: int) -> Path:
     return dir_art / f"modelo_{chave}_v2_n{n}_s{semente}.pt"
 
 
+def conferir_reproducao(dif: float, tolerancia: float = TOL_REPRODUCAO) -> None:
+    """Recusa (SystemExit) se o retreino nao reproduz os logits gravados; NaN tambem recusa."""
+    if not dif <= tolerancia:
+        raise SystemExit(f"retreino nao reproduz os logits gravados (diferenca {dif:.3g} > "
+                         f"{tolerancia}); pesos NAO gravados")
+
+
+def gravar_pesos(estado: dict, destino: Path) -> bool:
+    """Grava o state_dict em `destino`. Ja existindo: pesos identicos = nada a fazer (False);
+    outros pesos = recusa, sem sobrescrever. True = gravado."""
+    if destino.exists():
+        atual = torch.load(destino, map_location="cpu", weights_only=True)
+        if atual.keys() != estado.keys() or any(not torch.equal(atual[k], estado[k])
+                                                for k in estado):
+            raise SystemExit(f"{destino} ja existe com outros pesos; nao sobrescrito")
+        return False
+    torch.save(estado, destino)
+    return True
+
+
 def modelo_producao(args) -> None:
     """Retreina a semente de producao do v2 (desenho de reports/qualidade_v2/desenho.json),
     confere os logits de validacao e teste contra o npz gravado pela execucao principal e so
@@ -251,20 +271,11 @@ def modelo_producao(args) -> None:
                      gravados)
     print(f"retreino: {time.perf_counter() - t:.0f} s, epoca {hist['melhor_epoca_2']}; "
           f"max |logits - {arq_npz.name}| = {dif:.3g}", flush=True)
-    if not dif <= TOL_REPRODUCAO:
-        raise SystemExit(f"retreino nao reproduz os logits gravados (diferenca {dif:.3g} > "
-                         f"{TOL_REPRODUCAO}); pesos NAO gravados")
-    estado = {k: v.detach().cpu().clone() for k, v in m.state_dict().items()}
+    conferir_reproducao(dif)
     destino = arquivo_modelo(dir_art, chave, n, seed)
-    if destino.exists():
-        atual = torch.load(destino, map_location="cpu", weights_only=True)
-        if atual.keys() != estado.keys() or any(not torch.equal(atual[k], estado[k])
-                                                for k in estado):
-            raise SystemExit(f"{destino} ja existe com outros pesos; nao sobrescrito")
-        print(f"{destino}: ja existe, pesos identicos", flush=True)
-        return
-    torch.save(estado, destino)
-    print(f"{destino}: gravado", flush=True)
+    gravado = gravar_pesos({k: v.detach().cpu().clone() for k, v in m.state_dict().items()},
+                           destino)
+    print(f"{destino}: {'gravado' if gravado else 'ja existe, pesos identicos'}", flush=True)
 
 
 def executar(args) -> None:

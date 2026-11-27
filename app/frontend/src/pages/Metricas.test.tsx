@@ -399,6 +399,41 @@ describe("Metricas", () => {
     expect(linha("Confirmar leitura")).toHaveTextContent(/0,0\s*%.*aprovadas/);
   });
 
+  it("top-k amplo: reprovadas com motivo sem significado contadas a parte, tambem no lote", async () => {
+    m.sugestao.mockResolvedValue({
+      ...sugestao,
+      decididas: 2,
+      filas: [
+        fila("sugere_reprovar", 2, 0, 2, 1, {
+          reprovadas_com_motivo_sugerido: 1,
+          motivo_top1: 1,
+          motivo_top2: 1,
+          reprovadas_motivo_sem_significado: 1,
+        }),
+      ],
+      decididas_em_lote: 12,
+      filas_lote: [
+        fila("sugere_reprovar", 12, 0, 12, 1, {
+          em_lote: 12,
+          reprovadas_com_motivo_sugerido: 0,
+          motivo_top1: null,
+          motivo_top2: null,
+          reprovadas_motivo_sem_significado: 12,
+        }),
+      ],
+    });
+    renderizar();
+    const tabela = await screen.findByTestId("tabela-sugestao");
+    expect(within(tabela).getByTestId("sem-significado-sugere_reprovar")).toHaveTextContent(
+      "1 fora (motivo sem significado)",
+    );
+    const lote = screen.getByTestId("sugestao-lote");
+    const linha = within(lote).getByText("Sugere reprovar").closest("tr")!;
+    expect(linha).toHaveTextContent("—");
+    expect(linha).toHaveTextContent("12 fora (motivo sem significado)");
+    expect(screen.getByText(/ficam fora dos dois top-k e são contadas à parte/)).toBeInTheDocument();
+  });
+
   it("lote a parte e rotulado, fora do numero principal", async () => {
     renderizar();
     const lote = await screen.findByTestId("sugestao-lote");

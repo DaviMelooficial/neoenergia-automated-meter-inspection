@@ -118,6 +118,23 @@ function topK(t1: number | null | undefined, t2: number | null | undefined, n: n
 }
 
 /** Decisoes UNITARIAS por fila: o numero principal da maquina. */
+/** Top-k amplo e, a parte, as reprovadas cujo motivo sugerido nao tem significado (na v3:
+ * foto prevista sem display ou fila "Confirmar leitura"), que ficam fora do denominador. */
+function celulaTopkAmplo(f: ConcordanciaFila) {
+  const fora = f.reprovadas_motivo_sem_significado ?? 0;
+  return (
+    <>
+      {topK(f.motivo_top1, f.motivo_top2, f.reprovadas_com_motivo_sugerido)}
+      {fora > 0 && (
+        <Text span size="xs" c="dimmed" data-testid={`sem-significado-${f.fila}`}>
+          {" "}
+          · {num(fora)} fora (motivo sem significado)
+        </Text>
+      )}
+    </>
+  );
+}
+
 function TabelaUnitaria({ filas }: { filas: ConcordanciaFila[] }) {
   const semModelo = filas.every((f) => f.reprovadas_com_motivo_do_modelo == null);
   return (
@@ -144,7 +161,7 @@ function TabelaUnitaria({ filas }: { filas: ConcordanciaFila[] }) {
             <Table.Td>{num(f.aprovadas)}</Table.Td>
             <Table.Td>{num(f.reprovadas)}</Table.Td>
             <Table.Td>{celulaConcordancia(f)}</Table.Td>
-            <Table.Td>{topK(f.motivo_top1, f.motivo_top2, f.reprovadas_com_motivo_sugerido)}</Table.Td>
+            <Table.Td>{celulaTopkAmplo(f)}</Table.Td>
             <Table.Td
               title={
                 f.reprovadas_com_motivo_do_modelo == null
@@ -220,8 +237,9 @@ export function PainelSugestao({
         Tudo abaixo, exceto a tabela por política, é só desta política. A máquina só sugere a fila; quem decide é o analista. Número principal: só decisões uma a uma.
         Concordância: em “Sugere reprovar”, a fração reprovada; em “Confirmar leitura”, a aprovada. Motivo
         top-1/top-2: entre as reprovadas com motivo sugerido, a fração em que o motivo do analista é o 1º da
-        máquina, ou um dos 2 primeiros; “vocabulário do modelo” conta só reflexo, foco, obstrução e distância
-        com display. Só contas reais.
+        máquina, ou um dos 2 primeiros; “vocabulário do modelo” conta só reflexo, foco, obstrução e distância.
+        Na v3 o motivo sugerido só tem significado com display, em “Sugere reprovar” ou “Atenção”: foto prevista
+        sem display e “Confirmar leitura” ficam fora dos dois top-k e são contadas à parte. Só contas reais.
       </Text>
       {s.decididas === 0 ? (
         <Text size="sm" c="dimmed" data-testid="sugestao-vazia">
@@ -254,6 +272,7 @@ export function PainelSugestao({
                 <Table.Th>Aprovadas</Table.Th>
                 <Table.Th>Reprovadas</Table.Th>
                 <Table.Th>Concordância</Table.Th>
+                <Table.Th>Motivo top-1 · top-2 (amplo)</Table.Th>
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
@@ -266,6 +285,7 @@ export function PainelSugestao({
                   <Table.Td>{num(f.aprovadas)}</Table.Td>
                   <Table.Td>{num(f.reprovadas)}</Table.Td>
                   <Table.Td>{celulaConcordancia(f)}</Table.Td>
+                  <Table.Td>{celulaTopkAmplo(f)}</Table.Td>
                 </Table.Tr>
               ))}
             </Table.Tbody>

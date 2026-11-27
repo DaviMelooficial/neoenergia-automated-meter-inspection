@@ -70,7 +70,12 @@ const ITENS = [
 ];
 
 // Fotos previstas sem display: o motivo sugerido delas nao tem significado.
-const semDisplay = (id: number) => ({ ...item(id, "reflexo", 0.999), cena_prevista: "sem_display" });
+const semDisplay = (id: number) => ({
+  ...item(id, "reflexo", 0.999),
+  cena_prevista: "sem_display",
+  politica_sugestao: "politica@v3",
+  motivo_com_significado: false,
+});
 
 // "Servidor" da listagem: filtra como a API (`motivo=` so com display na v3; `cena=`).
 let servidor: LeituraResumoOut[] = ITENS;
@@ -286,6 +291,18 @@ describe("GradeLote", () => {
       const modal = document.querySelector(".mantine-Modal-content") as HTMLElement;
       expect((within(modal).getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
     });
+  });
+
+  it("confirmar leitura em lote: motivo sem significado (v3) nao aparece; legado aparece", async () => {
+    servidor = [
+      { ...item(61, "reflexo", 0.02), fila_sugerida: "confirmar_leitura", motivo_com_significado: false },
+      { ...item(62, "foco", 0.03), fila_sugerida: "confirmar_leitura" }, // sem o campo: legado
+    ];
+    renderizar({ fila: "confirmar_leitura", acoes: { reprovar: false, aprovar: true } });
+    await screen.findByTestId("grade-lote");
+    expect(within(screen.getByTestId("item-61")).queryByText(/Reflexo|Foco/)).not.toBeInTheDocument();
+    expect(within(screen.getByTestId("item-61")).queryByText("sem motivo sugerido")).not.toBeInTheDocument();
+    expect(within(screen.getByTestId("item-62")).getByText(/Foco/)).toBeInTheDocument();
   });
 
   it("recusa chave_com_outra_decisao tem mensagem propria", async () => {

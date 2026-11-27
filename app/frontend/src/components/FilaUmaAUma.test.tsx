@@ -246,6 +246,7 @@ describe("FilaUmaAUma", () => {
         fila_sugerida: "sugere_reprovar",
         politica_sugestao: "politica@v3",
         cena_prevista: "sem_display",
+        motivo_com_significado: false,
       }),
     );
     renderizar({ fila: "sugere_reprovar" });
@@ -253,6 +254,20 @@ describe("FilaUmaAUma", () => {
     expect(screen.getByTestId("motivo-sem-display")).toHaveTextContent("Sem display");
     expect(screen.queryByTestId(/^sugerido-/)).not.toBeInTheDocument();
     expect(document.querySelectorAll('input[type="radio"]:checked')).toHaveLength(0);
+  });
+
+  it("confirmar leitura na v3: motivo sem significado, nenhum sugerido e bloco omitido", async () => {
+    filaMock.proxima.mockImplementation(async () =>
+      leitura(proximoId++, {
+        fila_sugerida: "confirmar_leitura",
+        politica_sugestao: "politica@v3",
+        motivo_com_significado: false,
+      }),
+    );
+    renderizar({ fila: "confirmar_leitura" });
+    await screen.findByText("leitura #1");
+    expect(screen.queryByTestId(/^sugerido-/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Motivo provável")).not.toBeInTheDocument();
   });
 
   it("confirmar leitura: leitura declarada em destaque e A aprova", async () => {

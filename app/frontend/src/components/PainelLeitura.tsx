@@ -8,6 +8,7 @@ import {
   type LeituraOut,
   type LeituraResumoOut,
   type MotivoSugerido,
+  motivoComSignificado,
   previstaSemDisplay,
 } from "../api/servicos";
 import { sugestaoLegada, usePoliticaVigente } from "./politicaVigente";
@@ -98,6 +99,8 @@ export function SugestaoModelo({ leitura }: { leitura: LeituraResumoOut }) {
           </Badge>
         </div>
       ) : (
+        // motivo sem significado (na v3, "Confirmar leitura"): o bloco e omitido
+        motivoComSignificado(leitura) &&
         motivos.length > 0 && (
           <div>
             <Text size="sm" c="dimmed" mb={2}>

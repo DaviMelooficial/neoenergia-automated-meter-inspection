@@ -141,6 +141,7 @@ describe("PainelLeitura", () => {
       p_reprovar: 0.99,
       politica_sugestao: "politica@v3",
       cena_prevista: "sem_display",
+      motivo_com_significado: false,
       motivo_sugerido: [
         { motivo: "reflexo", p: 0.6 },
         { motivo: "foco", p: 0.3 },
@@ -156,6 +157,44 @@ describe("PainelLeitura", () => {
     expect(screen.getByTestId("motivo-sem-display")).toHaveTextContent("Sem display");
     expect(sugestao).not.toHaveTextContent("Reflexo");
     expect(sugestao).not.toHaveTextContent("Foco");
+  });
+
+  it("motivo sem significado fora de sem display (v3, confirmar leitura): bloco omitido", () => {
+    const l: LeituraOut = {
+      ...leitura([]),
+      fila_sugerida: "confirmar_leitura",
+      p_reprovar: 0.02,
+      politica_sugestao: "politica@v3",
+      cena_prevista: "digital",
+      motivo_com_significado: false,
+      motivo_sugerido: [{ motivo: "reflexo", p: 0.6 }],
+    };
+    render(
+      <MantineProvider>
+        <PainelLeitura leitura={l} />
+      </MantineProvider>,
+    );
+    expect(screen.queryByText("Motivo provável")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("motivo-sem-display")).not.toBeInTheDocument();
+  });
+
+  it("cena sem_display com motivo valido pela regra (politica sem cena): mostra o motivo", () => {
+    const l: LeituraOut = {
+      ...leitura([]),
+      fila_sugerida: "sugere_reprovar",
+      p_reprovar: 0.9,
+      politica_sugestao: null,
+      cena_prevista: "sem_display",
+      motivo_com_significado: true,
+      motivo_sugerido: [{ motivo: "reflexo", p: 0.6 }],
+    };
+    render(
+      <MantineProvider>
+        <PainelLeitura leitura={l} />
+      </MantineProvider>,
+    );
+    expect(screen.queryByTestId("motivo-sem-display")).not.toBeInTheDocument();
+    expect(screen.getByTestId("sugestao-modelo")).toHaveTextContent("Reflexo 60%");
   });
 
   it("legado (sem fila sugerida): mantem as classes do v1 e diz que e legado", () => {

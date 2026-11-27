@@ -35,6 +35,7 @@ import {
   type LeituraResumoOut,
   type MotivoAnalista,
   type MotivoFiltro,
+  motivoComSignificado,
   previstaSemDisplay,
   type ResumoCena,
   type ResumoMotivo,
@@ -89,7 +90,11 @@ interface Props {
 const semDisplay = previstaSemDisplay;
 
 const top1 = (l: LeituraResumoOut): MotivoAnalista | "sem_motivo" | typeof SEM_DISPLAY =>
-  semDisplay(l) ? SEM_DISPLAY : (l.motivo_sugerido?.[0]?.motivo ?? "sem_motivo");
+  semDisplay(l)
+    ? SEM_DISPLAY
+    : motivoComSignificado(l)
+      ? (l.motivo_sugerido?.[0]?.motivo ?? "sem_motivo")
+      : "sem_motivo";
 
 const pDiscreto = (p: number | null | undefined) =>
   p == null ? "" : `p ${p.toFixed(2).replace(".", ",")}`;
@@ -615,7 +620,8 @@ export function GradeLote(p: Props) {
                   <Badge color="gray" variant="light" tt="none" size="sm" data-testid={`sem-display-${l.id}`}>
                     Sem display
                   </Badge>
-                ) : l.motivo_sugerido?.length ? (
+                ) : !motivoComSignificado(l) ? null : l.motivo_sugerido?.length ? (
+                  // "Confirmar leitura" na v3: o modelo preve a foto legivel, sem motivo
                   <MotivosSugeridos motivos={l.motivo_sugerido} size="xs" />
                 ) : (
                   <Text size="xs" c="dimmed">

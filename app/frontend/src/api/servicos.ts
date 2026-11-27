@@ -39,9 +39,18 @@ export type ResumoMotivo = S["ResumoMotivoOut"];
 /** Cena prevista pela v3 (`cena=` em /fila-humana e /proxima; `resumo.filas[].cenas`). */
 export type CenaPrevista = S["CenaPrevista"];
 export type ResumoCena = S["ResumoCenaOut"];
-/** Foto prevista sem display. So a v3 (politica com cena) preve `sem_display`; nela o motivo
- * sugerido nao tem significado: nao ha display para ter reflexo, foco etc. */
-export const previstaSemDisplay = (l: { cena_prevista?: string | null }) => l.cena_prevista === "sem_display";
+/**
+ * Regra unica de "motivo sugerido com significado", a mesma do backend
+ * (`inspecao.motivo_sugerido`), que a calcula e manda em `motivo_com_significado`: na v3
+ * (politica com cena), so foto com display em "Sugere reprovar" ou "Atencao"; nas legadas,
+ * sempre. Sem o campo (sugestao oculta, resposta antiga), vale o motivo como veio.
+ */
+type ComSugestao = { cena_prevista?: string | null; motivo_com_significado?: boolean | null };
+export const motivoComSignificado = (l: ComSugestao) => l.motivo_com_significado !== false;
+/** Foto prevista sem display numa politica com cena: `sem_display` e, pela regra do
+ * backend, motivo sem significado (so politica com cena chega a `false`). */
+export const previstaSemDisplay = (l: ComSugestao) =>
+  l.cena_prevista === "sem_display" && l.motivo_com_significado === false;
 
 export const ORDEM_PAPEL: Record<Papel, number> = { auditor: 1, supervisor: 2, admin: 3 };
 

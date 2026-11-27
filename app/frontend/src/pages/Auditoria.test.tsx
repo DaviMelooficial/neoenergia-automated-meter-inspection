@@ -101,6 +101,24 @@ describe("Auditoria", () => {
     });
   });
 
+  it("tela cega: nem 'Sem display' nem motivo sugerido, mesmo se vierem no item", async () => {
+    // campos que o item de auditoria nao tem; se viessem, a tela nao os usa
+    const vazado = {
+      ...item(1, false),
+      fila_sugerida: "sugere_reprovar",
+      cena_prevista: "sem_display",
+      motivo_com_significado: false,
+      motivo_sugerido: [{ motivo: "reflexo", p: 0.9 }],
+    } as ItemAuditoria;
+    a.proxima.mockResolvedValueOnce(vazado);
+    renderizar();
+    await screen.findByText("771");
+    expect(screen.queryByText(/Sem display/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Motivo provável|sugerido \d|Reflexo \d/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId("sugestao-modelo")).not.toBeInTheDocument();
+    expect(screen.queryByTestId(/^sugerido-|motivo-sem-display/)).not.toBeInTheDocument();
+  });
+
   it("sem pendencias para o usuario: mensagem de vazio", async () => {
     a.proxima.mockRejectedValue(erro(404, "nenhuma auditoria pendente para voce"));
     renderizar();

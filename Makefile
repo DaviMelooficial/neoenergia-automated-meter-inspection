@@ -2,7 +2,8 @@
 .PHONY: help setup env db-up db-down migrate revision seed-staging ingest ingest-todos triagem-todos recalcular-todos relatorio-heuristicas fila-resumo auditoria-sortear tipos-front \
         rotulos-importar rotulos-importar-inspecao rotulos-importar-inspecao-m7 rotulos-kappa rotulos-exportar \
         api-dev worker-dev front-dev test lint up down logs reset health lab02 \
-        m7-treinar m7-calibrar m7-avaliar m7-exportar m7-paridade m7-amostra-inspecao
+        m7-treinar m7-calibrar m7-avaliar m7-exportar m7-paridade m7-amostra-inspecao \
+        qualidade-v2-consolidar qualidade-v2-treinar qualidade-v2-relatorio
 
 help:  ## lista os alvos disponiveis
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -163,6 +164,26 @@ m7-paridade:  ## DetectorOnnx do backend contra o torch na base inteira, sem ban
 m7-amostra-inspecao:  ## grava ml/reports/<RODADA>/inspecao_355.csv: fotos que so o modelo rejeita (RODADA=...)
 	@test -n "$(RODADA)" || (echo 'uso: make m7-amostra-inspecao RODADA=AAAAMMDD-HHMMSS'; exit 1)
 	cd ml && uv run python -m mlinsp.amostra_inspecao_m7 --rodada $(RODADA)
+
+# ---------------------------------------------------------------------------
+# qualidade@v2: o M7 com os rotulos do esquema v2.2 (rotulador_v2). Exige os rotulos em
+# "Base cliente/_rotulador_v2/" (fora do git) e ml/artifacts/heuristicas_exportacao.csv.
+# QV2_BASE e QV2_ART mudam a pasta da base e dos artefatos (ex.: rodando de um worktree).
+# ---------------------------------------------------------------------------
+
+QV2_BASE ?= $(CURDIR)/Base cliente
+QV2_ART ?= artifacts
+QV2_ENTRADAS = --base "$(QV2_BASE)" --exportacao $(QV2_ART)/heuristicas_exportacao.csv --artefatos $(QV2_ART)
+
+qualidade-v2-consolidar:  ## consolida os rotulos do principal (um rotulador) em _rotulador_v2/principal/saida/
+	python3 -I rotulador_v2/consolidar.py --rotulos "$(QV2_BASE)/_rotulador_v2/principal/rotulos_v2" \
+	  --amostra "$(QV2_BASE)/_rotulador_v2/amostra.csv" --saida "$(QV2_BASE)/_rotulador_v2/principal/saida"
+
+qualidade-v2-treinar:  ## treino v2 (3 sementes + repeticao), variante + Lab 2, curva e referencia das 500 retreinada (ETAPAS=principal lab2 curva referencia); continua de onde parou
+	cd ml && uv run python -m mlinsp.treino_qualidade_v2 $(QV2_ENTRADAS) $(if $(ETAPAS),--etapas $(ETAPAS),)
+
+qualidade-v2-relatorio:  ## metricas de produto no teste, comparacao com v1/heuristica e curva -> ml/reports/qualidade_v2/
+	cd ml && uv run python -m mlinsp.relatorio_qualidade_v2 $(QV2_ENTRADAS)
 
 # ---------------------------------------------------------------------------
 # Stack completa

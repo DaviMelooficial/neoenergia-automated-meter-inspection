@@ -1,0 +1,747 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rotulador de medidores</title>
+<style>
+  :root {
+    --fundo: #f4f5f7; --cartao: #ffffff; --texto: #1d2330; --suave: #5f6878; --borda: #d5d9e0;
+    --azul: #1f5fbf; --azul-claro: #e3edfb; --verde: #1d7a46; --verde-claro: #e2f4ea;
+    --laranja: #b25e00; --laranja-claro: #fdf0df; --vermelho: #c0392b; --vermelho-claro: #fbe6e3;
+    --quadro: #ffd400;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { font: 16px/1.4 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+         background: var(--fundo); color: var(--texto); }
+  .tela { display: none; height: 100%; }
+  .tela.ativa { display: flex; }
+  kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; border: 1px solid var(--borda);
+        border-bottom-width: 2px; border-radius: 5px; background: #fff; color: var(--texto);
+        font: 600 13px/1.3 ui-monospace, Menlo, Consolas, monospace; text-align: center; }
+
+  /* Inicio e fim */
+  .centro { margin: auto; width: min(480px, 100% - 32px); background: var(--cartao);
+            border: 1px solid var(--borda); border-radius: 14px; padding: 28px; }
+  .centro h1 { margin: 0 0 6px; font-size: 24px; }
+  .centro p { color: var(--suave); margin: 0 0 18px; }
+  label { display: block; font-weight: 600; margin: 14px 0 6px; }
+  input { width: 100%; font-size: 18px; padding: 10px 12px; border: 1px solid var(--borda);
+          border-radius: 8px; }
+  input:focus { outline: 2px solid var(--azul); border-color: var(--azul); }
+  .info { min-height: 1.4em; margin-top: 6px; color: var(--suave); font-size: 14px; }
+  .conjuntos { display: grid; gap: 8px; }
+  .conjuntos button { text-align: left; padding: 10px 12px; font: inherit; background: #fff;
+                      border: 2px solid var(--borda); border-radius: 9px; cursor: pointer; }
+  .conjuntos button.sel { border-color: var(--azul); background: var(--azul-claro); }
+  .conjuntos .s { display: block; font-size: 13px; color: var(--suave); }
+  .botao-principal { width: 100%; margin-top: 20px; padding: 13px; font-size: 18px; font-weight: 600;
+                     color: #fff; background: var(--azul); border: 0; border-radius: 9px; cursor: pointer; }
+  .botao-principal:disabled { opacity: .5; cursor: default; }
+  .aviso { background: var(--vermelho-claro); color: var(--vermelho); padding: 10px 12px;
+           border-radius: 8px; margin-bottom: 12px; display: none; }
+  .caminho { font: 14px ui-monospace, Menlo, Consolas, monospace; background: var(--fundo);
+             padding: 10px; border-radius: 8px; word-break: break-all; color: var(--texto); }
+
+  /* Rotulagem */
+  #tela-rotular { flex-direction: column; }
+  header { display: flex; align-items: center; gap: 16px; padding: 10px 18px; background: var(--cartao);
+           border-bottom: 1px solid var(--borda); }
+  header .quem { font-weight: 600; }
+  .progresso { flex: 1; }
+  .progresso .texto { font-size: 14px; color: var(--suave); display: flex; justify-content: space-between; }
+  .barra { height: 8px; background: var(--fundo); border-radius: 4px; overflow: hidden; margin-top: 4px; }
+  .barra div { height: 100%; width: 0; background: var(--azul); transition: width .2s; }
+  .modo-correcao { display: none; background: var(--laranja-claro); color: var(--laranja);
+                   padding: 3px 10px; border-radius: 6px; font-weight: 600; font-size: 14px; }
+  .modo-correcao.on { display: inline-block; }
+  main { flex: 1; display: grid; grid-template-columns: 1fr 470px; gap: 16px; padding: 12px 16px;
+         min-height: 0; }
+  .foto { display: flex; align-items: center; justify-content: center; background: #20242c;
+          border-radius: 12px; min-height: 0; position: relative; overflow: hidden; }
+  /* Foto e quadro na mesma moldura: o SVG usa as coordenadas da foto (viewBox) e o mesmo
+     encaixe (contain / meet), entao o retangulo cai exatamente sobre o pixel certo. */
+  .moldura { position: relative; height: calc(100vh - 100px); max-width: 100%; aspect-ratio: 3 / 4;
+             cursor: zoom-in; }
+  .moldura img, .moldura svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .moldura img { object-fit: contain; }
+  .moldura svg { pointer-events: none; }
+  .moldura rect { fill: none; stroke: var(--quadro); stroke-width: 2.5; }
+  .oculto-quadro .moldura svg { display: none; }
+  .foto .dica { position: absolute; bottom: 10px; right: 12px; color: #c9ced8; font-size: 13px; }
+  .painel { overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+  .grupo { background: var(--cartao); border: 1px solid var(--borda); border-radius: 12px; padding: 9px 12px; }
+  .grupo.desligado { display: none; }
+  .grupo h2 { margin: 0 0 7px; font-size: 14px; text-transform: uppercase; letter-spacing: .04em;
+              color: var(--suave); }
+  .grupo h2 small { text-transform: none; letter-spacing: 0; font-weight: 400; }
+  .grupo.falta { border-color: var(--vermelho); background: var(--vermelho-claro); animation: tremer .3s; }
+  @keyframes tremer { 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
+  .nota { font-size: 13px; color: var(--suave); }
+  .opcoes { display: grid; gap: 8px; }
+  .opcoes.duas { grid-template-columns: 1fr 1fr; }
+  .opcoes.tres { grid-template-columns: 1fr 1fr 1fr; }
+  .op { display: flex; align-items: center; gap: 8px; text-align: left; width: 100%; padding: 7px 9px;
+        font: inherit; color: var(--texto); background: #fff; border: 2px solid var(--borda);
+        border-radius: 9px; cursor: pointer; }
+  .op:hover { border-color: #9aa3b2; }
+  .op .t { font-weight: 600; display: block; }
+  .op .s { font-size: 12px; color: var(--suave); display: block; }
+  .op.sel { border-color: var(--azul); background: var(--azul-claro); }
+  .op.mot.sel { border-color: var(--laranja); background: var(--laranja-claro); }
+  /* Motivo e escolha unica: bolinha de radio, nao caixa de marcar. */
+  .op .radio { flex: none; width: 15px; height: 15px; border: 2px solid var(--borda); border-radius: 50%; }
+  .op.mot.sel .radio { border-color: var(--laranja); background: radial-gradient(var(--laranja) 45%, #fff 50%); }
+  .regra { margin-top: 6px; }
+  .contagem { font-size: 13px; color: var(--suave); margin-top: 4px; }
+  .aviso-tamanho { display: none; margin-top: 6px; padding: 6px 9px; border-radius: 8px; font-size: 13px;
+                   background: var(--laranja-claro); color: var(--laranja); font-weight: 600; }
+  .aviso-tamanho.on { display: block; }
+  .op.sim.sel { border-color: var(--verde); background: var(--verde-claro); }
+  .op.nao.sel { border-color: var(--vermelho); background: var(--vermelho-claro); }
+  .op:disabled { opacity: .4; cursor: not-allowed; }
+  #leitura { font: 600 26px/1.2 ui-monospace, Menlo, Consolas, monospace; letter-spacing: .12em; }
+  .acoes { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+  .acoes button { padding: 10px 6px; font: inherit; font-size: 14px; border: 1px solid var(--borda);
+                  border-radius: 9px; background: #fff; cursor: pointer; }
+  .acoes .salvar { grid-column: 1 / -1; padding: 11px; font-size: 17px; font-weight: 600; color: #fff;
+                   background: var(--azul); border: 0; }
+  .atalhos-extra { font-size: 13px; color: var(--suave); text-align: center; }
+
+  /* Sobreposicoes */
+  .sobre { display: none; position: fixed; inset: 0; background: rgba(15, 18, 24, .88); z-index: 10; }
+  .sobre.on { display: flex; }
+  #zoom { overflow: auto; }
+  #zoom .moldura { margin: auto; height: 96vh; transition: transform .15s; }
+  #zoom .moldura.perto { transform: scale(2.2); cursor: zoom-out; }
+  #zoom .fechar { position: fixed; top: 14px; right: 18px; color: #fff; font-size: 14px; z-index: 1; }
+  #ajuda .caixa { margin: auto; width: min(720px, 100% - 32px); max-height: 92vh; overflow-y: auto;
+                  background: var(--cartao); border-radius: 14px; padding: 22px 26px; }
+  #ajuda h3 { margin: 16px 0 6px; }
+  #ajuda dl { margin: 0; }
+  #ajuda dt { font-weight: 600; margin-top: 8px; }
+  #ajuda dd { margin: 2px 0 0 0; color: var(--suave); }
+  #ajuda code { background: var(--fundo); padding: 0 4px; border-radius: 4px; }
+  #ajuda .teclas { border-collapse: collapse; font-size: 14px; }
+  #ajuda .teclas td { padding: 3px 10px 3px 0; vertical-align: top; color: var(--suave); }
+  #ajuda .teclas td:first-child { white-space: nowrap; }
+
+  @media (max-width: 900px) {
+    main { grid-template-columns: 1fr; }
+    .foto .moldura { height: 60vh; }
+  }
+</style>
+</head>
+<body>
+
+<!-- 1. Inicio -->
+<section id="tela-inicio" class="tela ativa">
+  <form class="centro" id="form-inicio" autocomplete="off">
+    <h1>Rotulador de medidores</h1>
+    <p>Esquema v2.2. Seus rótulos são salvos a cada foto.</p>
+    <div class="aviso" id="aviso-manifesto">As fotos não foram encontradas nesta pasta. Peça a pasta completa ao Davi.</div>
+    <label for="nome">Seu nome</label>
+    <input id="nome" placeholder="ex.: Maria Souza" required>
+    <label>Conjunto</label>
+    <div class="conjuntos" id="conjuntos"></div>
+    <div class="info" id="info-nome"></div>
+    <label for="quantidade">Quantas fotos quer rotular agora?</label>
+    <input id="quantidade" type="number" min="1" value="50" required>
+    <button class="botao-principal" id="comecar" type="submit">Começar</button>
+  </form>
+</section>
+
+<!-- 2. Rotulagem -->
+<section id="tela-rotular" class="tela">
+  <header>
+    <span class="quem" id="quem"></span>
+    <span class="modo-correcao" id="modo-correcao">Corrigindo foto anterior</span>
+    <div class="progresso">
+      <div class="texto"><span id="prog-sessao"></span><span id="prog-total"></span></div>
+      <div class="barra"><div id="barra"></div></div>
+    </div>
+  </header>
+  <main>
+    <div class="foto" id="area-foto">
+      <div class="moldura" id="moldura">
+        <img id="img" alt="Foto do medidor">
+        <svg id="svg" preserveAspectRatio="xMidYMid meet"><rect id="rect"></rect></svg>
+      </div>
+      <span class="dica">clique ou <kbd>Z</kbd> amplia · <kbd>O</kbd> mostra/oculta o quadro</span>
+    </div>
+    <div class="painel">
+      <div class="grupo" id="g-cena">
+        <h2>1. Cena <small>(escolha uma)</small></h2>
+        <div class="opcoes tres">
+          <button class="op" data-cena="digital"><kbd>1</kbd><span><span class="t">Digital</span><span class="s">display LCD/LED</span></span></button>
+          <button class="op" data-cena="eletromecanico"><kbd>2</kbd><span><span class="t">Eletromecânico</span><span class="s">roletes/ponteiros</span></span></button>
+          <button class="op" data-cena="sem_display"><kbd>3</kbd><span><span class="t">Sem display</span><span class="s">não dá para saber o tipo</span></span></button>
+        </div>
+        <div class="nota regra">A pergunta é: <b>dá para identificar o tipo do medidor?</b> Não dá (longe, coberto, escuro demais, não é medidor): Sem display. Dá, mas não se leem os dígitos: Digital ou Eletromecânico, Legível Não e o motivo.</div>
+      </div>
+      <div class="grupo" id="g-quadro">
+        <h2>2. Quadro amarelo <small>(ele cerca a leitura?)</small></h2>
+        <div class="opcoes duas" id="quadro-opcoes">
+          <button class="op sim" data-quadro="certo"><kbd>A</kbd><span><span class="t">Certo</span><span class="s">cobre 100% dos dígitos da leitura</span></span></button>
+          <button class="op nao" data-quadro="errado"><kbd>D</kbd><span><span class="t">Errado</span><span class="s">corta algum dígito ou não marca o display</span></span></button>
+        </div>
+        <div class="nota" id="quadro-ausente">Sem quadro nesta foto: o detector não achou o display. Nada a marcar aqui.</div>
+      </div>
+      <div class="grupo" id="g-legivel">
+        <h2>3. Leitura legível? <small>(leio todos os dígitos sem chutar)</small></h2>
+        <div class="opcoes duas">
+          <button class="op sim" data-leg="1"><kbd>S</kbd><span class="t">Sim</span></button>
+          <button class="op nao" data-leg="0"><kbd>N</kbd><span class="t">Não</span></button>
+        </div>
+        <div class="nota regra">Sim só se lê <b>todos</b> os dígitos da parte inteira sem chute; um dígito em dúvida (reflexo, apagado) já é Não. Longe ou com reflexo leve, mas todos lidos com certeza: Sim. Rolete na virada: vale o que já passou (entre 4 e 5 → 4; entre 9 e 0 → 9).</div>
+      </div>
+      <div class="grupo desligado" id="g-leitura">
+        <h2>4. Leitura que você vê <small>(só dígitos, com os zeros à esquerda)</small></h2>
+        <input id="leitura" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="12" placeholder="digite e Enter">
+        <div class="contagem" id="contagem">0 dígitos</div>
+        <div class="aviso-tamanho" id="aviso-tamanho"></div>
+        <div class="nota">Parte inteira, sem a casa decimal. Dois números no display: só o da leitura de consumo. Rolete entre dois números: o que já passou (entre 4 e 5 → 4; entre 9 e 0 → 9). <kbd>Esc</kbd> sai do campo; letras não funcionam dentro dele.</div>
+      </div>
+      <div class="grupo desligado" id="g-motivo">
+        <h2>4. Motivo principal <small>(um só: o que mais impede a leitura)</small></h2>
+        <div class="opcoes duas">
+          <button class="op mot" data-mot="reflexo"><span class="radio"></span><kbd>Q</kbd><span class="t">Reflexo</span></button>
+          <button class="op mot" data-mot="foco"><span class="radio"></span><kbd>W</kbd><span class="t">Foco</span></button>
+          <button class="op mot" data-mot="obstrucao"><span class="radio"></span><kbd>E</kbd><span class="t">Obstrução/tampa</span></button>
+          <button class="op mot" data-mot="display_apagado"><span class="radio"></span><kbd>R</kbd><span class="t">Display apagado</span></button>
+          <button class="op mot" data-mot="outro"><span class="radio"></span><kbd>T</kbd><span class="t">Outro</span></button>
+          <button class="op mot" data-mot="distancia"><span class="radio"></span><kbd>Y</kbd><span class="t">Distância/enquadramento</span></button>
+        </div>
+        <div class="nota regra">Mais de um problema? Escolha o <b>principal</b>: o que mais impede a leitura.</div>
+      </div>
+      <div class="acoes">
+        <button class="salvar" id="b-salvar">Salvar e próxima <kbd>Enter</kbd></button>
+        <button id="b-voltar">Voltar <kbd>⌫</kbd></button>
+        <button id="b-pular">Pular <kbd>X</kbd></button>
+        <button id="b-ajuda">Definições <kbd>?</kbd></button>
+      </div>
+      <div class="atalhos-extra">⌫ = Backspace (Mac: <b>delete</b>). Com Legível = Sim ele apaga dígito da leitura; para voltar, use o botão.</div>
+    </div>
+  </main>
+</section>
+
+<!-- 3. Fim -->
+<section id="tela-fim" class="tela">
+  <div class="centro">
+    <h1>Obrigado!</h1>
+    <p id="fim-resumo"></p>
+    <p>Quando terminar tudo o que for fazer, compacte (zip) esta pasta e envie só ao Davi:</p>
+    <div class="caminho" id="fim-pasta"></div>
+    <p style="margin-top:14px">Não comente as fotos com os colegas até todos terminarem.</p>
+    <button class="botao-principal" id="mais">Rotular mais fotos</button>
+  </div>
+</section>
+
+<div class="sobre" id="zoom"><span class="fechar"><kbd>Z</kbd> ou <kbd>Esc</kbd> fecha · clique aproxima</span>
+  <div class="moldura" id="moldura-zoom">
+    <img id="img-zoom" alt="Foto ampliada">
+    <svg id="svg-zoom" preserveAspectRatio="xMidYMid meet"><rect id="rect-zoom"></rect></svg>
+  </div>
+</div>
+
+<div class="sobre" id="ajuda"><div class="caixa">
+  <h2 style="margin-top:0">Definições <small style="font-weight:400;color:var(--suave)">(<kbd>?</kbd> ou <kbd>Esc</kbd> fecha)</small></h2>
+  <h3>Ordem por foto</h3>
+  <dl><dd><kbd>1</kbd>/<kbd>2</kbd>/<kbd>3</kbd> cena → <kbd>A</kbd>/<kbd>D</kbd> quadro → <kbd>S</kbd> e digite a leitura, ou <kbd>N</kbd> e o motivo principal (<kbd>Q</kbd> <kbd>W</kbd> <kbd>E</kbd> <kbd>R</kbd> <kbd>T</kbd> <kbd>Y</kbd>) → <kbd>Enter</kbd>.
+  Com o cursor no campo de leitura, só números, Backspace, <kbd>Enter</kbd> (salvar) e <kbd>Esc</kbd> (sair do campo) funcionam; nenhuma letra é atalho ali. Fora do campo, com Legível = Sim, os números continuam indo para a leitura, nunca para a cena. Para trocar a cena depois de marcar Legível, clique no botão da cena.</dd></dl>
+  <h3>Regras da calibração (v2.2)</h3>
+  <dl>
+    <dd><b>1. Cena:</b> não dá para saber se é digital ou eletromecânico → Sem display. Dá para saber o tipo, mas não ler → o tipo, Legível Não e o motivo.</dd>
+    <dd><b>2. Motivo:</b> um só, o principal (o que mais impede a leitura). Medidor longe ou cortado no quadro → <kbd>Y</kbd> distância/enquadramento.</dd>
+    <dd><b>3. Legível:</b> longe ou reflexo leve, com todos os dígitos lidos com certeza → Sim. Qualquer dígito em dúvida → Não.</dd>
+    <dd><b>4. Leitura:</b> dois números no display → só o da leitura de consumo; zeros à esquerda ficam.</dd>
+    <dd><b>5. Quadro:</b> Certo só se cobre 100% dos dígitos da leitura; cortou um dígito ou não marca o display → Errado.</dd>
+  </dl>
+  <h3>Teclas</h3>
+  <table class="teclas">
+    <tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></td><td>cena: digital · eletromecânico · sem display</td></tr>
+    <tr><td><kbd>A</kbd> <kbd>D</kbd></td><td>quadro: certo · errado</td></tr>
+    <tr><td><kbd>S</kbd> <kbd>N</kbd></td><td>legível: sim (abre a leitura) · não (abre o motivo)</td></tr>
+    <tr><td><kbd>Q</kbd> <kbd>W</kbd> <kbd>E</kbd> <kbd>R</kbd> <kbd>T</kbd> <kbd>Y</kbd></td><td>motivo: reflexo · foco · obstrução/tampa · display apagado · outro · distância/enquadramento</td></tr>
+    <tr><td><kbd>Enter</kbd> · <kbd>X</kbd> · <kbd>⌫</kbd></td><td>salvar e próxima · pular · voltar</td></tr>
+    <tr><td><kbd>Z</kbd> · <kbd>O</kbd> · <kbd>Esc</kbd></td><td>ampliar · mostrar/ocultar o quadro · sair do campo ou fechar</td></tr>
+  </table>
+  <h3>1. Cena (uma por foto)</h3>
+  <dl>
+    <dt>1 · Digital</dt><dd>Medidor eletrônico: a leitura aparece num display LCD/LED, com números de sete segmentos.</dd>
+    <dt>2 · Eletromecânico</dt><dd>Roletes numerados que giram (ciclométrico) ou relógios de ponteiro; costuma ter um disco metálico.</dd>
+    <dt>3 · Sem display</dt><dd>Quando <b>não dá para identificar o tipo do medidor</b> (digital ou eletromecânico): medidor longe ou coberto demais, foto escura ou borrada a ponto de não se saber o tipo, fachada, poste, caixa fechada, outra coisa que não é medidor. Legível fica <b>Não</b> automaticamente e não há quadro nem motivo.</dd>
+    <dd>Se dá para dizer o tipo, mas não ler os dígitos (apagado, reflexo, borrado, longe), <b>não</b> é sem display: escolha Digital ou Eletromecânico, marque Legível <b>Não</b> e o motivo principal.</dd>
+  </dl>
+  <h3>2. Quadro amarelo (só digital e eletromecânico)</h3>
+  <dl>
+    <dt>A · Certo</dt><dd>Só se o quadro cobre <b>100%</b> dos dígitos da leitura de consumo. Pode sobrar borda, a unidade (kWh) ou um código curto ao lado.</dd>
+    <dt>D · Errado</dt><dd>O quadro corta <b>qualquer</b> dígito da leitura, ou não marca o display (número de série, tensão, etiqueta, segunda linha do display).</dd>
+    <dt>Sem quadro</dt><dd>O detector não achou nada; o app marca sozinho. Se não vir o quadro, aperte <kbd>O</kbd>: ele pode estar oculto.</dd>
+  </dl>
+  <h3>3. Leitura legível</h3>
+  <dl>
+    <dt>S · Sim</dt><dd>Só se você lê <b>todos</b> os dígitos da parte inteira <b>sem chutar nenhum</b>. Medidor longe ou reflexo leve não tornam ilegível se todos os dígitos são lidos com certeza. O campo de leitura abre sozinho. Rolete na virada entre dois números não é dúvida: vale o que já passou (veja 4a).</dd>
+    <dt>N · Não</dt><dd>Falta algum dígito ou há dúvida em <b>qualquer um</b> (reflexo, display apagado, foco), mesmo que os outros estejam nítidos. O motivo abre sozinho.</dd>
+  </dl>
+  <h3>4a. Leitura que você vê (se legível)</h3>
+  <dl>
+    <dd>Digite o que o display mostra, só os dígitos da parte inteira, <b>com os zeros à esquerda</b> como aparecem. Exemplos (inventados):
+      display <code>0012345</code> → digite <code>0012345</code>; display <code>04521.7</code> → <code>04521</code> (a casa decimal fica de fora, inclusive o último rolete vermelho ou de outra cor, que marca décimos).</dd>
+    <dd>Rolete a meio caminho entre dois números: digite o que <b>já passou</b>, o menor. Entre 4 e 5 → <code>4</code>; entre 9 e 0 → <code>9</code>. Isso conta como legível se você tem certeza do par.</dd>
+    <dd>Display com dois números, de duas linhas ou com código (ex.: <code>03</code> antes do número): digite só o número da leitura de consumo (kWh), com os zeros à esquerda.</dd>
+    <dd>Ao lado do campo aparece quantos dígitos você digitou. Se o tamanho foge do comum nas leituras deste trabalho, o app avisa (pode ser o número de série): confira e aperte <kbd>Enter</kbd> de novo para salvar assim mesmo.</dd>
+  </dl>
+  <h3>4b. Motivo principal (se não legível; escolha <b>um</b>: com mais de um problema, o que mais impede a leitura)</h3>
+  <dl>
+    <dt>Q · Reflexo</dt><dd>Brilho de luz ou do flash sobre o vidro cobrindo dígitos.</dd>
+    <dt>W · Foco</dt><dd>Foto tremida ou desfocada: os dígitos ficam borrados.</dd>
+    <dt>E · Obstrução/tampa</dt><dd>Vidro ou tampa suja, embaçada, riscada, opaca, ou objeto na frente (fio, lacre, dedo, teia).</dd>
+    <dt>R · Display apagado</dt><dd>Display digital sem nada aceso ou desligado.</dd>
+    <dt>T · Outro</dt><dd>Nenhum dos outros: falta de iluminação, foto muito torta, resolução baixa demais para separar os dígitos.</dd>
+    <dt>Y · Distância/enquadramento</dt><dd>Medidor longe demais ou display cortado pela borda da foto: dá para saber o tipo, mas não ler os dígitos.</dd>
+  </dl>
+  <h3>Em caso de dúvida</h3>
+  <dl><dd>Escolha o que melhor descreve a foto e siga. Use <kbd>X</kbd> (pular) só se a foto não abrir ou for impossível decidir: o pulo fica registrado.</dd></dl>
+</div></div>
+
+<script>
+"use strict";
+const TECLA_CENA = {"1": "digital", "2": "eletromecanico", "3": "sem_display"};
+const TECLA_MOT = {q: "reflexo", w: "foco", e: "obstrucao", r: "display_apagado", t: "outro", y: "distancia"};
+const TECLA_QUADRO = {a: "certo", d: "errado"};
+
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => Array.from(document.querySelectorAll(s));
+
+const st = {
+  nome: "", conjunto: "", meta: 0, conjuntos: [],
+  historico: [],   // fotos gravadas nesta sessao, em ordem
+  pos: null,       // indice no historico quando corrigindo; null = foto nova
+  atual: null,     // {arquivo, caixa, cena, quadro, legivel, leitura, motivo, legivelAuto, segundosAntes, ...}
+  rascunho: null,  // foto nova deixada pelo Voltar antes de salvar: volta preenchida
+  faixa: [1, 99],  // digitos sem zeros a esquerda; vem do servidor (/api/config)
+  inicio: 0, feitas: 0, total: 0, pasta: "", enviando: false,
+};
+
+async function api(caminho, corpo) {
+  const opts = corpo ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(corpo)} : {};
+  const r = await fetch(caminho, opts);
+  const j = await r.json();
+  if (!r.ok) { const e = new Error(j.erro || "erro"); e.conflito = !!j.conflito; throw e; }
+  return j;
+}
+
+function mostrar(id) {
+  $$(".tela").forEach((t) => t.classList.toggle("ativa", t.id === id));
+}
+
+function q(nome) { return "nome=" + encodeURIComponent(st.nome || nome) + "&conjunto=" + encodeURIComponent(st.conjunto); }
+
+// ---------- inicio ----------
+function desenharConjuntos() {
+  const caixa = $("#conjuntos");
+  caixa.innerHTML = "";
+  st.conjuntos.forEach((c) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.dataset.conj = c.id;
+    b.innerHTML = `<b></b><span class="s"></span>`;
+    b.querySelector("b").textContent = `${c.rotulo} (${c.total} fotos)`;
+    b.querySelector(".s").textContent = c.id === "piloto"
+      ? "Mesmas fotos e mesma ordem para todos: mede a concordância." : "Conjunto grande, progresso separado.";
+    b.classList.toggle("sel", c.id === st.conjunto);
+    b.addEventListener("click", () => { st.conjunto = c.id; desenharConjuntos(); atualizarInfo(); });
+    caixa.appendChild(b);
+  });
+}
+
+let espera;
+async function atualizarInfo() {
+  const nome = $("#nome").value.trim();
+  if (!nome || !st.conjunto) { $("#info-nome").textContent = ""; return; }
+  try {
+    const e = await api("/api/estado?nome=" + encodeURIComponent(nome) + "&conjunto=" + encodeURIComponent(st.conjunto));
+    $("#info-nome").textContent = e.esquema_antigo
+      ? `Este nome já rotulou ${e.feitas} foto(s) deste conjunto numa versão anterior do rotulador. Esta versão não continua nesse arquivo: use outro nome ou fale com o Davi.`
+      : e.feitas
+      ? `Neste conjunto você já fez ${e.feitas} foto(s). Faltam ${e.restantes} de ${e.total}.`
+      : `Primeira vez neste conjunto com este nome. São ${e.total} fotos.`;
+    $("#quantidade").max = Math.max(1, e.restantes);
+  } catch (err) { $("#info-nome").textContent = ""; }
+}
+$("#nome").addEventListener("input", () => { clearTimeout(espera); espera = setTimeout(atualizarInfo, 250); });
+
+$("#form-inicio").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const nome = $("#nome").value.trim();
+  const meta = parseInt($("#quantidade").value, 10);
+  if (!nome || !(meta > 0) || !st.conjunto) return;
+  try {
+    const e = await api("/api/sessao", {nome, conjunto: st.conjunto});
+    Object.assign(st, {nome: e.nome, meta, historico: [], pos: null, feitas: e.feitas, total: e.total, pasta: e.pasta});
+  } catch (err) { alert("Não consegui começar: " + err.message); return; }
+  const rot = st.conjuntos.find((c) => c.id === st.conjunto).rotulo;
+  $("#quem").textContent = `${st.nome} · ${rot}`;
+  if (st.feitas >= st.total) return fim(true);
+  mostrar("tela-rotular");
+  carregarNova();
+});
+
+// ---------- fluxo ----------
+async function carregarNova() {
+  if (st.historico.length >= st.meta) return fim(false);
+  const r = await api("/api/proxima?" + q());
+  st.feitas = r.feitas;
+  const rascunho = st.rascunho && st.rascunho.arquivo === r.arquivo ? st.rascunho : null;
+  st.rascunho = null;
+  if (!r.arquivo) return fim(true);
+  abrir(r.arquivo, r.caixa, null, rascunho);
+}
+
+async function abrirDoHistorico() {
+  const arquivo = st.historico[st.pos];
+  const r = await api(`/api/rotulo?${q()}&arquivo=${encodeURIComponent(arquivo)}`);
+  abrir(arquivo, r.caixa, r.rotulo);
+}
+
+// rascunho: o que estava preenchido numa foto nova quando a pessoa apertou Voltar (nada se perde).
+function abrir(arquivo, caixa, rotulo, rascunho) {
+  const ok = rotulo && !rotulo.pulada;
+  st.atual = rascunho ? Object.assign({}, rascunho, {caixa}) : {
+    arquivo, caixa,
+    cena: ok ? rotulo.cena : null,
+    quadro: ok ? rotulo.quadro : null,
+    legivel: ok ? rotulo.legivel : null,
+    leitura: ok ? rotulo.leitura : "",
+    motivo: ok ? rotulo.motivo : null,
+    legivelAuto: !!(ok && rotulo.cena === "sem_display"),
+    segundosAntes: rotulo ? rotulo.segundos : 0,
+    versao: rotulo ? rotulo.versao : null,  // o servidor recusa se outra aba gravou depois
+    tamanhoAvisado: null,  // leitura para a qual o aviso de tamanho ja apareceu
+  };
+  st.inicio = performance.now();
+  const src = "/img/" + encodeURIComponent(arquivo);
+  $("#img").src = src;
+  $("#img-zoom").src = src;
+  desenharQuadro();
+  $$(".grupo").forEach((g) => g.classList.remove("falta"));
+  desenhar();
+  // Correcao de foto legivel (Voltar): o cursor ja volta para o fim da leitura gravada.
+  if (comDisplay() && st.atual.legivel === 1) focarCampo();
+  else $("#leitura").blur();
+}
+
+function focarCampo() {
+  const c = $("#leitura");
+  c.focus();
+  c.setSelectionRange(c.value.length, c.value.length);
+}
+
+// Tecla de edicao apertada com o cursor fora do campo, com Legivel = Sim: vai para o campo.
+// Sem isto, um clique em "Certo" no meio da digitacao fazia os digitos seguintes trocarem a cena.
+function editarForaDoCampo(k) {
+  const a = st.atual;
+  a.leitura = k === "apagar" ? a.leitura.slice(0, -1) : (a.leitura + k).replace(/\D/g, "").slice(0, 12);
+  $("#g-leitura").classList.remove("falta");
+  desenhar();
+  focarCampo();
+}
+
+// O viewBox vem do tamanho real da foto (naturalWidth/Height) quando ela carrega.
+function desenharQuadro() {
+  const c = st.atual && st.atual.caixa;
+  [["#svg", "#rect"], ["#svg-zoom", "#rect-zoom"]].forEach(([s, r]) => {
+    const rect = $(r);
+    if (!c) { rect.setAttribute("width", 0); rect.setAttribute("height", 0); return; }
+    // 3 px para fora: a linha nao cobre a borda dos digitos.
+    rect.setAttribute("x", c[0] - 3); rect.setAttribute("y", c[1] - 3);
+    rect.setAttribute("width", c[2] - c[0] + 6); rect.setAttribute("height", c[3] - c[1] + 6);
+  });
+}
+$("#img").addEventListener("load", () => {
+  const vb = `0 0 ${$("#img").naturalWidth} ${$("#img").naturalHeight}`;
+  $("#svg").setAttribute("viewBox", vb);
+  $("#svg-zoom").setAttribute("viewBox", vb);
+});
+
+function comDisplay() { return st.atual.cena === "digital" || st.atual.cena === "eletromecanico"; }
+
+// Digitos sem os zeros a esquerda ("000" conta 1), comparados com a faixa observada nas leituras.
+function significativos(leitura) { return (leitura.replace(/^0+/, "") || (leitura ? "0" : "")).length; }
+function foraDaFaixa(leitura) {
+  const n = significativos(leitura);
+  return !!leitura && (n < st.faixa[0] || n > st.faixa[1]);
+}
+
+function desenharContagem() {
+  const a = st.atual, n = a.leitura.length, sig = significativos(a.leitura);
+  $("#contagem").textContent = `${n} dígito${n === 1 ? "" : "s"}` + (sig !== n ? ` (${sig} sem os zeros à esquerda)` : "");
+  const avisar = a.legivel === 1 && a.tamanhoAvisado === a.leitura && foraDaFaixa(a.leitura);
+  $("#aviso-tamanho").classList.toggle("on", avisar);
+  $("#aviso-tamanho").textContent = avisar
+    ? `${sig} dígitos${sig !== n ? " sem os zeros à esquerda" : ""}: as leituras deste trabalho costumam ter de ${st.faixa[0]} a ${st.faixa[1]} (sem contar zeros à esquerda). Confira se não é o número de série ou outro código. Enter de novo salva assim mesmo.`
+    : "";
+}
+
+function desenhar() {
+  const a = st.atual;
+  $$("[data-cena]").forEach((b) => b.classList.toggle("sel", b.dataset.cena === a.cena));
+  const temCaixa = !!a.caixa;
+  $("#g-quadro").classList.toggle("desligado", a.cena === "sem_display");
+  $("#quadro-opcoes").style.display = temCaixa ? "" : "none";
+  $("#quadro-ausente").style.display = temCaixa ? "none" : "";
+  $$("[data-quadro]").forEach((b) => b.classList.toggle("sel", b.dataset.quadro === a.quadro));
+  $$("[data-leg]").forEach((b) => {
+    b.classList.toggle("sel", a.legivel === Number(b.dataset.leg));
+    b.disabled = a.cena === "sem_display" && b.dataset.leg === "1";
+  });
+  const mostraLeitura = comDisplay() && a.legivel === 1;
+  const mostraMotivo = comDisplay() && a.legivel === 0;
+  $("#g-leitura").classList.toggle("desligado", !mostraLeitura);
+  $("#g-motivo").classList.toggle("desligado", !mostraMotivo);
+  if ($("#leitura").value !== a.leitura) $("#leitura").value = a.leitura;
+  desenharContagem();
+  $$("[data-mot]").forEach((b) => b.classList.toggle("sel", a.motivo === b.dataset.mot));
+  const corrigindo = st.pos !== null;
+  $("#modo-correcao").classList.toggle("on", corrigindo);
+  const n = corrigindo ? st.pos + 1 : st.historico.length + 1;
+  $("#prog-sessao").textContent = `Foto ${n} de ${st.meta} nesta sessão`;
+  $("#prog-total").textContent = `Total feito: ${st.feitas} de ${st.total}`;
+  $("#barra").style.width = (100 * st.historico.length / st.meta) + "%";
+}
+
+function escolherCena(cena) {
+  const a = st.atual;
+  a.cena = cena;
+  if (cena === "sem_display") {
+    a.legivel = 0; a.legivelAuto = true; a.leitura = ""; a.quadro = null; a.motivo = null;
+    $("#leitura").blur();
+  } else {
+    // Saiu de "sem display": o Nao foi da regra, entao a pessoa escolhe de novo.
+    if (a.legivelAuto) { a.legivel = null; a.legivelAuto = false; }
+    if (!a.caixa) a.quadro = "sem_quadro";
+  }
+  $("#g-cena").classList.remove("falta");
+  desenhar();
+  // Legivel = Sim marcado antes da cena: o campo de leitura abre agora e recebe o cursor.
+  if (comDisplay() && a.legivel === 1) focarCampo();
+}
+
+function escolherQuadro(v) {
+  if (!comDisplay() || !st.atual.caixa) return;
+  st.atual.quadro = v;
+  $("#g-quadro").classList.remove("falta");
+  desenhar();
+}
+
+function escolherLegivel(v) {
+  const a = st.atual;
+  if (a.cena === "sem_display") return;
+  a.legivel = v;
+  a.legivelAuto = false;
+  if (v === 1) a.motivo = null;
+  else a.leitura = "";
+  $("#g-legivel").classList.remove("falta");
+  desenhar();
+  if (v === 1 && comDisplay()) $("#leitura").focus();
+  else $("#leitura").blur();
+}
+
+// Motivo principal: um so. Outra tecla troca a escolha; a mesma tecla nao desmarca.
+function escolherMotivo(m) {
+  if (!comDisplay() || st.atual.legivel !== 0) return;
+  st.atual.motivo = m;
+  $("#g-motivo").classList.remove("falta");
+  desenhar();
+}
+
+$("#leitura").addEventListener("input", () => {
+  const limpo = $("#leitura").value.replace(/\D/g, "").slice(0, 12);
+  $("#leitura").value = limpo;
+  st.atual.leitura = limpo;
+  $("#g-leitura").classList.remove("falta");
+  desenharContagem();
+});
+
+function faltas() {
+  const a = st.atual, f = [];
+  if (!a.cena) f.push("#g-cena");
+  if (comDisplay()) {
+    if (a.caixa && !a.quadro) f.push("#g-quadro");
+    if (a.legivel === null) f.push("#g-legivel");
+    if (a.legivel === 1 && !a.leitura) f.push("#g-leitura");
+    if (a.legivel === 0 && !a.motivo) f.push("#g-motivo");
+  }
+  return f;
+}
+
+async function salvar(pulada) {
+  if (st.enviando || !st.atual) return;
+  const a = st.atual;
+  if (!pulada) {
+    const f = faltas();
+    $$(".grupo").forEach((g) => g.classList.toggle("falta", f.includes("#" + g.id)));
+    if (f.length) { if (f.includes("#g-leitura")) $("#leitura").focus(); return; }
+    // Tamanho fora do comum: avisa uma vez por leitura; o segundo Enter com a mesma leitura salva.
+    if (comDisplay() && a.legivel === 1 && foraDaFaixa(a.leitura) && a.tamanhoAvisado !== a.leitura) {
+      a.tamanhoAvisado = a.leitura;
+      desenhar();
+      focarCampo();
+      return;
+    }
+  }
+  st.enviando = true;
+  try {
+    const segundos = a.segundosAntes + (performance.now() - st.inicio) / 1000;
+    const corpo = {nome: st.nome, conjunto: st.conjunto, arquivo: a.arquivo, pulada: !!pulada, segundos,
+                   versao: a.versao};
+    if (!pulada) {
+      Object.assign(corpo, {
+        cena: a.cena,
+        legivel: a.cena === "sem_display" ? 0 : a.legivel,
+        leitura: comDisplay() && a.legivel === 1 ? a.leitura : "",
+        quadro: comDisplay() ? (a.caixa ? a.quadro : "sem_quadro") : null,
+        motivo: comDisplay() && a.legivel === 0 ? a.motivo : null,
+      });
+    }
+    const r = await api("/api/rotulo", corpo);
+    st.feitas = r.feitas;
+    $("#leitura").blur();
+    if (st.pos === null) {
+      st.historico.push(a.arquivo);
+      await carregarNova();
+    } else {
+      st.pos += 1;
+      if (st.pos < st.historico.length) await abrirDoHistorico();
+      else { st.pos = null; await carregarNova(); }
+    }
+  } catch (err) {
+    if (err.conflito) {
+      // Outra aba com o mesmo nome gravou esta foto: mostra o que ficou gravado e segue dali.
+      // A mensagem do servidor ja nomeia a foto.
+      alert(err.message);
+      if (st.pos === null) await carregarNova(); else await abrirDoHistorico();
+    } else {
+      alert("Não consegui salvar: " + err.message + "\nConfira se a janela do rotulador continua aberta.");
+    }
+  } finally {
+    st.enviando = false;
+  }
+}
+
+async function voltar() {
+  if (st.enviando) return;
+  if (st.pos === null) {
+    if (!st.historico.length) return;
+    // Guarda o que ja foi preenchido na foto nova (e o tempo gasto nela) para quando voltar a ela.
+    st.rascunho = Object.assign({}, st.atual,
+      {segundosAntes: st.atual.segundosAntes + (performance.now() - st.inicio) / 1000});
+    st.pos = st.historico.length - 1;
+  } else if (st.pos > 0) {
+    st.pos -= 1;
+  } else return;
+  await abrirDoHistorico();
+}
+
+function fim(acabou) {
+  $("#fim-resumo").textContent = acabou
+    ? `Você terminou as ${st.total} fotos deste conjunto.`
+    : `Você fez ${st.historico.length} foto(s) nesta sessão. Total neste conjunto: ${st.feitas} de ${st.total}.`;
+  $("#fim-pasta").textContent = st.pasta;
+  $("#mais").style.display = acabou ? "none" : "";
+  mostrar("tela-fim");
+}
+
+$("#mais").addEventListener("click", () => {
+  $("#nome").value = st.nome;
+  atualizarInfo();
+  mostrar("tela-inicio");
+  $("#quantidade").focus();
+});
+
+// ---------- ampliar, quadro e ajuda ----------
+function alternar(id) {
+  $(id).classList.toggle("on");
+  if (id === "#zoom") $("#moldura-zoom").classList.remove("perto");
+  if ($(id).classList.contains("on")) $("#leitura").blur();
+}
+$("#moldura").addEventListener("click", () => alternar("#zoom"));
+$("#moldura-zoom").addEventListener("click", (ev) => {
+  const m = ev.currentTarget, r = m.getBoundingClientRect();
+  if (!m.classList.contains("perto")) {
+    m.style.transformOrigin = `${(ev.clientX - r.left) / r.width * 100}% ${(ev.clientY - r.top) / r.height * 100}%`;
+  }
+  m.classList.toggle("perto");
+  ev.stopPropagation();
+});
+$("#zoom").addEventListener("click", () => alternar("#zoom"));
+$("#ajuda").addEventListener("click", (ev) => { if (ev.target.id === "ajuda") alternar("#ajuda"); });
+function alternarQuadroVisivel() { document.body.classList.toggle("oculto-quadro"); }
+
+// ---------- botoes ----------
+$$("[data-cena]").forEach((b) => b.addEventListener("click", () => escolherCena(b.dataset.cena)));
+$$("[data-quadro]").forEach((b) => b.addEventListener("click", () => escolherQuadro(b.dataset.quadro)));
+$$("[data-leg]").forEach((b) => b.addEventListener("click", () => escolherLegivel(Number(b.dataset.leg))));
+$$("[data-mot]").forEach((b) => b.addEventListener("click", () => escolherMotivo(b.dataset.mot)));
+$("#b-salvar").addEventListener("click", () => salvar(false));
+$("#b-pular").addEventListener("click", () => salvar(true));
+$("#b-voltar").addEventListener("click", voltar);
+$("#b-ajuda").addEventListener("click", () => alternar("#ajuda"));
+// Botoes nao devem guardar foco: Enter/Espaco ficam so com os atalhos.
+$$("#tela-rotular button").forEach((b) => b.addEventListener("mouseup", () => b.blur()));
+
+// ---------- teclado ----------
+// Cursor no campo de leitura: so digitos, Backspace/Delete, setas, Home/End e Tab editam; Enter
+// salva; Esc sai do campo. Nenhuma letra funciona como atalho ali dentro.
+// Fora do campo, com Legivel = Sim numa cena com display, digitos e Backspace voltam para o campo
+// (nunca trocam a cena). Os atalhos de cena (1/2/3) valem enquanto nao ha cena com display
+// (inclusive se S/N veio antes da cena) ou antes de marcar Legivel.
+const TECLAS_DO_CAMPO = ["backspace", "delete", "arrowleft", "arrowright", "home", "end", "tab"];
+document.addEventListener("keydown", (ev) => {
+  if (!$("#tela-rotular").classList.contains("ativa") || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  const k = ev.key.toLowerCase();
+  const noCampo = document.activeElement === $("#leitura");
+  const zoomAberto = $("#zoom").classList.contains("on"), ajudaAberta = $("#ajuda").classList.contains("on");
+  if (k === "escape") {
+    if (noCampo) { $("#leitura").blur(); ev.preventDefault(); return; }
+    $("#zoom").classList.remove("on"); $("#ajuda").classList.remove("on"); return;
+  }
+  if (noCampo) {
+    if (k === "enter") { ev.preventDefault(); salvar(false); return; }
+    if (/^[0-9]$/.test(k) || TECLAS_DO_CAMPO.includes(k)) return;
+    ev.preventDefault();
+    return;
+  }
+  if (k === "z") { ev.preventDefault(); return alternar("#zoom"); }
+  if (k === "?" || k === "/") { ev.preventDefault(); return alternar("#ajuda"); }
+  if (k === "o") { ev.preventDefault(); return alternarQuadroVisivel(); }
+  if (zoomAberto || ajudaAberta || !st.atual) return;
+  const a = st.atual;
+  const digitando = comDisplay() && a.legivel === 1;
+  if (digitando && /^[0-9]$/.test(k)) editarForaDoCampo(k);
+  else if (digitando && (k === "backspace" || k === "delete")) editarForaDoCampo("apagar");
+  else if (TECLA_CENA[k]) { if (a.legivel === null || !comDisplay()) escolherCena(TECLA_CENA[k]); }
+  else if (TECLA_QUADRO[k]) escolherQuadro(TECLA_QUADRO[k]);
+  else if (TECLA_MOT[k]) escolherMotivo(TECLA_MOT[k]);
+  else if (k === "s") escolherLegivel(1);
+  else if (k === "n") escolherLegivel(0);
+  else if (k === "enter") salvar(false);
+  else if (k === "backspace" || k === "delete") voltar();
+  else if (k === "x") salvar(true);
+  else return;
+  ev.preventDefault();
+});
+
+api("/api/config").then((c) => {
+  st.conjuntos = c.conjuntos || [];
+  if (Array.isArray(c.faixa_digitos)) st.faixa = c.faixa_digitos;
+  if (!c.pronto) { $("#aviso-manifesto").style.display = "block"; $("#comecar").disabled = true; return; }
+  if (st.conjuntos.length === 1) st.conjunto = st.conjuntos[0].id;
+  desenharConjuntos();
+});
+$("#nome").focus();
+</script>
+</body>
+</html>

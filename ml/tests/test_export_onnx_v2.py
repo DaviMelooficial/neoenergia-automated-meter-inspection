@@ -8,6 +8,7 @@ import onnxruntime as ort
 import pandas as pd
 import pytest
 import torch
+
 from mlinsp import export_onnx_v2, modelo, qualidade
 from mlinsp import qualidade_v2 as q2
 from mlinsp.export_onnx import gravar_contrato, publicar

@@ -35,6 +35,7 @@ import {
   type LeituraResumoOut,
   type MotivoAnalista,
   type MotivoFiltro,
+  type ResumoCena,
   type ResumoMotivo,
 } from "../api/servicos";
 import { DialogoLote, type PedidoLote } from "./DialogoLote";
@@ -44,9 +45,12 @@ import { sugestaoLegada, usePoliticaVigente } from "./politicaVigente";
 import { aplicarClique } from "./selecao";
 import { VisualizadorFoto } from "./VisualizadorFoto";
 
-/** Filtro pelo 1o motivo sugerido, aplicado pela API (`motivo=`): paginacao e total valem
- * para o motivo escolhido. Leitura sem motivo sugerido so aparece em "Todos". */
-type FiltroMotivo = MotivoFiltro | null;
+/** Filtro pelo 1o motivo sugerido (`motivo=`) ou pela foto prevista sem display
+ * (`cena=sem_display`), aplicado pela API: paginacao e total valem para o filtro escolhido.
+ * Leitura sem motivo sugerido so aparece em "Todos". Na v3 o filtro por motivo ja deixa de
+ * fora as fotos sem display, cujo motivo sugerido nao tem significado. */
+const SEM_DISPLAY = "sem_display";
+type FiltroMotivo = MotivoFiltro | typeof SEM_DISPLAY | null;
 
 /** Uma tentativa de lote: o reenvio (resultado incerto) usa a MESMA chave de idempotencia. */
 interface Tentativa {
@@ -75,11 +79,17 @@ interface Props {
   /** Contagem da fila inteira por 1o motivo sugerido (`resumo.filas[].motivos`, so os
    * presentes). Ausente (resumo falhou): chips de todos os motivos, sem contagem. */
   motivos?: ResumoMotivo[] | null;
+  /** Contagem da fila inteira por cena prevista (`resumo.filas[].cenas`): o chip "Sem
+   * display". Ausente (resumo falhou): o chip aparece sem contagem. */
+  cenas?: ResumoCena[] | null;
   onDecidiu?: () => void;
 }
 
-const top1 = (l: LeituraResumoOut): MotivoAnalista | "sem_motivo" =>
-  l.motivo_sugerido?.[0]?.motivo ?? "sem_motivo";
+/** Foto prevista sem display (so a v3 preve essa cena): o motivo sugerido nao vale. */
+const semDisplay = (l: LeituraResumoOut) => l.cena_prevista === SEM_DISPLAY;
+
+const top1 = (l: LeituraResumoOut): MotivoAnalista | "sem_motivo" | typeof SEM_DISPLAY =>
+  semDisplay(l) ? SEM_DISPLAY : (l.motivo_sugerido?.[0]?.motivo ?? "sem_motivo");
 
 const pDiscreto = (p: number | null | undefined) =>
   p == null ? "" : `p ${p.toFixed(2).replace(".", ",")}`;
@@ -239,7 +249,8 @@ export function GradeLote(p: Props) {
     queryFn: () =>
       fila.listar({
         fila: p.fila,
-        motivo: filtro ?? undefined,
+        motivo: filtro && filtro !== SEM_DISPLAY ? filtro : undefined,
+        cena: filtro === SEM_DISPLAY ? SEM_DISPLAY : undefined,
         pagina,
         por_pagina: Number(porPagina),
       }),
@@ -291,16 +302,32 @@ export function GradeLote(p: Props) {
   };
 
   // Motivo que o dialogo de reprovar ja traz: o do filtro ou, se toda a selecao concorda
-  // no 1o motivo sugerido, esse. Selecao mista abre sem motivo: o analista escolhe.
+  // no 1o motivo sugerido, esse. Lote so de fotos sem display: "outro" com a observacao
+  // "sem display" (os dois editaveis). Selecao mista abre sem motivo: o analista escolhe.
+  const topsSelecionados = () => new Set(visiveis.filter((l) => selecionados.has(l.id)).map(top1));
+  const soSemDisplay = () => {
+    const tops = topsSelecionados();
+    return tops.size === 1 && tops.has(SEM_DISPLAY);
+  };
   const motivoInicial = (): MotivoAnalista | null => {
     if (p.motivoPadrao) return p.motivoPadrao;
+    if (filtro === SEM_DISPLAY || soSemDisplay()) return "outro";
     if (filtro) return filtro;
-    const motivos = new Set(visiveis.filter((l) => selecionados.has(l.id)).map(top1));
+    const motivos = topsSelecionados();
     const [unico] = [...motivos];
-    return motivos.size === 1 && unico !== "sem_motivo" ? unico : null;
+    return motivos.size === 1 && unico !== "sem_motivo" && unico !== SEM_DISPLAY ? unico : null;
   };
+  const observacaoInicial = (): string | undefined =>
+    p.observacaoPadrao ?? (filtro === SEM_DISPLAY || soSemDisplay() ? "sem display" : undefined);
+  // Selecionadas cujo 1o motivo sugerido e outro: sem display so diverge de "outro" quando
+  // o lote pede um motivo de display (reflexo, foco...), que nao vale para elas.
   const divergentes = (m: MotivoAnalista) =>
-    visiveis.filter((l) => selecionados.has(l.id) && top1(l) !== m && top1(l) !== "sem_motivo").length;
+    visiveis.filter((l) => {
+      if (!selecionados.has(l.id)) return false;
+      const t = top1(l);
+      if (t === SEM_DISPLAY) return m !== "outro";
+      return t !== m && t !== "sem_motivo";
+    }).length;
   // Selecionadas com foto cuja miniatura ainda nao chegou ao cache: o analista nao as viu
   // (com "todas da pagina", as que estao abaixo da dobra).
   const naoCarregadas =
@@ -382,6 +409,9 @@ export function GradeLote(p: Props) {
 
   // Chips: os motivos presentes na fila, na ordem do vocabulario, com a contagem livre da
   // fila inteira; sem resumo, todos os motivos sem contagem. O filtro ativo fica sempre.
+  // "Sem display" vem primeiro; os chips de motivo contam so as fotos com display (resumo).
+  const livresSemDisplay = p.cenas ? (p.cenas.find((c) => c.cena === SEM_DISPLAY)?.livres ?? 0) : null;
+  const chipSemDisplay = livresSemDisplay !== 0 || filtro === SEM_DISPLAY;
   const chipsMotivo = MOTIVOS.filter(
     (m) => !p.motivos || p.motivos.some((x) => x.motivo === m.valor) || m.valor === filtro,
   ).map((m) => ({
@@ -467,6 +497,11 @@ export function GradeLote(p: Props) {
               <Chip value="todos" size="xs">
                 Todos
               </Chip>
+              {chipSemDisplay && (
+                <Chip value={SEM_DISPLAY} size="xs" data-testid="chip-sem-display">
+                  Sem display{livresSemDisplay != null && ` (${livresSemDisplay})`}
+                </Chip>
+              )}
               {chipsMotivo.map((m) => (
                 <Chip key={m.valor} value={m.valor} size="xs">
                   {m.rotulo}
@@ -477,7 +512,13 @@ export function GradeLote(p: Props) {
           </Chip.Group>
           <Text size="xs" c="dimmed" data-testid="total-filtro">
             {consulta.data
-              ? `${total} na fila${filtro ? ` com 1º motivo ${rotuloMotivo(filtro)}` : ""}`
+              ? `${total} na fila${
+                  filtro === SEM_DISPLAY
+                    ? " prevista sem display"
+                    : filtro
+                      ? ` com 1º motivo ${rotuloMotivo(filtro)}`
+                      : ""
+                }`
               : ""}
             {p.motivos ? " · contagens: itens livres da fila inteira" : " · sem contagem por motivo (resumo indisponível)"}
           </Text>
@@ -523,7 +564,9 @@ export function GradeLote(p: Props) {
       ) : visiveis.length === 0 ? (
         <Alert color="green" role="status" title="Nada para decidir aqui">
           {naPagina.length === 0 && total === 0
-            ? filtro
+            ? filtro === SEM_DISPLAY
+              ? "Nenhuma foto prevista sem display."
+              : filtro
               ? "Nenhum item com este 1º motivo sugerido."
               : "Fila vazia."
             : "Todos os itens desta página foram decididos."}
@@ -567,7 +610,12 @@ export function GradeLote(p: Props) {
                 >
                   <Miniatura url={l.foto_principal?.url ?? null} alt={`miniatura da leitura ${l.id}`} />
                 </UnstyledButton>
-                {l.motivo_sugerido?.length ? (
+                {semDisplay(l) ? (
+                  // sem display o motivo sugerido nao tem significado: mostra a cena
+                  <Badge color="gray" variant="light" tt="none" size="sm" data-testid={`sem-display-${l.id}`}>
+                    Sem display
+                  </Badge>
+                ) : l.motivo_sugerido?.length ? (
                   <MotivosSugeridos motivos={l.motivo_sugerido} size="xs" />
                 ) : (
                   <Text size="xs" c="dimmed">
@@ -659,8 +707,8 @@ export function GradeLote(p: Props) {
         decisao={dialogo ?? "reprovada"}
         quantidade={nSel}
         motivoInicial={dialogo === "reprovada" ? motivoInicial() : null}
-        // a observacao padrao (sem foto) acompanha so a reprovacao
-        observacaoInicial={dialogo === "reprovada" ? p.observacaoPadrao : undefined}
+        // a observacao inicial (sem foto, ou lote so de fotos sem display) acompanha so a reprovacao
+        observacaoInicial={dialogo === "reprovada" ? observacaoInicial() : undefined}
         naoCarregadas={naoCarregadas}
         divergentes={divergentes}
         enviando={enviando}

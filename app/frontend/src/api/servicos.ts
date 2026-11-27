@@ -36,6 +36,9 @@ export type RecusaLote = NonNullable<S["DecisaoLoteItemOut"]["recusa"]>;
 export type MotivoFiltro = MotivoAnalista;
 export type PoliticaVigente = S["PoliticaVigenteOut"];
 export type ResumoMotivo = S["ResumoMotivoOut"];
+/** Cena prevista pela v3 (`cena=` em /fila-humana e /proxima; `resumo.filas[].cenas`). */
+export type CenaPrevista = S["CenaPrevista"];
+export type ResumoCena = S["ResumoCenaOut"];
 
 export const ORDEM_PAPEL: Record<Papel, number> = { auditor: 1, supervisor: 2, admin: 3 };
 
@@ -128,6 +131,7 @@ export const fila = {
       fila?: FilaSugerida;
       politica?: string;
       motivo?: MotivoFiltro;
+      cena?: CenaPrevista;
       sem_sugestao?: boolean;
       ordenar?: "antigas" | "recentes";
       pagina?: number;

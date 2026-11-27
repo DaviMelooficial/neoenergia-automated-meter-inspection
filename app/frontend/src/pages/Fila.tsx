@@ -163,6 +163,7 @@ export function Fila() {
                   modo="miniaturas"
                   acoes={{ reprovar: true, aprovar: true }}
                   motivos={contagem("sugere_reprovar")?.motivos}
+                  cenas={contagem("sugere_reprovar")?.cenas}
                   onDecidiu={atualizarResumo}
                 />
               ) : (

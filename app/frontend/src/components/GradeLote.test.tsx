@@ -69,12 +69,21 @@ const ITENS = [
   item(6, null, 0.94),
 ];
 
-// "Servidor" da listagem: filtra pelo 1o motivo sugerido como a API (`motivo=`).
+// Fotos previstas sem display: o motivo sugerido delas nao tem significado.
+const semDisplay = (id: number) => ({ ...item(id, "reflexo", 0.999), cena_prevista: "sem_display" });
+
+// "Servidor" da listagem: filtra como a API (`motivo=` so com display na v3; `cena=`).
 let servidor: LeituraResumoOut[] = ITENS;
-function listarComoApi(params: { motivo?: string; pagina?: number; por_pagina?: number } = {}) {
-  const itens = params.motivo
-    ? servidor.filter((l) => l.motivo_sugerido?.[0]?.motivo === params.motivo)
-    : servidor;
+function listarComoApi(
+  params: { motivo?: string; cena?: string; pagina?: number; por_pagina?: number } = {},
+) {
+  let itens = servidor;
+  if (params.motivo) {
+    itens = itens.filter(
+      (l) => l.motivo_sugerido?.[0]?.motivo === params.motivo && l.cena_prevista !== "sem_display",
+    );
+  }
+  if (params.cena) itens = itens.filter((l) => l.cena_prevista === params.cena);
   return Promise.resolve({ itens, total: itens.length, pagina: params.pagina ?? 1, por_pagina: params.por_pagina ?? 48 });
 }
 
@@ -190,6 +199,93 @@ describe("GradeLote", () => {
     await waitFor(() =>
       expect(f.listar).toHaveBeenLastCalledWith(expect.objectContaining({ motivo: "display_apagado" })),
     );
+  });
+
+  describe("fotos previstas sem display", () => {
+    const CENAS = [
+      { cena: "digital" as const, total: 6, livres: 6 },
+      { cena: "sem_display" as const, total: 2, livres: 2 },
+    ];
+    beforeEach(() => {
+      servidor = [semDisplay(51), semDisplay(52), ...ITENS];
+    });
+
+    it("chip 'Sem display' primeiro, filtra por cena; a grade mostra 'Sem display' no lugar do motivo", async () => {
+      renderizar({ motivos: [{ motivo: "reflexo", total: 2, livres: 2 }], cenas: CENAS });
+      await screen.findByTestId("grade-lote");
+      const filtro = screen.getByTestId("filtro-motivo");
+      const chips = [...filtro.querySelectorAll("input")].map((c) => c.getAttribute("value"));
+      expect(chips.slice(0, 3)).toEqual(["todos", "sem_display", "reflexo"]);
+      expect(within(filtro).getByText("Sem display (2)")).toBeInTheDocument();
+      expect(within(filtro).getByText("Reflexo (2)")).toBeInTheDocument(); // so com display
+      const card = screen.getByTestId("item-51");
+      expect(within(card).getByTestId("sem-display-51")).toHaveTextContent("Sem display");
+      expect(within(card).queryByText(/Reflexo/)).not.toBeInTheDocument();
+      expect(within(screen.getByTestId("item-2")).getByText(/Reflexo/)).toBeInTheDocument();
+
+      fireEvent.click(within(filtro).getByText("Sem display (2)"));
+      await waitFor(() =>
+        expect(screen.getByTestId("total-filtro")).toHaveTextContent("2 na fila prevista sem display"),
+      );
+      const chamada = f.listar.mock.calls.at(-1)![0]!;
+      expect(chamada).toMatchObject({ cena: "sem_display", pagina: 1 });
+      expect(chamada.motivo).toBeUndefined();
+      expect(screen.queryByTestId("item-1")).not.toBeInTheDocument();
+    });
+
+    it("lote so de fotos sem display: 'outro' e 'sem display' pre-preenchidos, editaveis", async () => {
+      f.decidirLote.mockResolvedValue({
+        decisao: "reprovada",
+        aceitas: 2,
+        recusadas: 0,
+        itens: [
+          { id: 51, ok: true, revisao_id: 1, erro: null },
+          { id: 52, ok: true, revisao_id: 2, erro: null },
+        ],
+      });
+      renderizar({ cenas: CENAS });
+      await screen.findByTestId("grade-lote");
+      // sem filtro: a selecao so de sem display ja traz o padrao
+      fireEvent.click(sel(51));
+      fireEvent.click(sel(52));
+      fireEvent.click(screen.getByTestId("btn-reprovar-lote"));
+      expect(await screen.findByTestId("pergunta-lote")).toHaveTextContent(
+        "Reprovar 2 fotos com motivo Outro (descrever)?",
+      );
+      const modal = document.querySelector(".mantine-Modal-content") as HTMLElement;
+      const obs = within(modal).getByRole("textbox") as HTMLTextAreaElement;
+      expect(obs.value).toBe("sem display");
+      expect(screen.queryByTestId("aviso-divergentes")).not.toBeInTheDocument();
+      fireEvent.change(obs, { target: { value: "sem display, caixa fechada" } });
+      fireEvent.click(modal.querySelector('input[value="obstrucao"]')!);
+      // trocar para um motivo de display avisa: o modelo previu sem display
+      expect(await screen.findByTestId("aviso-divergentes")).toHaveTextContent("2 fotos");
+      fireEvent.click(modal.querySelector('input[value="outro"]')!);
+      expect(f.decidirLote).not.toHaveBeenCalled(); // so o clique final decide
+      fireEvent.click(screen.getByTestId("confirmar-lote"));
+      await waitFor(() =>
+        expect(f.decidirLote).toHaveBeenCalledWith({
+          ids: [51, 52],
+          decisao: "reprovada",
+          motivo_analista: "outro",
+          observacao: "sem display, caixa fechada",
+          fila: "sugere_reprovar",
+          chave_idempotencia: expect.any(String),
+        }),
+      );
+    });
+
+    it("selecao mista (com e sem display) abre sem motivo e sem observacao", async () => {
+      renderizar({ cenas: CENAS });
+      await screen.findByTestId("grade-lote");
+      fireEvent.click(sel(51));
+      fireEvent.click(sel(1));
+      fireEvent.click(screen.getByTestId("btn-reprovar-lote"));
+      expect(await screen.findByTestId("pergunta-lote")).toHaveTextContent("Reprovar 2 fotos?");
+      expect(screen.getByTestId("confirmar-lote")).toBeDisabled();
+      const modal = document.querySelector(".mantine-Modal-content") as HTMLElement;
+      expect((within(modal).getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
+    });
   });
 
   it("recusa chave_com_outra_decisao tem mensagem propria", async () => {

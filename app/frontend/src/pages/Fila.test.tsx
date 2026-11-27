@@ -1,21 +1,28 @@
 /**
- * A tela do aceite do M4: 20 decisoes so pelo teclado, motivo obrigatorio na
- * reprovacao, fila vazia e erro ao pular. A API e mockada; o fluxo e real.
+ * Tela da fila v2: uma aba por fila sugerida com a contagem do resumo, aba inicial na
+ * primeira fila com item livre, aba de legado so quando existe, e o modo de cada fila
+ * (grade em lote, uma a uma, lista sem foto). API mockada, dados ficticios.
  */
 import { MantineProvider } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { AxiosError, type AxiosResponse } from "axios";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { LeituraOut } from "../api/servicos";
+import type { LeituraOut, ResumoFilaHumana } from "../api/servicos";
 
 vi.mock("../api/servicos", async (importar) => {
   const real = await importar<typeof import("../api/servicos")>();
   return {
     ...real,
-    fila: { proxima: vi.fn(), decidir: vi.fn(), liberar: vi.fn(), listar: vi.fn() },
+    fila: {
+      proxima: vi.fn(),
+      decidir: vi.fn(),
+      liberar: vi.fn(),
+      listar: vi.fn(),
+      resumo: vi.fn(),
+      decidirLote: vi.fn(),
+    },
     operacao: { ...real.operacao, fotoBlob: vi.fn(async () => "blob:mock") },
   };
 });
@@ -23,27 +30,30 @@ vi.mock("../api/servicos", async (importar) => {
 import { fila } from "../api/servicos";
 import { Fila } from "./Fila";
 
-const filaMock = vi.mocked(fila);
+const f = vi.mocked(fila);
+
+function resumo(livres: [number, number, number, number], legado = 0): ResumoFilaHumana {
+  const nomes = ["sugere_reprovar", "atencao", "confirmar_leitura", "sem_foto"] as const;
+  const filas: ResumoFilaHumana["filas"] = nomes.map((fila, i) => ({
+    fila,
+    total: livres[i] + 1,
+    livres: livres[i],
+  }));
+  if (legado) filas.push({ fila: null, total: legado, livres: legado });
+  const soma = filas.reduce((a, x) => a + x.livres, 0);
+  return { total: soma + 4, livres: soma, filas, politica_vigente: { versao: "politica@v3", rodada: "r1" } };
+}
 
 function leitura(id: number): LeituraOut {
   return {
     id,
-    lote: "PSP_EXTRATLEITIMPL_200526_0352",
+    lote: "PSP_EXTRATLEITIMPL_990526_0001",
     linha_csv: id,
-    medidores: [`31${id}`],
-    posicao_lida: 1000 + id,
+    medidores: [`99${id}`],
+    posicao_lida: 2000 + id,
     nota_codigo: null,
     status_atual: "fila_humana",
-    foto_principal: {
-      id,
-      nome_arquivo: `f${id}.jpg`,
-      sequencia: 0,
-      principal: true,
-      largura: 360,
-      altura: 480,
-      bytes: 1,
-      url: `/api/fotos/${id}/arquivo`,
-    },
+    foto_principal: null,
     reservado_por: 1,
     reservado_ate: null,
     criado_em: new Date().toISOString(),
@@ -53,14 +63,11 @@ function leitura(id: number): LeituraOut {
     inferencias: [],
     quarentena: [],
     revisoes: [],
+    fila_sugerida: "atencao",
+    p_reprovar: 0.6,
+    motivo_sugerido: null,
+    cena_prevista: null,
   };
-}
-
-function erro404() {
-  return new AxiosError("fila vazia", "404", undefined, null, {
-    status: 404,
-    data: { detail: "fila vazia" },
-  } as AxiosResponse);
 }
 
 function renderizar() {
@@ -75,126 +82,115 @@ function renderizar() {
   );
 }
 
-const tecla = (key: string) => fireEvent.keyDown(window, { key });
-
-describe("Fila", () => {
-  let proximoId: number;
-
+describe("Fila (abas v2)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    proximoId = 1;
-    filaMock.proxima.mockImplementation(async () => leitura(proximoId++));
-    filaMock.decidir.mockImplementation(async (id, dados) => ({
-      id,
-      usuario_id: 1,
-      decisao: dados.decisao,
-      motivo: dados.motivo ?? null,
-      observacao: dados.observacao ?? null,
-      criado_em: new Date().toISOString(),
-    }));
-    filaMock.liberar.mockResolvedValue({} as never);
-    filaMock.listar.mockResolvedValue({ itens: [], total: 0, pagina: 1, por_pagina: 4 });
+    f.listar.mockResolvedValue({ itens: [], total: 0, pagina: 1, por_pagina: 48 });
+    f.proxima.mockImplementation(async () => leitura(7));
+    f.liberar.mockResolvedValue({} as never);
   });
 
-  it("20 decisoes so pelo teclado, alternando aprovar e reprovar com motivo", async () => {
+  it("4 abas com a contagem livre de cada fila", async () => {
+    f.resumo.mockResolvedValue(resumo([37, 5, 60, 3]));
     renderizar();
-    await screen.findByText("leitura #1");
+    expect(await screen.findByTestId("contagem-sugere_reprovar")).toHaveTextContent("37");
+    expect(screen.getByTestId("contagem-atencao")).toHaveTextContent("5");
+    expect(screen.getByTestId("contagem-confirmar_leitura")).toHaveTextContent("60");
+    expect(screen.getByTestId("contagem-sem_foto")).toHaveTextContent("3");
+    expect(screen.getByTestId("aba-sugere_reprovar")).toHaveTextContent("Sugere reprovar");
+    expect(screen.getByTestId("resumo-total")).toHaveTextContent("105 livres de 109 pendentes");
+    expect(screen.getByTestId("politica-vigente")).toHaveTextContent("sugestão: politica@v3 · r1");
+    expect(screen.queryByTestId("aba-legado")).not.toBeInTheDocument();
+    // sugere reprovar abre na grade em lote, pedindo so essa fila
+    await screen.findByTestId("sel-todas");
+    expect(f.listar).toHaveBeenCalledWith(expect.objectContaining({ fila: "sugere_reprovar" }));
+    expect(f.proxima).not.toHaveBeenCalled();
+  });
 
-    for (let i = 1; i <= 20; i++) {
-      if (i % 2 === 1) {
-        tecla("a");
-      } else {
-        tecla("2"); // glare
-        tecla("r");
-      }
-      await screen.findByText(`leitura #${i + 1}`);
-    }
+  it("abre na primeira fila com item livre e troca de aba devolvendo a reserva", async () => {
+    f.resumo.mockResolvedValue(resumo([0, 2, 10, 0]));
+    renderizar();
+    await screen.findByText("leitura #7");
+    expect(screen.getByTestId("aba-atencao")).toHaveAttribute("aria-selected", "true");
+    expect(f.proxima).toHaveBeenCalledWith([], { fila: "atencao" });
 
-    expect(filaMock.decidir).toHaveBeenCalledTimes(20);
-    const ids = filaMock.decidir.mock.calls.map(([id]) => id);
-    expect(new Set(ids).size).toBe(20);
-    expect(filaMock.decidir.mock.calls[0][1]).toEqual({
-      decisao: "aprovada",
-      motivo: null,
-      observacao: null,
+    fireEvent.click(screen.getByTestId("aba-confirmar_leitura"));
+    await screen.findByTestId("leitura-destaque");
+    expect(f.liberar).toHaveBeenCalledWith(7); // a reserva da aba anterior volta
+    expect(f.proxima).toHaveBeenLastCalledWith([], { fila: "confirmar_leitura" });
+  });
+
+  it("sem foto: lista (sem miniaturas) com decisao em lote", async () => {
+    f.resumo.mockResolvedValue(resumo([0, 0, 0, 2]));
+    f.listar.mockResolvedValue({
+      itens: [
+        { ...leitura(31), fila_sugerida: "sem_foto", p_reprovar: null },
+        { ...leitura(32), fila_sugerida: "sem_foto", p_reprovar: null },
+      ],
+      total: 2,
+      pagina: 1,
+      por_pagina: 48,
     });
-    expect(filaMock.decidir.mock.calls[1][1]).toEqual({
-      decisao: "reprovada",
-      motivo: "glare",
-      observacao: null,
-    });
-    expect(screen.getByText("20", { selector: "b" })).toBeInTheDocument();
-  });
-
-  it("R sem motivo nao decide e avisa; motivo e limpo apos cada item", async () => {
     renderizar();
-    await screen.findByText("leitura #1");
-    tecla("r");
-    await screen.findByText(/escolha o motivo/i);
-    expect(filaMock.decidir).not.toHaveBeenCalled();
-
-    tecla("5");
-    tecla("r");
-    await screen.findByText("leitura #2");
-    expect(filaMock.decidir).toHaveBeenCalledWith(1, {
-      decisao: "reprovada",
-      motivo: "display_apagado",
-      observacao: null,
-    });
-
-    // O motivo nao vaza para o proximo item.
-    tecla("r");
-    await waitFor(() => expect(screen.getAllByText(/escolha o motivo/i).length).toBeGreaterThan(0));
-    expect(filaMock.decidir).toHaveBeenCalledTimes(1);
+    const lista = await screen.findByTestId("lista-lote");
+    expect(within(lista).getByText("#31")).toBeInTheDocument();
+    expect(screen.queryByTestId("grade-lote")).not.toBeInTheDocument();
+    expect(screen.getByTestId("btn-reprovar-lote")).toBeDisabled();
+    expect(f.listar).toHaveBeenCalledWith(expect.objectContaining({ fila: "sem_foto" }));
   });
 
-  it("'outro' exige observacao", async () => {
+  it("aba de legado so aparece com leitura sem sugestao e pede so as sem sugestao", async () => {
+    f.resumo.mockResolvedValue(resumo([0, 0, 0, 0], 4));
     renderizar();
-    await screen.findByText("leitura #1");
-    tecla("6");
-    tecla("r");
-    await screen.findByText(/descreva o motivo/i);
-    expect(filaMock.decidir).not.toHaveBeenCalled();
+    const aba = await screen.findByTestId("aba-legado");
+    fireEvent.click(aba);
+    await screen.findByText("leitura #7");
+    expect(f.proxima).toHaveBeenLastCalledWith([], { sem_sugestao: true });
   });
 
-  it("espaco pula: libera a reserva e exclui o item nas proximas chamadas", async () => {
+  it("falha no resumo avisa, mas a fila continua utilizavel", async () => {
+    f.resumo.mockRejectedValue(new Error("rede"));
     renderizar();
-    await screen.findByText("leitura #1");
-    tecla(" ");
-    await screen.findByText("leitura #2");
-    expect(filaMock.liberar).toHaveBeenCalledWith(1);
-    expect(filaMock.proxima).toHaveBeenLastCalledWith([1]);
-    expect(filaMock.decidir).not.toHaveBeenCalled();
+    expect(await screen.findByText(/Não foi possível carregar as contagens/)).toBeInTheDocument();
+    expect(screen.getByTestId("aba-sugere_reprovar")).toHaveAttribute("aria-selected", "true");
+    await screen.findByTestId("sel-todas");
   });
 
-  it("falha ao pular mostra erro e nao exclui o item", async () => {
-    filaMock.liberar.mockRejectedValueOnce(new Error("rede"));
+  it("resumo mudando depois da primeira carga nao troca a aba sozinho", async () => {
+    f.resumo.mockResolvedValueOnce(resumo([0, 2, 10, 0])).mockResolvedValue(resumo([9, 0, 10, 0]));
+    f.decidir.mockResolvedValue({} as never);
     renderizar();
-    await screen.findByText("leitura #1");
-    tecla(" ");
-    await screen.findByText(/não foi possível pular/i);
-    expect(screen.getByText("leitura #1")).toBeInTheDocument();
-    tecla(" ");
-    await screen.findByText("leitura #2");
-    expect(filaMock.proxima).toHaveBeenLastCalledWith([1]);
+    await screen.findByText("leitura #7");
+    expect(screen.getByTestId("aba-atencao")).toHaveAttribute("aria-selected", "true");
+    f.proxima.mockImplementation(async () => leitura(8));
+    fireEvent.keyDown(window, { key: "a" }); // decide: o resumo e consultado de novo
+    await screen.findByText("leitura #8");
+    await waitFor(() => expect(screen.getByTestId("contagem-sugere_reprovar")).toHaveTextContent("9"));
+    expect(screen.getByTestId("aba-atencao")).toHaveAttribute("aria-selected", "true");
+    expect(f.liberar).not.toHaveBeenCalled();
   });
 
-  it("404 na proxima mostra fila vazia", async () => {
-    filaMock.proxima.mockRejectedValue(erro404());
+  it("sem politica vigente: aviso discreto e nenhuma sugestao marcada como legado", async () => {
+    f.resumo.mockResolvedValue({ ...resumo([0, 1, 0, 0]), politica_vigente: null });
+    f.proxima.mockImplementation(async () => ({ ...leitura(7), politica_sugestao: "politica@v1" }));
     renderizar();
-    await screen.findByText("Fila vazia");
-    expect(screen.queryByTestId("leitura-atual")).not.toBeInTheDocument();
-  });
-
-  it("409 ao decidir avisa e carrega o proximo", async () => {
-    filaMock.decidir.mockRejectedValueOnce(
-      new AxiosError("conflito", "409", undefined, null, { status: 409, data: {} } as AxiosResponse),
+    expect(await screen.findByTestId("politica-vigente")).toHaveTextContent(
+      "política vigente da sugestão desconhecida",
     );
+    await screen.findByText("leitura #7");
+    expect(screen.queryByTestId("sugestao-legada")).not.toBeInTheDocument();
+  });
+
+  it("com vigente v3, sugestao da v1 aparece como legado; motivos do resumo vao para a grade", async () => {
+    const r = resumo([3, 1, 0, 0]);
+    r.filas[0].motivos = [{ motivo: "reflexo", total: 3, livres: 3 }];
+    f.resumo.mockResolvedValue(r);
+    f.listar.mockResolvedValue({ itens: [], total: 0, pagina: 1, por_pagina: 48 });
     renderizar();
-    await screen.findByText("leitura #1");
-    tecla("a");
-    await screen.findByText("leitura #2");
-    await screen.findByText(/já foi decidido/i);
-    expect(screen.getByText("0", { selector: "b" })).toBeInTheDocument(); // nao contou
+    expect(await screen.findByText("Reflexo (3)")).toBeInTheDocument();
+    f.proxima.mockImplementation(async () => ({ ...leitura(9), politica_sugestao: "politica@v1" }));
+    fireEvent.click(screen.getByTestId("aba-atencao"));
+    await screen.findByText("leitura #9");
+    expect(screen.getByTestId("sugestao-legada")).toBeInTheDocument();
   });
 });

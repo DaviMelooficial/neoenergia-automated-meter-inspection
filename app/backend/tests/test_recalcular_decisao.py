@@ -16,7 +16,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 
 from inspecao.config import get_settings
-from inspecao.enums import StatusLeitura, TipoJob
+from inspecao.enums import FilaSugerida, StatusLeitura, TipoJob
 from inspecao.estados import transicionar
 from inspecao.inference.detector import DetectorHeuristico, DetectorNulo
 from inspecao.inference.politica import POLITICA_V0, POLITICA_V1
@@ -35,6 +35,10 @@ from tests import lote_sintetico as ls
 from tests.usuarios_fixture import criar_contas
 
 LINHAS_NITIDAS = {4: ls.foto(3), 6: ls.foto(6)}
+# Solucao v2: a triagem nunca decide; o que era rejeicao e fila (`atencao` = era humano)
+# vira fila sugerida, e o estado de toda leitura triada e fila_humana.
+REJ = "fila_humana:sugere_reprovar"
+ATE = "fila_humana:atencao"
 LINHAS_PRETAS = sorted(set(ls.LINHAS_COM_FOTO) - set(LINHAS_NITIDAS))
 
 
@@ -70,15 +74,21 @@ def ctx_com(detector, storage, politica=POLITICA_V1) -> Contexto:
     return Contexto(settings=get_settings(), detector=detector, storage=storage, politica=politica)
 
 
+def _estado(status: str, fila_sugerida: str | None) -> str:
+    """O status, e a fila sugerida quando a leitura esta na fila humana."""
+    return f"{status}:{fila_sugerida}" if status == StatusLeitura.FILA_HUMANA else status
+
+
 def status_por_linha(sessao, lote) -> dict[int, str]:
     sessao.expire_all()
-    return dict(
-        sessao.execute(
-            select(Leitura.linha_csv, Leitura.status_atual).where(
+    return {
+        linha: _estado(st, fs)
+        for linha, st, fs in sessao.execute(
+            select(Leitura.linha_csv, Leitura.status_atual, Leitura.fila_sugerida).where(
                 Leitura.lote_id == lote.id, Leitura.linha_csv.in_(ls.LINHAS_COM_FOTO)
             )
         ).all()
-    )
+    }
 
 
 def leitura_da_linha(sessao, lote, linha: int) -> Leitura:
@@ -101,29 +111,30 @@ def triar_com_heuristica(sessao, staging, tmp_path):
     return lote, storage
 
 
-def test_triagem_heuristica_rejeita_o_preto_e_manda_o_nitido_para_humano(
+def test_triagem_heuristica_sugere_reprovar_o_preto_e_atencao_ao_nitido(
     db_session, staging, tmp_path
 ):
     lote, _ = triar_com_heuristica(db_session, staging, tmp_path)
 
     assert status_por_linha(db_session, lote) == {
-        **{linha: StatusLeitura.REJEITADA_QUALIDADE.value for linha in LINHAS_PRETAS},
-        **{linha: StatusLeitura.FILA_HUMANA.value for linha in LINHAS_NITIDAS},
+        **{linha: REJ for linha in LINHAS_PRETAS},
+        **{linha: ATE for linha in LINHAS_NITIDAS},
     }
 
     preta = leitura_da_linha(db_session, lote, LINHAS_PRETAS[0])
     assert [h.status for h in preta.historico] == [
         "recebida",
         "triagem_qualidade",
-        "rejeitada_qualidade",
+        "fila_humana",
     ]
     decisao = preta.historico[-1]
     assert decisao.ator == "modelo:heuristica@v1"
-    assert decisao.detalhe == {"politica": "politica@v1", "decisao": "rejeitar"}
-    assert decisao.confianca == 1.0
+    assert decisao.detalhe == {"politica": "politica@v1", "fila_sugerida": "sugere_reprovar"}
+    assert decisao.confianca == 1.0 and preta.p_reprovar == 1.0
+    assert len(preta.motivo_sugerido) == 2  # top-2 das classes, no vocabulario v2.2
 
     nitida = leitura_da_linha(db_session, lote, 4)
-    assert nitida.historico[-1].detalhe == {"politica": "politica@v1", "decisao": "humano"}
+    assert nitida.historico[-1].detalhe == {"politica": "politica@v1", "fila_sugerida": "atencao"}
     assert nitida.historico[-1].confianca == 0.0
 
     inferencias = db_session.scalars(
@@ -144,21 +155,25 @@ def test_recalcular_decisao_muda_status_sem_abrir_imagem(db_session, staging, tm
         db_session, TipoJob.RECALCULAR_DECISAO, {"lote_id": lote.id, "politica": "politica@v0"}
     )
     assert esvaziar_fila(proibido, db_session) == 1
-    assert set(status_por_linha(db_session, lote).values()) == {StatusLeitura.FILA_HUMANA.value}
+    assert set(status_por_linha(db_session, lote).values()) == {ATE}
 
     preta = leitura_da_linha(db_session, lote, LINHAS_PRETAS[0])
     assert [h.status for h in preta.historico][-3:] == [
-        "rejeitada_qualidade",
+        "fila_humana",
         "triagem_qualidade",
         "fila_humana",
     ]
     reabertura, decisao = preta.historico[-2:]
     assert reabertura.detalhe == {
         "motivo": "recalcular_decisao",
-        "de": "rejeitada_qualidade",
+        "de": "fila_humana",
         "politica": "politica@v0",
     }
-    assert decisao.detalhe == {"politica": "politica@v0", "decisao": "humano", "recalculo": True}
+    assert decisao.detalhe == {
+        "politica": "politica@v0",
+        "fila_sugerida": "atencao",
+        "recalculo": True,
+    }
     # Mesma decisao (fila), mas de outra politica: e regravada, para a ultima linha do
     # historico dizer quem decide (atribuicao por politica, estrato e sorteio).
     assert n_historico(db_session, nitida) == historico_nitida + 2
@@ -167,9 +182,7 @@ def test_recalcular_decisao_muda_status_sem_abrir_imagem(db_session, staging, tm
     # E de volta para v1, sem payload de politica: usa a do worker.
     fila.enfileirar(db_session, TipoJob.RECALCULAR_DECISAO, {"lote_id": lote.id})
     assert esvaziar_fila(proibido, db_session) == 1
-    assert status_por_linha(db_session, lote)[LINHAS_PRETAS[0]] == (
-        StatusLeitura.REJEITADA_QUALIDADE.value
-    )
+    assert status_por_linha(db_session, lote)[LINHAS_PRETAS[0]] == (REJ)
     db_session.expire_all()
     assert nitida.historico[-1].detalhe["politica"] == "politica@v1"
     # Decisao que nao muda, da mesma politica que ja decidiu: nao ganha historico.
@@ -201,9 +214,9 @@ def test_recalcular_nao_reabre_reservada_nem_decisao_humana(db_session, contas, 
 
     recalcular_decisao(ctx, db_session, {"lote_id": lote.id, "politica": "politica@v1"})
     status = status_por_linha(db_session, lote)
-    assert status[reservada.linha_csv] == StatusLeitura.FILA_HUMANA.value
+    assert status[reservada.linha_csv] == ATE
     assert status[decidida.linha_csv] == StatusLeitura.APROVADA_HUMANO.value
-    assert status[livre.linha_csv] == StatusLeitura.REJEITADA_QUALIDADE.value
+    assert status[livre.linha_csv] == REJ
 
 
 def test_recalcular_rejeita_lote_ou_politica_inexistente(db_session, staging, tmp_path):
@@ -219,11 +232,11 @@ def test_politica_de_outro_detector_nao_decide(db_session, staging, tmp_path):
     """Limiar calibrado para heuristica@v1 nao se aplica a saida de outro detector."""
     _, lote, storage = ls.ingerir_sintetico(db_session, staging, tmp_path / "storage")
     esvaziar_fila(ctx_com(DetectorNulo(), storage, POLITICA_V1), db_session)
-    assert set(status_por_linha(db_session, lote).values()) == {StatusLeitura.FILA_HUMANA.value}
+    assert set(status_por_linha(db_session, lote).values()) == {ATE}
     leitura = leitura_da_linha(db_session, lote, LINHAS_PRETAS[0])
     assert leitura.historico[-1].detalhe == {
         "politica": "politica@v1",
-        "decisao": "humano",
+        "fila_sugerida": "atencao",
         "motivo": "politica_de_outro_detector",
     }
 
@@ -231,7 +244,7 @@ def test_politica_de_outro_detector_nao_decide(db_session, staging, tmp_path):
 def test_troca_de_detector_reabre_o_lote_e_guarda_o_resultado_antigo(db_session, staging, tmp_path):
     _, lote, storage = ls.ingerir_sintetico(db_session, staging, tmp_path / "storage")
     esvaziar_fila(ctx_com(DetectorNulo(), storage, POLITICA_V0), db_session)
-    assert set(status_por_linha(db_session, lote).values()) == {StatusLeitura.FILA_HUMANA.value}
+    assert set(status_por_linha(db_session, lote).values()) == {ATE}
 
     heuristico = ctx_com(DetectorHeuristico(), storage)
     reprocessar_lote(heuristico, db_session, {"lote_id": lote.id})
@@ -242,8 +255,8 @@ def test_troca_de_detector_reabre_o_lote_e_guarda_o_resultado_antigo(db_session,
     assert esvaziar_fila(heuristico, db_session) == len(ls.LINHAS_COM_FOTO)
 
     assert status_por_linha(db_session, lote) == {
-        **{linha: StatusLeitura.REJEITADA_QUALIDADE.value for linha in LINHAS_PRETAS},
-        **{linha: StatusLeitura.FILA_HUMANA.value for linha in LINHAS_NITIDAS},
+        **{linha: REJ for linha in LINHAS_PRETAS},
+        **{linha: ATE for linha in LINHAS_NITIDAS},
     }
     preta = leitura_da_linha(db_session, lote, LINHAS_PRETAS[0])
     assert preta.historico[-2].detalhe == {"motivo": "troca_de_detector", "de": "fila_humana"}
@@ -320,11 +333,14 @@ def base_na_fila(staging, tmp_path):
 def _status(fabrica, lote_id) -> dict[int, tuple[str, int | None]]:
     with fabrica() as s:
         return {
-            linha: (st, por)
-            for linha, st, por in s.execute(
-                select(Leitura.linha_csv, Leitura.status_atual, Leitura.reservado_por).where(
-                    Leitura.lote_id == lote_id, Leitura.linha_csv.in_(ls.LINHAS_COM_FOTO)
-                )
+            linha: (_estado(st, fs), por)
+            for linha, st, fs, por in s.execute(
+                select(
+                    Leitura.linha_csv,
+                    Leitura.status_atual,
+                    Leitura.fila_sugerida,
+                    Leitura.reservado_por,
+                ).where(Leitura.lote_id == lote_id, Leitura.linha_csv.in_(ls.LINHAS_COM_FOTO))
             )
         }
 
@@ -345,7 +361,9 @@ def test_recalcular_pula_item_que_o_auditor_esta_pegando_sem_esperar(
     auditor = contas["auditor"].id
     s_aud, s_job = fabrica(), fabrica()
     try:
-        pego = s_aud.scalar(consulta_proxima(auditor, ls.LOTE))  # lock aberto
+        pego = s_aud.scalar(
+            consulta_proxima(auditor, ls.LOTE, fila=FilaSugerida.ATENCAO)
+        )  # lock aberto
         assert pego is not None
         s_job.execute(text("SET LOCAL lock_timeout = '2s'"))  # sem o SKIP LOCKED, estoura
         with caplog.at_level("INFO", logger="inspecao.jobs.handlers"):
@@ -368,10 +386,10 @@ def test_recalcular_pula_item_que_o_auditor_esta_pegando_sem_esperar(
     with fabrica() as s:
         linha_pega = s.get(Leitura, pego).linha_csv
     status = _status(fabrica, lote_id)
-    assert status[linha_pega] == (StatusLeitura.FILA_HUMANA.value, auditor)
+    assert status[linha_pega] == (ATE, auditor)
     for linha in LINHAS_PRETAS:
         if linha != linha_pega:
-            assert status[linha] == (StatusLeitura.REJEITADA_QUALIDADE.value, None)
+            assert status[linha] == (REJ, None)
 
 
 def test_reserva_ou_decisao_entre_o_select_e_o_loop_nao_pega_item_travado(
@@ -382,12 +400,14 @@ def test_reserva_ou_decisao_entre_o_select_e_o_loop_nao_pega_item_travado(
     fabrica, contas, lote_id, storage = base_na_fila
     auditor = contas["auditor"].id
     tentativas: dict[str, object] = {}
-    decidir_original = handlers._decidir
+    decidir_original = handlers._sugerir
 
     def decidir_com_auditor_no_meio(*args, **kwargs):
         if not tentativas:
             with fabrica() as s_aud:
-                tentativas["proxima"] = s_aud.scalar(consulta_proxima(auditor, ls.LOTE))
+                tentativas["proxima"] = s_aud.scalar(
+                    consulta_proxima(auditor, ls.LOTE, fila=FilaSugerida.ATENCAO)
+                )
                 if tentativas["proxima"] is not None:
                     _reservar(s_aud, auditor, tentativas["proxima"])
                     s_aud.commit()
@@ -407,7 +427,7 @@ def test_reserva_ou_decisao_entre_o_select_e_o_loop_nao_pega_item_travado(
                 s_aud.rollback()
         return decidir_original(*args, **kwargs)
 
-    monkeypatch.setattr(handlers, "_decidir", decidir_com_auditor_no_meio)
+    monkeypatch.setattr(handlers, "_sugerir", decidir_com_auditor_no_meio)
     with fabrica() as s_job:
         recalcular_decisao(
             ctx_com(DetectorHeuristico(), StorageProibido(raiz=storage.raiz)),
@@ -420,7 +440,7 @@ def test_reserva_ou_decisao_entre_o_select_e_o_loop_nao_pega_item_travado(
     assert tentativas == {"proxima": None, "lock_decisao": "travado"}
     status = _status(fabrica, lote_id)
     assert {linha: status[linha] for linha in LINHAS_PRETAS} == {
-        linha: (StatusLeitura.REJEITADA_QUALIDADE.value, None) for linha in LINHAS_PRETAS
+        linha: (REJ, None) for linha in LINHAS_PRETAS
     }
 
 
@@ -466,7 +486,7 @@ def test_troca_de_detector_relê_a_leitura_antes_de_reabrir(base_na_fila, acao):
         s_job.close()
 
     esperado = {
-        "reserva": (StatusLeitura.FILA_HUMANA.value, auditor),
+        "reserva": (ATE, auditor),
         "decisao_humana": (StatusLeitura.APROVADA_HUMANO.value, None),
     }[acao]
     assert _status(fabrica, lote_id)[LINHAS_PRETAS[0]] == esperado
@@ -513,10 +533,8 @@ def test_reserva_gravada_entre_o_select_e_o_loop_nao_e_reaberta(
     avisos = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
     assert len(avisos) == 1 and "1 leituras nao reabertas" in avisos[0]
     status = status_por_linha(db_session, lote)
-    assert status[LINHAS_PRETAS[-1]] == StatusLeitura.FILA_HUMANA.value
-    assert [status[n] for n in LINHAS_PRETAS[:-1]] == [StatusLeitura.REJEITADA_QUALIDADE.value] * (
-        len(LINHAS_PRETAS) - 1
-    )
+    assert status[LINHAS_PRETAS[-1]] == ATE
+    assert [status[n] for n in LINHAS_PRETAS[:-1]] == [REJ] * (len(LINHAS_PRETAS) - 1)
 
 
 def test_triagem_avisa_quando_a_leitura_esta_travada_por_outra_transacao(
@@ -549,15 +567,15 @@ def test_triagem_avisa_quando_a_leitura_esta_travada_por_outra_transacao(
         s_job.close()
 
     assert f"leitura {alvo} travada por outra transacao" in caplog.text
-    assert _status(fabrica, lote_id)[LINHAS_PRETAS[0]] == (StatusLeitura.FILA_HUMANA.value, None)
+    assert _status(fabrica, lote_id)[LINHAS_PRETAS[0]] == (ATE, None)
 
 
 def test_seguir_da_mesma_politica_nao_reabre_a_cada_passada(
     db_session, staging, tmp_path, monkeypatch
 ):
-    """Herdado do gate: `seguir` sai para validacao_leitura e acaba na fila pelo sistema.
-    Comparar status reabriria a leitura a cada passada; a comparacao e com a ultima
-    decisao gravada pela maquina (ator, politica e decisao)."""
+    """`seguir` (limiar_aprova) vira a fila `confirmar_leitura`, sem passar pela validacao.
+    A comparacao e com a ultima sugestao gravada pela maquina (ator, politica e fila): a
+    mesma sugestao nao reabre a leitura a cada passada."""
     from inspecao.inference import politica as politica_mod
     from inspecao.inference.politica import Politica
 
@@ -573,9 +591,10 @@ def test_seguir_da_mesma_politica_nao_reabre_a_cada_passada(
     nitida = leitura_da_linha(db_session, lote, 4)
     payload = {"lote_id": lote.id, "politica": p.versao}
     fila.enfileirar(db_session, TipoJob.RECALCULAR_DECISAO, payload)
-    esvaziar_fila(proibido, db_session)  # recalcula (seguir) e valida (sistema -> fila)
+    assert esvaziar_fila(proibido, db_session) == 1  # so o recalculo: nada de validacao
     db_session.expire_all()
-    assert [h.status for h in nitida.historico][-2:] == ["validacao_leitura", "fila_humana"]
+    assert [h.status for h in nitida.historico][-2:] == ["triagem_qualidade", "fila_humana"]
+    assert nitida.fila_sugerida == "confirmar_leitura"
     antes = n_historico(db_session, nitida)
     fila.enfileirar(db_session, TipoJob.RECALCULAR_DECISAO, payload)
     esvaziar_fila(proibido, db_session)

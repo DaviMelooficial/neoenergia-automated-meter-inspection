@@ -25,17 +25,89 @@ export type Cena = S["Cena"];
 export type Defeito = S["Defeito"];
 export type RodadaTela = RotuloIn["rodada"];
 export type RodadaRotulagem = S["RodadaRotulagem"];
+export type FilaSugerida = S["FilaSugerida"];
+export type MotivoAnalista = S["MotivoAnalista"];
+export type MotivoSugerido = S["MotivoSugeridoOut"];
+export type ResumoFilaHumana = S["ResumoFilaHumanaOut"];
+export type DecisaoLoteIn = S["DecisaoLoteIn"];
+export type DecisaoLoteOut = S["DecisaoLoteOut"];
+export type RecusaLote = NonNullable<S["DecisaoLoteItemOut"]["recusa"]>;
+/** Motivo do filtro pelo top-1 sugerido (`motivo=` em /fila-humana e /proxima): todo o v2.2. */
+export type MotivoFiltro = MotivoAnalista;
+export type PoliticaVigente = S["PoliticaVigenteOut"];
+export type ResumoMotivo = S["ResumoMotivoOut"];
 
 export const ORDEM_PAPEL: Record<Papel, number> = { auditor: 1, supervisor: 2, admin: 3 };
 
-export const MOTIVOS: { valor: MotivoReprovacao; rotulo: string; tecla: string }[] = [
-  { valor: "fora_de_foco", rotulo: "Fora de foco", tecla: "1" },
-  { valor: "glare", rotulo: "Reflexo (glare)", tecla: "2" },
-  { valor: "tampa_suja", rotulo: "Tampa suja ou embaçada", tecla: "3" },
-  { valor: "enquadramento_incorreto", rotulo: "Enquadramento incorreto", tecla: "4" },
+/**
+ * Motivos do esquema v2.2, o vocabulario que o analista ve e a API recebe em
+ * `motivo_analista` (ela grava no enum antigo). As teclas seguem a posicao do v1
+ * (1 foco, 2 reflexo, 3 obstrucao, 4 distancia), para nao trocar o habito do auditor.
+ */
+export const MOTIVOS: { valor: MotivoAnalista; rotulo: string; tecla: string }[] = [
+  { valor: "foco", rotulo: "Foco", tecla: "1" },
+  { valor: "reflexo", rotulo: "Reflexo", tecla: "2" },
+  { valor: "obstrucao", rotulo: "Obstrução (tampa suja, objeto)", tecla: "3" },
+  { valor: "distancia", rotulo: "Distância ou enquadramento", tecla: "4" },
   { valor: "display_apagado", rotulo: "Display apagado", tecla: "5" },
   { valor: "outro", rotulo: "Outro (descrever)", tecla: "6" },
 ];
+
+export const rotuloMotivo = (m: MotivoAnalista) => MOTIVOS.find((x) => x.valor === m)?.rotulo ?? m;
+
+/** As 4 filas sugeridas pela maquina, na ordem das abas. So sugerem: quem decide e o analista. */
+export const FILAS: { valor: FilaSugerida; rotulo: string; cor: string; descricao: string }[] = [
+  {
+    valor: "sugere_reprovar",
+    rotulo: "Sugere reprovar",
+    cor: "red",
+    descricao:
+      "O modelo tem muita certeza de que a foto deve ser descartada (cerca de 9 em 10 são mesmo). Confira as miniaturas e reprove em lotes do mesmo motivo; devolva os falsos positivos aprovando.",
+  },
+  {
+    valor: "atencao",
+    rotulo: "Atenção",
+    cor: "orange",
+    descricao:
+      "O modelo desconfia da foto: a maioria é para descartar, mas não todas. Revise com calma, uma a uma.",
+  },
+  {
+    valor: "confirmar_leitura",
+    rotulo: "Confirmar leitura",
+    cor: "green",
+    descricao:
+      "Provável foto boa: confira se a leitura declarada bate com o display. Cerca de 1 em 5 ainda é para reprovar.",
+  },
+  {
+    valor: "sem_foto",
+    rotulo: "Sem foto",
+    cor: "gray",
+    descricao: "Registros que chegaram sem imagem. Decida em lote, sempre com confirmação.",
+  },
+];
+
+export const rotuloFila = (f: FilaSugerida | null | undefined) =>
+  f ? (FILAS.find((x) => x.valor === f)?.rotulo ?? f) : "sem sugestão";
+
+/** Cenas do detector: v1 tem 4 (digital, eletromecanico, ocorrencia, nao_medidor); v3 tem 3
+ * (digital, eletromecanico, sem_display). Leia sempre junto com `politica_sugestao`. */
+export const ROTULO_CENA: Record<string, string> = {
+  digital: "digital",
+  eletromecanico: "eletromecânico",
+  ocorrencia: "ocorrência",
+  nao_medidor: "não é medidor",
+  sem_display: "sem display",
+};
+
+/** O que cada recusa do lote quer dizer, para o analista. */
+export const ROTULO_RECUSA: Record<RecusaLote, string> = {
+  nao_encontrada: "leitura não encontrada",
+  indisponivel: "decidida ou reservada por outro analista, ou já fora da fila",
+  fila_mudou: "a sugestão do modelo mudou de fila depois da listagem; confira na outra aba",
+  ja_decidida_por_voce: "já decidida por você",
+  chave_com_outra_decisao:
+    "este reenvio pede decisão ou motivo diferente do lote original com a mesma chave; nada mudou neste item",
+};
 
 // ------------------------------------------------------------------ auth
 export const auth = {
@@ -49,18 +121,38 @@ export const auth = {
 
 // ------------------------------------------------------------------ fila
 export const fila = {
-  listar: (params: { lote?: string; nota?: string; pagina?: number; por_pagina?: number } = {}) =>
-    api.get<PaginaLeituras>("/fila-humana", { params }).then((r) => r.data),
-  proxima: (excluir: number[] = [], lote?: string) =>
+  listar: (
+    params: {
+      lote?: string;
+      nota?: string;
+      fila?: FilaSugerida;
+      politica?: string;
+      motivo?: MotivoFiltro;
+      sem_sugestao?: boolean;
+      ordenar?: "antigas" | "recentes";
+      pagina?: number;
+      por_pagina?: number;
+    } = {},
+  ) => api.get<PaginaLeituras>("/fila-humana", { params }).then((r) => r.data),
+  resumo: (params: { lote?: string; politica?: string } = {}) =>
+    api.get<ResumoFilaHumana>("/fila-humana/resumo", { params }).then((r) => r.data),
+  /** `fila` e `sem_sugestao` juntos dao 422: o legado e justamente o que nao tem fila. */
+  proxima: (
+    excluir: number[] = [],
+    filtro: { lote?: string; fila?: FilaSugerida; sem_sugestao?: boolean } = {},
+  ) =>
     api
       .post<LeituraOut>("/fila-humana/proxima", null, {
-        params: { excluir, lote },
+        params: { excluir, ...filtro },
         paramsSerializer: { indexes: null }, // excluir=1&excluir=2
       })
       .then((r) => r.data),
   liberar: (id: number) => api.post(`/fila-humana/${id}/liberar`),
   decidir: (id: number, dados: DecisaoIn) =>
     api.post<RevisaoOut>(`/fila-humana/${id}/decisao`, dados).then((r) => r.data),
+  /** A mesma decisao para ate 200 leituras, num clique; cada item volta aceito ou recusado. */
+  decidirLote: (dados: DecisaoLoteIn) =>
+    api.post<DecisaoLoteOut>("/fila-humana/decisao-lote", dados).then((r) => r.data),
 };
 
 // ------------------------------------------------------------------ operacao
@@ -99,6 +191,9 @@ export type SinalDrift = S["SinalOut"];
 export type AutoAprovacao = S["AutoAprovacaoOut"];
 export type ConcordanciaAuditoria = S["ConcordanciaAuditoriaOut"];
 export type ItemAuditoria = S["ItemAuditoriaOut"];
+export type ConcordanciaSugestao = S["ConcordanciaSugestaoOut"];
+export type ConcordanciaFila = S["ConcordanciaFilaOut"];
+export type ConcordanciaPolitica = S["ConcordanciaPoliticaOut"];
 export type AuditoriaDecisao = S["AuditoriaDecisaoOut"];
 
 export const metricas = {
@@ -106,6 +201,8 @@ export const metricas = {
   drift: () => api.get<MetricasDrift>("/metricas/drift").then((r) => r.data),
   autoAprovacao: () => api.get<AutoAprovacao>("/metricas/auto-aprovacao").then((r) => r.data),
   auditoria: () => api.get<ConcordanciaAuditoria>("/metricas/auditoria").then((r) => r.data),
+  sugestao: (politica?: string) =>
+    api.get<ConcordanciaSugestao>("/metricas/sugestao", { params: { politica } }).then((r) => r.data),
 };
 
 // ------------------------------------------------------------------ auditoria amostral

@@ -19,6 +19,17 @@ leve que nao impede a leitura (reflexo fora dos digitos) continua possivel, enta
 defeitos de uma aprovada ficam nulos e nao `false`. Reprovar por `outro` pode ser
 divergencia de leitura com foto boa: `legivel` fica nulo.
 
+Decisao em lote (solucao v2): o rotulo nao ganha coluna nova; a origem vem da revisao
+(`rotulos.revisao_id` -> `revisoes_humanas.em_lote`). Num lote o analista confirma a
+sugestao da maquina para varias fotos com um clique, sem o mesmo exame foto a foto: aprovar
+em lote `confirmar_leitura` e reprovar em lote `sugere_reprovar` concordam com a maquina por
+construcao. Como evidencia contra a maquina, esses rotulos inflariam a concordancia
+maquina x humano e puxariam a fracao legivel do drift para o lado da sugestao. Por isso os
+consumidores de active learning (`monitoramento.sinais.veredito_producao`, que alimenta o
+contador da auto-aprovacao, o drift e a concordancia maquina x humano) excluem por padrao
+qualquer rotulo de decisao em lote (`decisao_em_lote`), como o `/metricas/sugestao` separa o
+lote do numero principal. O rotulo continua gravado (a decisao valeu); so nao e medida.
+
 As rodadas cegas (a, b, desempate) nao sao afetadas: elas so consultam a propria
 rodada e o `lab02`, e os indices unicos delas filtram por rodada.
 
@@ -28,12 +39,12 @@ sao escolhidos pelo score, mas vem do lote mais antigo primeiro (200526); qualqu
 medida por zona de p_ruim feita cedo representa esse lote, nao os quatro.
 """
 
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.orm import Session
 
 from inspecao.contas_teste import email_de_teste
 from inspecao.enums import DecisaoHumana, MotivoReprovacao, RodadaRotulagem
-from inspecao.models import Foto, Rotulo, Usuario
+from inspecao.models import Foto, RevisaoHumana, Rotulo, Usuario
 
 MOTIVO_PARA_COLUNA: dict[MotivoReprovacao, str] = {
     MotivoReprovacao.FORA_DE_FOCO: "fora_de_foco",
@@ -98,3 +109,8 @@ def registrar(
     db.add(rotulo)
     db.flush()
     return rotulo
+
+
+def decisao_em_lote():
+    """O rotulo veio de uma decisao em lote (ver docstring): fora das medidas por padrao."""
+    return exists().where(RevisaoHumana.id == Rotulo.revisao_id, RevisaoHumana.em_lote.is_(True))

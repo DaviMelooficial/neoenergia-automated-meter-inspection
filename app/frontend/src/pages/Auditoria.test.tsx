@@ -91,12 +91,12 @@ describe("Auditoria", () => {
     expect(screen.queryByText(/auditoria #|#\d/)).not.toBeInTheDocument();
     expect(screen.getByTestId("auditoria-atual")).toHaveTextContent("em auditoria");
     expect(screen.queryByText(/aprovada_humano|reprovada_humano/)).not.toBeInTheDocument();
-    tecla("3"); // tampa suja
+    tecla("3"); // obstrucao (v2.2; gravada como tampa_suja pela API)
     tecla("r");
     await screen.findByText("772");
     expect(a.decidir).toHaveBeenCalledWith("00000000-0000-4000-8000-000000000001", {
       decisao: "reprovada",
-      motivo: "tampa_suja",
+      motivo_analista: "obstrucao",
       observacao: null,
     });
   });

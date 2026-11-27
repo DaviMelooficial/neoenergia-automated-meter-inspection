@@ -1,6 +1,15 @@
 import { Badge, Group, Progress, Stack, Table, Text, Title } from "@mantine/core";
 
-import type { LeituraOut } from "../api/servicos";
+import {
+  FILAS,
+  ROTULO_CENA,
+  rotuloFila,
+  rotuloMotivo,
+  type LeituraOut,
+  type LeituraResumoOut,
+  type MotivoSugerido,
+} from "../api/servicos";
+import { sugestaoLegada, usePoliticaVigente } from "./politicaVigente";
 
 const CLASSES = ["fora_de_foco", "glare", "tampa_suja", "enquadramento_incorreto", "display_apagado"];
 
@@ -19,12 +28,118 @@ function Barra({ rotulo, valor, cor }: { rotulo: string; valor?: number; cor: st
   );
 }
 
-/** Dados declarados pelo leiturista, ao lado da foto, mais sinais do modelo. */
-export function PainelLeitura({ leitura }: { leitura: LeituraOut }) {
+export const pctInteiro = (p: number) => `${Math.round(p * 100)}%`;
+
+/** Motivo provavel (top-2) da maquina, em texto: "Foco 62% · Reflexo 21%". */
+export function MotivosSugeridos({ motivos, size = "sm" }: { motivos: MotivoSugerido[]; size?: string }) {
+  return (
+    <Group gap={6} wrap="wrap">
+      {motivos.map((m, i) => (
+        <Badge
+          key={m.motivo}
+          size={size}
+          variant={i === 0 ? "filled" : "light"}
+          color="violet"
+          tt="none"
+        >
+          {rotuloMotivo(m.motivo)} {pctInteiro(m.p)}
+        </Badge>
+      ))}
+    </Group>
+  );
+}
+
+
+/** Sugestao da maquina na solucao v2: fila, chance de reprovar, cena e motivo provavel. */
+export function SugestaoModelo({ leitura }: { leitura: LeituraResumoOut }) {
+  const cor = FILAS.find((f) => f.valor === leitura.fila_sugerida)?.cor ?? "gray";
+  const motivos = leitura.motivo_sugerido ?? [];
+  const legada = sugestaoLegada(leitura, usePoliticaVigente());
+  return (
+    <Stack gap={6} data-testid="sugestao-modelo">
+      <Group gap={6}>
+        <Badge color={cor} variant="light" data-testid="fila-sugerida">
+          {rotuloFila(leitura.fila_sugerida)}
+        </Badge>
+        {legada && (
+          <Badge color="gray" variant="outline" size="sm" data-testid="sugestao-legada">
+            legado
+          </Badge>
+        )}
+        <Text size="xs" c="dimmed">
+          só sugere: quem decide é você
+        </Text>
+      </Group>
+      {leitura.politica_sugestao && (
+        <Text size="xs" c="dimmed" ff="monospace" data-testid="politica-sugestao">
+          {leitura.politica_sugestao}
+          {leitura.rodada_sugestao ? ` · ${leitura.rodada_sugestao}` : ""}
+          {legada && " · política anterior à vigente: chance e cena não se comparam com a atual"}
+        </Text>
+      )}
+      {leitura.p_reprovar != null && (
+        <Barra rotulo="chance de reprovar" valor={leitura.p_reprovar} cor={cor} />
+      )}
+      <Text size="sm">
+        <Text span c="dimmed" size="sm">
+          Cena prevista:{" "}
+        </Text>
+        {leitura.cena_prevista ? (ROTULO_CENA[leitura.cena_prevista] ?? leitura.cena_prevista) : "—"}
+      </Text>
+      {motivos.length > 0 && (
+        <div>
+          <Text size="sm" c="dimmed" mb={2}>
+            Motivo provável
+          </Text>
+          <MotivosSugeridos motivos={motivos} />
+        </div>
+      )}
+    </Stack>
+  );
+}
+
+/** Leitura sem sugestao v2: o painel antigo, com as classes do modelo v1. */
+function SinaisLegado({ leitura }: { leitura: LeituraOut }) {
   const ultimaInferencia = leitura.inferencias.at(-1);
   const scores = (ultimaInferencia?.saida ?? {}) as Record<string, number>;
   // Modelo treinado (M7): decide so por `ilegivel`; os defeitos dele sao informativos.
   const modeloTreinado = ultimaInferencia?.modelo.startsWith("qualidade@") ?? false;
+  return (
+    <>
+      <Title order={5}>Sinais do modelo</Title>
+      <Text size="xs" c="dimmed" data-testid="sinais-legado">
+        leitura sem sugestão da solução v2 (legado)
+      </Text>
+      {ultimaInferencia && Object.keys(scores).length > 0 ? (
+        <Stack gap={6} mt={4}>
+          <Text size="xs" c="dimmed">
+            {ultimaInferencia.modelo}
+          </Text>
+          {modeloTreinado && <Barra rotulo="ilegível (decide)" valor={scores.ilegivel} cor="red" />}
+          {modeloTreinado && (
+            <Text size="xs" c="dimmed" data-testid="defeitos-informativos">
+              Defeitos abaixo: informativos, treinados com degradação sintética; não decidem.
+            </Text>
+          )}
+          {CLASSES.map((c) => (
+            <Barra key={c} rotulo={c} valor={scores[c]} cor={modeloTreinado ? "gray" : "orange"} />
+          ))}
+        </Stack>
+      ) : (
+        <Text size="sm" c="dimmed" mt={4}>
+          {ultimaInferencia
+            ? `${ultimaInferencia.modelo}: sem sinal de qualidade (detector nulo)`
+            : "nenhuma inferência registrada"}
+        </Text>
+      )}
+    </>
+  );
+}
+
+/** Dados declarados pelo leiturista, ao lado da foto, mais a sugestao do modelo (v2) ou,
+ * para leitura anterior a solucao v2, os sinais do modelo v1 (legado). */
+export function PainelLeitura({ leitura }: { leitura: LeituraOut }) {
+  const v2 = leitura.fila_sugerida != null;
   // A ultima entrada na fila: re-decisoes (recalcular_decisao, troca de detector)
   // fazem a leitura entrar mais de uma vez, e o motivo que vale e o mais recente.
   const motivoFila = [...leitura.historico].reverse().find((h) => h.status === "fila_humana")
@@ -114,30 +229,15 @@ export function PainelLeitura({ leitura }: { leitura: LeituraOut }) {
       )}
 
       <div>
-        <Title order={5}>Sinais do modelo</Title>
-        {ultimaInferencia && Object.keys(scores).length > 0 ? (
-          <Stack gap={6} mt={4}>
-            <Text size="xs" c="dimmed">
-              {ultimaInferencia.modelo}
-            </Text>
-            {modeloTreinado && (
-              <Barra rotulo="ilegível (decide)" valor={scores.ilegivel} cor="red" />
-            )}
-            {modeloTreinado && (
-              <Text size="xs" c="dimmed" data-testid="defeitos-informativos">
-                Defeitos abaixo: informativos, treinados com degradação sintética; não decidem.
-              </Text>
-            )}
-            {CLASSES.map((c) => (
-              <Barra key={c} rotulo={c} valor={scores[c]} cor={modeloTreinado ? "gray" : "orange"} />
-            ))}
-          </Stack>
+        {v2 ? (
+          <>
+            <Title order={5} mb={4}>
+              Sugestão do modelo
+            </Title>
+            <SugestaoModelo leitura={leitura} />
+          </>
         ) : (
-          <Text size="sm" c="dimmed" mt={4}>
-            {ultimaInferencia
-              ? `${ultimaInferencia.modelo}: sem sinal de qualidade (detector nulo)`
-              : "nenhuma inferência registrada"}
-          </Text>
+          <SinaisLegado leitura={leitura} />
         )}
         {motivoFila && (
           <Text size="xs" c="dimmed" mt={4}>

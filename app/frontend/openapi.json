@@ -437,6 +437,7 @@
      "fila-humana"
     ],
     "summary": "Listar",
+    "description": "Itens livres para o usuario. Com `fila`, so a fila sugerida pedida, ordenada pelo\nscore (`sugere_reprovar`: maior p_reprovar primeiro; `confirmar_leitura`: menor\nprimeiro); `ordenar` desempata e e a ordem das outras filas.",
     "operationId": "listar_fila_humana_get",
     "security": [
      {
@@ -475,6 +476,70 @@
        ],
        "title": "Nota"
       }
+     },
+     {
+      "name": "fila",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "$ref": "#/components/schemas/FilaSugerida"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Fila"
+      }
+     },
+     {
+      "name": "politica",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "so sugestoes desta politica (ex.: politica@v3)",
+       "title": "Politica"
+      },
+      "description": "so sugestoes desta politica (ex.: politica@v3)"
+     },
+     {
+      "name": "motivo",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "$ref": "#/components/schemas/MotivoAnalista"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "so leituras cujo motivo sugerido mais provavel (top-1) e este",
+       "title": "Motivo"
+      },
+      "description": "so leituras cujo motivo sugerido mais provavel (top-1) e este"
+     },
+     {
+      "name": "sem_sugestao",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "description": "so leituras sem fila sugerida (dado anterior a solucao v2)",
+       "default": false,
+       "title": "Sem Sugestao"
+      },
+      "description": "so leituras sem fila sugerida (dado anterior a solucao v2)"
      },
      {
       "name": "ordenar",
@@ -538,13 +603,86 @@
     }
    }
   },
+  "/fila-humana/resumo": {
+   "get": {
+    "tags": [
+     "fila-humana"
+    ],
+    "summary": "Resumo",
+    "description": "Contagem da fila humana por fila sugerida: `total` pendente e `livres` para este\nusuario (sem reserva ativa de outro). As 4 filas vem sempre, mesmo vazias; cada uma\ncom a contagem por motivo top-1 sugerido (`motivos`, so os presentes). Traz tambem a\npolitica vigente (a do detector configurado).",
+    "operationId": "resumo_fila_humana_resumo_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "lote",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lote"
+      }
+     },
+     {
+      "name": "politica",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "so sugestoes desta politica (ex.: politica@v3)",
+       "title": "Politica"
+      },
+      "description": "so sugestoes desta politica (ex.: politica@v3)"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ResumoFilaHumanaOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/fila-humana/proxima": {
    "post": {
     "tags": [
      "fila-humana"
     ],
     "summary": "Proxima",
-    "description": "Reserva o proximo item para este usuario por 10 minutos.\n\n`FOR UPDATE SKIP LOCKED` garante que dois auditores clicando ao mesmo tempo\nrecebem itens diferentes. `excluir` recebe os ids pulados na sessao.",
+    "description": "Reserva o proximo item para este usuario por 10 minutos.\n\n`FOR UPDATE SKIP LOCKED` garante que dois auditores clicando ao mesmo tempo\nrecebem itens diferentes. `excluir` recebe os ids pulados na sessao; `fila` restringe\na uma fila sugerida, na ordem do score dela.",
     "operationId": "proxima_fila_humana_proxima_post",
     "security": [
      {
@@ -587,6 +725,70 @@
        ],
        "title": "Excluir"
       }
+     },
+     {
+      "name": "fila",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "$ref": "#/components/schemas/FilaSugerida"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Fila"
+      }
+     },
+     {
+      "name": "politica",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "so sugestoes desta politica (ex.: politica@v3)",
+       "title": "Politica"
+      },
+      "description": "so sugestoes desta politica (ex.: politica@v3)"
+     },
+     {
+      "name": "motivo",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "$ref": "#/components/schemas/MotivoAnalista"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "so leituras cujo motivo sugerido mais provavel (top-1) e este",
+       "title": "Motivo"
+      },
+      "description": "so leituras cujo motivo sugerido mais provavel (top-1) e este"
+     },
+     {
+      "name": "sem_sugestao",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "description": "so leituras sem fila sugerida (dado anterior a solucao v2)",
+       "default": false,
+       "title": "Sem Sugestao"
+      },
+      "description": "so leituras sem fila sugerida (dado anterior a solucao v2)"
      }
     ],
     "responses": {
@@ -660,6 +862,7 @@
      "fila-humana"
     ],
     "summary": "Decidir",
+    "description": "Motivo em `motivo` (enum gravado) ou em `motivo_analista` (vocabulario v2.2:\n`reflexo`, `foco`, `obstrucao`, `distancia`, `display_apagado`, `outro`).",
     "operationId": "decidir_fila_humana__leitura_id__decisao_post",
     "security": [
      {
@@ -709,6 +912,53 @@
       }
      }
     }
+   }
+  },
+  "/fila-humana/decisao-lote": {
+   "post": {
+    "tags": [
+     "fila-humana"
+    ],
+    "summary": "Decidir Em Lote",
+    "description": "A mesma decisao para ate 200 leituras, num clique do analista.\n\nCada id e conferido como na decisao unitaria (na fila humana e sem reserva ativa de\noutro analista) e decidido num savepoint proprio: um item recusado nao derruba os\noutros. Cada aceito ganha a sua `RevisaoHumana` (`em_lote = true`), a transicao, o\nrotulo de producao e o sorteio de auditoria, como na unitaria; tudo num commit so.\nAs leituras sao travadas em ordem de id (dois lotes concorrentes nao se travam em\nciclo); a resposta volta na ordem pedida.\n\nRecusas (`recusa`): `nao_encontrada`; `fila_mudou` (com `fila`, a fila sugerida atual\ndo item e outra: o recalculo mudou a sugestao depois da listagem); `ja_decidida_por_voce`\n(o proprio analista ja decidiu o item: reenvio); `indisponivel` (texto constante da\nunitaria, para decidida por outro, reservada por outro ou fora da fila). Com\n`chave_idempotencia`, o item que este analista ja decidiu com a mesma chave volta\n`ok=true` com a revisao gravada, se a decisao e o motivo forem os mesmos; senao,\n`chave_com_outra_decisao`. Reenvio CONCORRENTE com a mesma chave: a segunda requisicao\nnao ve as revisoes da primeira antes do commit dela; espera o lock da leitura e responde\n`ja_decidida_por_voce` para esses itens. Nunca ha dupla decisao (o lock da leitura e a\nchecagem de status garantem).",
+    "operationId": "decidir_em_lote_fila_humana_decisao_lote_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DecisaoLoteIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DecisaoLoteOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ]
    }
   },
   "/auditoria/proxima": {
@@ -1250,6 +1500,63 @@
       "HTTPBearer": []
      }
     ]
+   }
+  },
+  "/metricas/sugestao": {
+   "get": {
+    "tags": [
+     "metricas"
+    ],
+    "summary": "Concordancia Sugestao",
+    "description": "Por fila sugerida: decisoes do analista, concordancia com o lado sugerido e acerto\ndo motivo sugerido (top-1 e top-2, amplo e no vocabulario do modelo). Unitarias no\nprincipal, lote a parte, e por politica. O topo e de uma politica so: a pedida ou, sem\n`politica`, a vigente (detector configurado; sem ele, 503). Definicao em\n`monitoramento.sugestao`.",
+    "operationId": "concordancia_sugestao_metricas_sugestao_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "politica",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "so as sugestoes desta politica (ex.: politica@v3)",
+       "title": "Politica"
+      },
+      "description": "so as sugestoes desta politica (ex.: politica@v3)"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ConcordanciaSugestaoOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
    }
   },
   "/rotulagem/proxima": {
@@ -2185,6 +2492,121 @@
     ],
     "title": "ConcordanciaDiaOut"
    },
+   "ConcordanciaFilaOut": {
+    "properties": {
+     "fila": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/FilaSugerida"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "decididas": {
+      "type": "integer",
+      "title": "Decididas"
+     },
+     "aprovadas": {
+      "type": "integer",
+      "title": "Aprovadas"
+     },
+     "reprovadas": {
+      "type": "integer",
+      "title": "Reprovadas"
+     },
+     "em_lote": {
+      "type": "integer",
+      "title": "Em Lote"
+     },
+     "concordancia": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Concordancia"
+     },
+     "reprovadas_com_motivo_sugerido": {
+      "type": "integer",
+      "title": "Reprovadas Com Motivo Sugerido"
+     },
+     "motivo_top1": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Motivo Top1"
+     },
+     "motivo_top2": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Motivo Top2"
+     },
+     "reprovadas_com_motivo_do_modelo": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reprovadas Com Motivo Do Modelo",
+      "description": "reprovadas por reflexo, foco, obstrucao ou distancia, com motivo sugerido e cena prevista diferente de sem_display: o denominador do top-k do modelo. Nulo (e os top-k do modelo tambem) em politica sem cabeca de motivo (so a v3 tem)"
+     },
+     "motivo_top1_modelo": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Motivo Top1 Modelo"
+     },
+     "motivo_top2_modelo": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Motivo Top2 Modelo"
+     }
+    },
+    "type": "object",
+    "required": [
+     "fila",
+     "decididas",
+     "aprovadas",
+     "reprovadas",
+     "em_lote",
+     "concordancia",
+     "reprovadas_com_motivo_sugerido",
+     "motivo_top1",
+     "motivo_top2"
+    ],
+    "title": "ConcordanciaFilaOut",
+    "description": "Decisoes de analista (contas reais) numa fila sugerida.\n\n`concordancia`: em `sugere_reprovar`, a fracao reprovada; em `confirmar_leitura`, a\naprovada; nas outras (sem lado sugerido), nula. `motivo_top1`/`motivo_top2`: entre as\nreprovadas com motivo sugerido, a fracao em que o motivo do analista (v2.2) e o 1o, ou\nesta entre os 2 primeiros, da maquina."
+   },
    "ConcordanciaLoteOut": {
     "properties": {
      "n": {
@@ -2317,6 +2739,125 @@
      "kappa"
     ],
     "title": "ConcordanciaMaquinaOut"
+   },
+   "ConcordanciaPoliticaOut": {
+    "properties": {
+     "politica": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Politica"
+     },
+     "decididas": {
+      "type": "integer",
+      "title": "Decididas"
+     },
+     "filas": {
+      "items": {
+       "$ref": "#/components/schemas/ConcordanciaFilaOut"
+      },
+      "type": "array",
+      "title": "Filas"
+     },
+     "decididas_em_lote": {
+      "type": "integer",
+      "title": "Decididas Em Lote"
+     },
+     "filas_lote": {
+      "items": {
+       "$ref": "#/components/schemas/ConcordanciaFilaOut"
+      },
+      "type": "array",
+      "title": "Filas Lote"
+     }
+    },
+    "type": "object",
+    "required": [
+     "politica",
+     "decididas",
+     "filas",
+     "decididas_em_lote",
+     "filas_lote"
+    ],
+    "title": "ConcordanciaPoliticaOut"
+   },
+   "ConcordanciaSugestaoOut": {
+    "properties": {
+     "decididas": {
+      "type": "integer",
+      "title": "Decididas"
+     },
+     "filas": {
+      "items": {
+       "$ref": "#/components/schemas/ConcordanciaFilaOut"
+      },
+      "type": "array",
+      "title": "Filas"
+     },
+     "politica": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Politica",
+      "description": "a politica que o topo representa: a pedida em `politica` ou a vigente"
+     },
+     "decididas_em_lote": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Decididas Em Lote"
+     },
+     "filas_lote": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/ConcordanciaFilaOut"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Filas Lote"
+     },
+     "por_politica": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/ConcordanciaPoliticaOut"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Por Politica"
+     }
+    },
+    "type": "object",
+    "required": [
+     "decididas",
+     "filas"
+    ],
+    "title": "ConcordanciaSugestaoOut",
+    "description": "`decididas`/`filas`: so decisoes UNITARIAS (o numero principal; decidir em lote\nconcorda com a sugestao por construcao) e de UMA politica, a de `politica` (a pedida ou,\nsem filtro, a vigente). Lote a parte em `filas_lote`. `por_politica` traz todas as\npoliticas, cada uma com os seus blocos."
    },
    "ConsolidacaoOut": {
     "properties": {
@@ -2575,9 +3116,6 @@
    },
    "DecisaoIn": {
     "properties": {
-     "decisao": {
-      "$ref": "#/components/schemas/DecisaoHumana"
-     },
      "motivo": {
       "anyOf": [
        {
@@ -2587,6 +3125,19 @@
         "type": "null"
        }
       ]
+     },
+     "motivo_analista": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/MotivoAnalista"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "decisao": {
+      "$ref": "#/components/schemas/DecisaoHumana"
      },
      "observacao": {
       "anyOf": [
@@ -2606,6 +3157,175 @@
      "decisao"
     ],
     "title": "DecisaoIn"
+   },
+   "DecisaoLoteIn": {
+    "properties": {
+     "motivo": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/MotivoReprovacao"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "motivo_analista": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/MotivoAnalista"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "ids": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "maxItems": 200,
+      "minItems": 1,
+      "title": "Ids"
+     },
+     "decisao": {
+      "$ref": "#/components/schemas/DecisaoHumana"
+     },
+     "observacao": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 2000
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Observacao"
+     },
+     "fila": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/FilaSugerida"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "fila que o analista via; item com outra fila sugerida agora e recusado (`fila_mudou`)"
+     },
+     "chave_idempotencia": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 64,
+        "minLength": 1
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Chave Idempotencia",
+      "description": "reenvio com a mesma chave devolve as revisoes ja gravadas (ok=true)"
+     }
+    },
+    "type": "object",
+    "required": [
+     "ids",
+     "decisao"
+    ],
+    "title": "DecisaoLoteIn",
+    "description": "A mesma decisao para varias leituras da fila humana, num clique do analista."
+   },
+   "DecisaoLoteItemOut": {
+    "properties": {
+     "id": {
+      "type": "integer",
+      "title": "Id"
+     },
+     "ok": {
+      "type": "boolean",
+      "title": "Ok"
+     },
+     "revisao_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Revisao Id"
+     },
+     "erro": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Erro"
+     },
+     "recusa": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "nao_encontrada",
+         "indisponivel",
+         "fila_mudou",
+         "ja_decidida_por_voce",
+         "chave_com_outra_decisao"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Recusa",
+      "description": "codigo da recusa"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "ok"
+    ],
+    "title": "DecisaoLoteItemOut"
+   },
+   "DecisaoLoteOut": {
+    "properties": {
+     "decisao": {
+      "$ref": "#/components/schemas/DecisaoHumana"
+     },
+     "aceitas": {
+      "type": "integer",
+      "title": "Aceitas"
+     },
+     "recusadas": {
+      "type": "integer",
+      "title": "Recusadas"
+     },
+     "itens": {
+      "items": {
+       "$ref": "#/components/schemas/DecisaoLoteItemOut"
+      },
+      "type": "array",
+      "title": "Itens"
+     }
+    },
+    "type": "object",
+    "required": [
+     "decisao",
+     "aceitas",
+     "recusadas",
+     "itens"
+    ],
+    "title": "DecisaoLoteOut"
    },
    "DecisoesDetectorOut": {
     "properties": {
@@ -2887,6 +3607,17 @@
      "decididas"
     ],
     "title": "FilaResumoOut"
+   },
+   "FilaSugerida": {
+    "type": "string",
+    "enum": [
+     "sugere_reprovar",
+     "atencao",
+     "confirmar_leitura",
+     "sem_foto"
+    ],
+    "title": "FilaSugerida",
+    "description": "Fila que a maquina SUGERE para uma leitura na fila humana (solucao v2). Nada e\naprovado ou reprovado sem clique do analista: a fila so ordena o trabalho."
    },
    "FotoOut": {
     "properties": {
@@ -3446,6 +4177,76 @@
       "format": "date-time",
       "title": "Criado Em"
      },
+     "fila_sugerida": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/FilaSugerida"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "p_reprovar": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "P Reprovar"
+     },
+     "motivo_sugerido": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/MotivoSugeridoOut"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Motivo Sugerido"
+     },
+     "cena_prevista": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Cena Prevista",
+      "description": "no vocabulario do detector de `politica_sugestao` (v1: 4 cenas; v3: digital, eletromecanico, sem_display)"
+     },
+     "politica_sugestao": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Politica Sugestao",
+      "description": "politica da sugestao vigente: p_reprovar so se compara dentro dela"
+     },
+     "rodada_sugestao": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Rodada Sugestao"
+     },
      "nota": {
       "anyOf": [
        {
@@ -3598,6 +4399,76 @@
       "type": "string",
       "format": "date-time",
       "title": "Criado Em"
+     },
+     "fila_sugerida": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/FilaSugerida"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "p_reprovar": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "P Reprovar"
+     },
+     "motivo_sugerido": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/MotivoSugeridoOut"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Motivo Sugerido"
+     },
+     "cena_prevista": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Cena Prevista",
+      "description": "no vocabulario do detector de `politica_sugestao` (v1: 4 cenas; v3: digital, eletromecanico, sem_display)"
+     },
+     "politica_sugestao": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Politica Sugestao",
+      "description": "politica da sugestao vigente: p_reprovar so se compara dentro dela"
+     },
+     "rodada_sugestao": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Rodada Sugestao"
      }
     },
     "type": "object",
@@ -3841,6 +4712,19 @@
     "title": "MatrizConcordanciaOut",
     "description": "maquina_humano: `rejeita` = p_ruim >= limiar_rejeita; `ilegivel` = humano."
    },
+   "MotivoAnalista": {
+    "type": "string",
+    "enum": [
+     "reflexo",
+     "foco",
+     "obstrucao",
+     "distancia",
+     "display_apagado",
+     "outro"
+    ],
+    "title": "MotivoAnalista",
+    "description": "Vocabulario do esquema v2.2 (motivo unico), o que o analista ve e escolhe. Gravado\ncomo `MotivoReprovacao` (o enum antigo, que as CHECKs, os rotulos de producao e a\nauditoria ja usam): ver `MOTIVO_ANALISTA_PARA_REPROVACAO` e `schemas._MotivoIn`."
+   },
    "MotivoReprovacao": {
     "type": "string",
     "enum": [
@@ -3853,6 +4737,24 @@
     ],
     "title": "MotivoReprovacao",
     "description": "Lista fechada: as 5 classes de qualidade mais `outro`. Vira rotulo de treino."
+   },
+   "MotivoSugeridoOut": {
+    "properties": {
+     "motivo": {
+      "$ref": "#/components/schemas/MotivoAnalista"
+     },
+     "p": {
+      "type": "number",
+      "title": "P"
+     }
+    },
+    "type": "object",
+    "required": [
+     "motivo",
+     "p"
+    ],
+    "title": "MotivoSugeridoOut",
+    "description": "Um dos 2 motivos (v2.2) mais provaveis segundo a maquina, com a probabilidade."
    },
    "NotaOut": {
     "properties": {
@@ -3994,6 +4896,30 @@
      "ate"
     ],
     "title": "PeriodoOut"
+   },
+   "PoliticaVigenteOut": {
+    "properties": {
+     "versao": {
+      "type": "string",
+      "title": "Versao"
+     },
+     "rodada": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Rodada"
+     }
+    },
+    "type": "object",
+    "required": [
+     "versao"
+    ],
+    "title": "PoliticaVigenteOut"
    },
    "ProdutividadeOut": {
     "properties": {
@@ -4297,6 +5223,112 @@
     "type": "object",
     "title": "ResolverQuarentenaIn"
    },
+   "ResumoFilaHumanaOut": {
+    "properties": {
+     "total": {
+      "type": "integer",
+      "title": "Total"
+     },
+     "livres": {
+      "type": "integer",
+      "title": "Livres"
+     },
+     "filas": {
+      "items": {
+       "$ref": "#/components/schemas/ResumoFilaOut"
+      },
+      "type": "array",
+      "title": "Filas"
+     },
+     "politica_vigente": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/PoliticaVigenteOut"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "politica do detector configurado (a que sugere agora); nula se a API nao consegue resolve-la"
+     }
+    },
+    "type": "object",
+    "required": [
+     "total",
+     "livres",
+     "filas"
+    ],
+    "title": "ResumoFilaHumanaOut"
+   },
+   "ResumoFilaOut": {
+    "properties": {
+     "fila": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/FilaSugerida"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "total": {
+      "type": "integer",
+      "title": "Total"
+     },
+     "livres": {
+      "type": "integer",
+      "title": "Livres",
+      "description": "sem reserva ativa de outro analista"
+     },
+     "motivos": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/ResumoMotivoOut"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Motivos",
+      "description": "contagem por motivo top-1 sugerido, so os motivos presentes na fila"
+     }
+    },
+    "type": "object",
+    "required": [
+     "fila",
+     "total",
+     "livres"
+    ],
+    "title": "ResumoFilaOut",
+    "description": "`fila` nula: leitura na fila humana sem sugestao (so dado anterior a solucao v2)."
+   },
+   "ResumoMotivoOut": {
+    "properties": {
+     "motivo": {
+      "$ref": "#/components/schemas/MotivoAnalista"
+     },
+     "total": {
+      "type": "integer",
+      "title": "Total"
+     },
+     "livres": {
+      "type": "integer",
+      "title": "Livres"
+     }
+    },
+    "type": "object",
+    "required": [
+     "motivo",
+     "total",
+     "livres"
+    ],
+    "title": "ResumoMotivoOut",
+    "description": "Leituras da fila cujo motivo sugerido mais provavel (top-1) e `motivo`."
+   },
    "RevisaoOut": {
     "properties": {
      "id": {
@@ -4335,6 +5367,61 @@
       "type": "string",
       "format": "date-time",
       "title": "Criado Em"
+     },
+     "em_lote": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Em Lote"
+     },
+     "fila_sugerida": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/FilaSugerida"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "motivo_analista": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/MotivoAnalista"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "o motivo gravado no vocabulario v2.2"
+     },
+     "politica_sugestao": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Politica Sugestao",
+      "description": "politica que sugeria a fila quando o analista decidiu"
+     },
+     "rodada_sugestao": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Rodada Sugestao"
      }
     },
     "type": "object",

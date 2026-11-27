@@ -210,8 +210,36 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Listar */
+        /**
+         * Listar
+         * @description Itens livres para o usuario. Com `fila`, so a fila sugerida pedida, ordenada pelo
+         *     score (`sugere_reprovar`: maior p_reprovar primeiro; `confirmar_leitura`: menor
+         *     primeiro); `ordenar` desempata e e a ordem das outras filas.
+         */
         get: operations["listar_fila_humana_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/fila-humana/resumo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Resumo
+         * @description Contagem da fila humana por fila sugerida: `total` pendente e `livres` para este
+         *     usuario (sem reserva ativa de outro). As 4 filas vem sempre, mesmo vazias; cada uma
+         *     com a contagem por motivo top-1 sugerido (`motivos`, so os presentes). Traz tambem a
+         *     politica vigente (a do detector configurado).
+         */
+        get: operations["resumo_fila_humana_resumo_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -234,7 +262,8 @@ export interface paths {
          * @description Reserva o proximo item para este usuario por 10 minutos.
          *
          *     `FOR UPDATE SKIP LOCKED` garante que dois auditores clicando ao mesmo tempo
-         *     recebem itens diferentes. `excluir` recebe os ids pulados na sessao.
+         *     recebem itens diferentes. `excluir` recebe os ids pulados na sessao; `fila` restringe
+         *     a uma fila sugerida, na ordem do score dela.
          */
         post: operations["proxima_fila_humana_proxima_post"];
         delete?: never;
@@ -275,8 +304,50 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Decidir */
+        /**
+         * Decidir
+         * @description Motivo em `motivo` (enum gravado) ou em `motivo_analista` (vocabulario v2.2:
+         *     `reflexo`, `foco`, `obstrucao`, `distancia`, `display_apagado`, `outro`).
+         */
         post: operations["decidir_fila_humana__leitura_id__decisao_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/fila-humana/decisao-lote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decidir Em Lote
+         * @description A mesma decisao para ate 200 leituras, num clique do analista.
+         *
+         *     Cada id e conferido como na decisao unitaria (na fila humana e sem reserva ativa de
+         *     outro analista) e decidido num savepoint proprio: um item recusado nao derruba os
+         *     outros. Cada aceito ganha a sua `RevisaoHumana` (`em_lote = true`), a transicao, o
+         *     rotulo de producao e o sorteio de auditoria, como na unitaria; tudo num commit so.
+         *     As leituras sao travadas em ordem de id (dois lotes concorrentes nao se travam em
+         *     ciclo); a resposta volta na ordem pedida.
+         *
+         *     Recusas (`recusa`): `nao_encontrada`; `fila_mudou` (com `fila`, a fila sugerida atual
+         *     do item e outra: o recalculo mudou a sugestao depois da listagem); `ja_decidida_por_voce`
+         *     (o proprio analista ja decidiu o item: reenvio); `indisponivel` (texto constante da
+         *     unitaria, para decidida por outro, reservada por outro ou fora da fila). Com
+         *     `chave_idempotencia`, o item que este analista ja decidiu com a mesma chave volta
+         *     `ok=true` com a revisao gravada, se a decisao e o motivo forem os mesmos; senao,
+         *     `chave_com_outra_decisao`. Reenvio CONCORRENTE com a mesma chave: a segunda requisicao
+         *     nao ve as revisoes da primeira antes do commit dela; espera o lock da leitura e responde
+         *     `ja_decidida_por_voce` para esses itens. Nunca ha dupla decisao (o lock da leitura e a
+         *     checagem de status garantem).
+         */
+        post: operations["decidir_em_lote_fila_humana_decisao_lote_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -473,6 +544,30 @@ export interface paths {
          *     isso nao audita).
          */
         get: operations["concordancia_auditoria_metricas_auditoria_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/metricas/sugestao": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Concordancia Sugestao
+         * @description Por fila sugerida: decisoes do analista, concordancia com o lado sugerido e acerto
+         *     do motivo sugerido (top-1 e top-2, amplo e no vocabulario do modelo). Unitarias no
+         *     principal, lote a parte, e por politica. O topo e de uma politica so: a pedida ou, sem
+         *     `politica`, a vigente (detector configurado; sem ele, 503). Definicao em
+         *     `monitoramento.sugestao`.
+         */
+        get: operations["concordancia_sugestao_metricas_sugestao_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -792,6 +887,43 @@ export interface components {
              */
             dia: string;
         };
+        /**
+         * ConcordanciaFilaOut
+         * @description Decisoes de analista (contas reais) numa fila sugerida.
+         *
+         *     `concordancia`: em `sugere_reprovar`, a fracao reprovada; em `confirmar_leitura`, a
+         *     aprovada; nas outras (sem lado sugerido), nula. `motivo_top1`/`motivo_top2`: entre as
+         *     reprovadas com motivo sugerido, a fracao em que o motivo do analista (v2.2) e o 1o, ou
+         *     esta entre os 2 primeiros, da maquina.
+         */
+        ConcordanciaFilaOut: {
+            fila: components["schemas"]["FilaSugerida"] | null;
+            /** Decididas */
+            decididas: number;
+            /** Aprovadas */
+            aprovadas: number;
+            /** Reprovadas */
+            reprovadas: number;
+            /** Em Lote */
+            em_lote: number;
+            /** Concordancia */
+            concordancia: number | null;
+            /** Reprovadas Com Motivo Sugerido */
+            reprovadas_com_motivo_sugerido: number;
+            /** Motivo Top1 */
+            motivo_top1: number | null;
+            /** Motivo Top2 */
+            motivo_top2: number | null;
+            /**
+             * Reprovadas Com Motivo Do Modelo
+             * @description reprovadas por reflexo, foco, obstrucao ou distancia, com motivo sugerido e cena prevista diferente de sem_display: o denominador do top-k do modelo. Nulo (e os top-k do modelo tambem) em politica sem cabeca de motivo (so a v3 tem)
+             */
+            reprovadas_com_motivo_do_modelo?: number | null;
+            /** Motivo Top1 Modelo */
+            motivo_top1_modelo?: number | null;
+            /** Motivo Top2 Modelo */
+            motivo_top2_modelo?: number | null;
+        };
         /** ConcordanciaLoteOut */
         ConcordanciaLoteOut: {
             /** N */
@@ -825,6 +957,43 @@ export interface components {
             concordancia: number | null;
             /** Kappa */
             kappa: number | null;
+        };
+        /** ConcordanciaPoliticaOut */
+        ConcordanciaPoliticaOut: {
+            /** Politica */
+            politica: string | null;
+            /** Decididas */
+            decididas: number;
+            /** Filas */
+            filas: components["schemas"]["ConcordanciaFilaOut"][];
+            /** Decididas Em Lote */
+            decididas_em_lote: number;
+            /** Filas Lote */
+            filas_lote: components["schemas"]["ConcordanciaFilaOut"][];
+        };
+        /**
+         * ConcordanciaSugestaoOut
+         * @description `decididas`/`filas`: so decisoes UNITARIAS (o numero principal; decidir em lote
+         *     concorda com a sugestao por construcao) e de UMA politica, a de `politica` (a pedida ou,
+         *     sem filtro, a vigente). Lote a parte em `filas_lote`. `por_politica` traz todas as
+         *     politicas, cada uma com os seus blocos.
+         */
+        ConcordanciaSugestaoOut: {
+            /** Decididas */
+            decididas: number;
+            /** Filas */
+            filas: components["schemas"]["ConcordanciaFilaOut"][];
+            /**
+             * Politica
+             * @description a politica que o topo representa: a pedida em `politica` ou a vigente
+             */
+            politica?: string | null;
+            /** Decididas Em Lote */
+            decididas_em_lote?: number | null;
+            /** Filas Lote */
+            filas_lote?: components["schemas"]["ConcordanciaFilaOut"][] | null;
+            /** Por Politica */
+            por_politica?: components["schemas"]["ConcordanciaPoliticaOut"][] | null;
         };
         /** ConsolidacaoOut */
         ConsolidacaoOut: {
@@ -922,10 +1091,57 @@ export interface components {
         DecisaoHumana: "aprovada" | "reprovada";
         /** DecisaoIn */
         DecisaoIn: {
-            decisao: components["schemas"]["DecisaoHumana"];
             motivo?: components["schemas"]["MotivoReprovacao"] | null;
+            motivo_analista?: components["schemas"]["MotivoAnalista"] | null;
+            decisao: components["schemas"]["DecisaoHumana"];
             /** Observacao */
             observacao?: string | null;
+        };
+        /**
+         * DecisaoLoteIn
+         * @description A mesma decisao para varias leituras da fila humana, num clique do analista.
+         */
+        DecisaoLoteIn: {
+            motivo?: components["schemas"]["MotivoReprovacao"] | null;
+            motivo_analista?: components["schemas"]["MotivoAnalista"] | null;
+            /** Ids */
+            ids: number[];
+            decisao: components["schemas"]["DecisaoHumana"];
+            /** Observacao */
+            observacao?: string | null;
+            /** @description fila que o analista via; item com outra fila sugerida agora e recusado (`fila_mudou`) */
+            fila?: components["schemas"]["FilaSugerida"] | null;
+            /**
+             * Chave Idempotencia
+             * @description reenvio com a mesma chave devolve as revisoes ja gravadas (ok=true)
+             */
+            chave_idempotencia?: string | null;
+        };
+        /** DecisaoLoteItemOut */
+        DecisaoLoteItemOut: {
+            /** Id */
+            id: number;
+            /** Ok */
+            ok: boolean;
+            /** Revisao Id */
+            revisao_id?: number | null;
+            /** Erro */
+            erro?: string | null;
+            /**
+             * Recusa
+             * @description codigo da recusa
+             */
+            recusa?: ("nao_encontrada" | "indisponivel" | "fila_mudou" | "ja_decidida_por_voce" | "chave_com_outra_decisao") | null;
+        };
+        /** DecisaoLoteOut */
+        DecisaoLoteOut: {
+            decisao: components["schemas"]["DecisaoHumana"];
+            /** Aceitas */
+            aceitas: number;
+            /** Recusadas */
+            recusadas: number;
+            /** Itens */
+            itens: components["schemas"]["DecisaoLoteItemOut"][];
         };
         /** DecisoesDetectorOut */
         DecisoesDetectorOut: {
@@ -1008,6 +1224,13 @@ export interface components {
             /** Decididas */
             decididas: number;
         };
+        /**
+         * FilaSugerida
+         * @description Fila que a maquina SUGERE para uma leitura na fila humana (solucao v2). Nada e
+         *     aprovado ou reprovado sem clique do analista: a fila so ordena o trabalho.
+         * @enum {string}
+         */
+        FilaSugerida: "sugere_reprovar" | "atencao" | "confirmar_leitura" | "sem_foto";
         /** FotoOut */
         FotoOut: {
             /** Id */
@@ -1210,6 +1433,23 @@ export interface components {
              * Format: date-time
              */
             criado_em: string;
+            fila_sugerida?: components["schemas"]["FilaSugerida"] | null;
+            /** P Reprovar */
+            p_reprovar?: number | null;
+            /** Motivo Sugerido */
+            motivo_sugerido?: components["schemas"]["MotivoSugeridoOut"][] | null;
+            /**
+             * Cena Prevista
+             * @description no vocabulario do detector de `politica_sugestao` (v1: 4 cenas; v3: digital, eletromecanico, sem_display)
+             */
+            cena_prevista?: string | null;
+            /**
+             * Politica Sugestao
+             * @description politica da sugestao vigente: p_reprovar so se compara dentro dela
+             */
+            politica_sugestao?: string | null;
+            /** Rodada Sugestao */
+            rodada_sugestao?: string | null;
             nota: components["schemas"]["NotaOut"] | null;
             /** Fotos */
             fotos: components["schemas"]["FotoOut"][];
@@ -1248,6 +1488,23 @@ export interface components {
              * Format: date-time
              */
             criado_em: string;
+            fila_sugerida?: components["schemas"]["FilaSugerida"] | null;
+            /** P Reprovar */
+            p_reprovar?: number | null;
+            /** Motivo Sugerido */
+            motivo_sugerido?: components["schemas"]["MotivoSugeridoOut"][] | null;
+            /**
+             * Cena Prevista
+             * @description no vocabulario do detector de `politica_sugestao` (v1: 4 cenas; v3: digital, eletromecanico, sem_display)
+             */
+            cena_prevista?: string | null;
+            /**
+             * Politica Sugestao
+             * @description politica da sugestao vigente: p_reprovar so se compara dentro dela
+             */
+            politica_sugestao?: string | null;
+            /** Rodada Sugestao */
+            rodada_sugestao?: string | null;
         };
         /** LoginIn */
         LoginIn: {
@@ -1334,11 +1591,28 @@ export interface components {
             passa_legivel: number;
         };
         /**
+         * MotivoAnalista
+         * @description Vocabulario do esquema v2.2 (motivo unico), o que o analista ve e escolhe. Gravado
+         *     como `MotivoReprovacao` (o enum antigo, que as CHECKs, os rotulos de producao e a
+         *     auditoria ja usam): ver `MOTIVO_ANALISTA_PARA_REPROVACAO` e `schemas._MotivoIn`.
+         * @enum {string}
+         */
+        MotivoAnalista: "reflexo" | "foco" | "obstrucao" | "distancia" | "display_apagado" | "outro";
+        /**
          * MotivoReprovacao
          * @description Lista fechada: as 5 classes de qualidade mais `outro`. Vira rotulo de treino.
          * @enum {string}
          */
         MotivoReprovacao: "fora_de_foco" | "glare" | "tampa_suja" | "enquadramento_incorreto" | "display_apagado" | "outro";
+        /**
+         * MotivoSugeridoOut
+         * @description Um dos 2 motivos (v2.2) mais provaveis segundo a maquina, com a probabilidade.
+         */
+        MotivoSugeridoOut: {
+            motivo: components["schemas"]["MotivoAnalista"];
+            /** P */
+            p: number;
+        };
         /** NotaOut */
         NotaOut: {
             /** Codigo */
@@ -1384,6 +1658,13 @@ export interface components {
             de: string | null;
             /** Ate */
             ate: string | null;
+        };
+        /** PoliticaVigenteOut */
+        PoliticaVigenteOut: {
+            /** Versao */
+            versao: string;
+            /** Rodada */
+            rodada?: string | null;
         };
         /** ProdutividadeOut */
         ProdutividadeOut: {
@@ -1491,6 +1772,47 @@ export interface components {
             /** Observacao */
             observacao?: string | null;
         };
+        /** ResumoFilaHumanaOut */
+        ResumoFilaHumanaOut: {
+            /** Total */
+            total: number;
+            /** Livres */
+            livres: number;
+            /** Filas */
+            filas: components["schemas"]["ResumoFilaOut"][];
+            /** @description politica do detector configurado (a que sugere agora); nula se a API nao consegue resolve-la */
+            politica_vigente?: components["schemas"]["PoliticaVigenteOut"] | null;
+        };
+        /**
+         * ResumoFilaOut
+         * @description `fila` nula: leitura na fila humana sem sugestao (so dado anterior a solucao v2).
+         */
+        ResumoFilaOut: {
+            fila: components["schemas"]["FilaSugerida"] | null;
+            /** Total */
+            total: number;
+            /**
+             * Livres
+             * @description sem reserva ativa de outro analista
+             */
+            livres: number;
+            /**
+             * Motivos
+             * @description contagem por motivo top-1 sugerido, so os motivos presentes na fila
+             */
+            motivos?: components["schemas"]["ResumoMotivoOut"][] | null;
+        };
+        /**
+         * ResumoMotivoOut
+         * @description Leituras da fila cujo motivo sugerido mais provavel (top-1) e `motivo`.
+         */
+        ResumoMotivoOut: {
+            motivo: components["schemas"]["MotivoAnalista"];
+            /** Total */
+            total: number;
+            /** Livres */
+            livres: number;
+        };
         /** RevisaoOut */
         RevisaoOut: {
             /** Id */
@@ -1506,6 +1828,18 @@ export interface components {
              * Format: date-time
              */
             criado_em: string;
+            /** Em Lote */
+            em_lote?: boolean | null;
+            fila_sugerida?: components["schemas"]["FilaSugerida"] | null;
+            /** @description o motivo gravado no vocabulario v2.2 */
+            motivo_analista?: components["schemas"]["MotivoAnalista"] | null;
+            /**
+             * Politica Sugestao
+             * @description politica que sugeria a fila quando o analista decidiu
+             */
+            politica_sugestao?: string | null;
+            /** Rodada Sugestao */
+            rodada_sugestao?: string | null;
         };
         /**
          * RodadaRotulagem
@@ -2024,6 +2358,13 @@ export interface operations {
             query?: {
                 lote?: string | null;
                 nota?: string | null;
+                fila?: components["schemas"]["FilaSugerida"] | null;
+                /** @description so sugestoes desta politica (ex.: politica@v3) */
+                politica?: string | null;
+                /** @description so leituras cujo motivo sugerido mais provavel (top-1) e este */
+                motivo?: components["schemas"]["MotivoAnalista"] | null;
+                /** @description so leituras sem fila sugerida (dado anterior a solucao v2) */
+                sem_sugestao?: boolean;
                 ordenar?: "antigas" | "recentes";
                 pagina?: number;
                 por_pagina?: number;
@@ -2054,11 +2395,51 @@ export interface operations {
             };
         };
     };
+    resumo_fila_humana_resumo_get: {
+        parameters: {
+            query?: {
+                lote?: string | null;
+                /** @description so sugestoes desta politica (ex.: politica@v3) */
+                politica?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResumoFilaHumanaOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     proxima_fila_humana_proxima_post: {
         parameters: {
             query?: {
                 lote?: string | null;
                 excluir?: number[] | null;
+                fila?: components["schemas"]["FilaSugerida"] | null;
+                /** @description so sugestoes desta politica (ex.: politica@v3) */
+                politica?: string | null;
+                /** @description so leituras cujo motivo sugerido mais provavel (top-1) e este */
+                motivo?: components["schemas"]["MotivoAnalista"] | null;
+                /** @description so leituras sem fila sugerida (dado anterior a solucao v2) */
+                sem_sugestao?: boolean;
             };
             header?: never;
             path?: never;
@@ -2137,6 +2518,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RevisaoOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decidir_em_lote_fila_humana_decisao_lote_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecisaoLoteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisaoLoteOut"];
                 };
             };
             /** @description Validation Error */
@@ -2441,6 +2855,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConcordanciaAuditoriaOut"];
+                };
+            };
+        };
+    };
+    concordancia_sugestao_metricas_sugestao_get: {
+        parameters: {
+            query?: {
+                /** @description so as sugestoes desta politica (ex.: politica@v3) */
+                politica?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConcordanciaSugestaoOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

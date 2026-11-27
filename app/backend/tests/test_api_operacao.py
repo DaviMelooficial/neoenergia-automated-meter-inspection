@@ -22,7 +22,8 @@ def staging(tmp_path_factory):
 
 @pytest.fixture
 def na_fila(db_session, staging, tmp_path, monkeypatch):
-    """Lote sintetico ingerido e triado: 5 leituras em fila_humana."""
+    """Lote sintetico ingerido e triado: as 10 leituras em fila_humana, 5 triadas (fila
+    sugerida `atencao`, detector nulo) e 5 sem foto (fila sugerida `sem_foto`)."""
     resultado, lote, storage = ls.ingerir_sintetico(db_session, staging, tmp_path / "storage")
     ctx = Contexto(settings=get_settings(), detector=DetectorNulo(), storage=storage)
     while jobs := fila.reivindicar(db_session, "t", 10):
@@ -36,7 +37,11 @@ def na_fila(db_session, staging, tmp_path, monkeypatch):
 def ids_na_fila(db_session, lote):
     return db_session.scalars(
         select(Leitura.id)
-        .where(Leitura.lote_id == lote.id, Leitura.status_atual == StatusLeitura.FILA_HUMANA)
+        .where(
+            Leitura.lote_id == lote.id,
+            Leitura.status_atual == StatusLeitura.FILA_HUMANA,
+            Leitura.fila_sugerida == "atencao",
+        )
         .order_by(Leitura.id)
     ).all()
 
@@ -49,8 +54,11 @@ def test_listar_fila_e_detalhe(client, contas, na_fila, db_session):
     r = client.get("/fila-humana", headers=cab)
     assert r.status_code == 200
     corpo = r.json()
+    assert corpo["total"] == 10
+    assert [i["status_atual"] for i in corpo["itens"]] == ["fila_humana"] * 10
+    corpo = client.get("/fila-humana", headers=cab, params={"fila": "atencao"}).json()
     assert corpo["total"] == 5
-    assert [i["status_atual"] for i in corpo["itens"]] == ["fila_humana"] * 5
+    assert {i["fila_sugerida"] for i in corpo["itens"]} == {"atencao"}
     item = corpo["itens"][0]
     assert item["foto_principal"]["url"].startswith("/api/fotos/")
 
@@ -159,7 +167,7 @@ def test_decisao_aprova_e_reprova(client, contas, na_fila, db_session):
     assert aprovada.historico[-1].ator == f"usuario:{contas['auditor'].id}"
     assert reprovada.historico[-1].detalhe == {"motivo": "glare"}
     assert db_session.scalar(select(func.count()).select_from(RevisaoHumana)) == 2
-    assert client.get("/fila-humana", headers=cab).json()["total"] == 3
+    assert client.get("/fila-humana", headers=cab).json()["total"] == 8
 
 
 # ---------------------------------------------------------------- quarentena
@@ -217,7 +225,8 @@ def test_metricas_qualidade_e_drift(client, contas, na_fila, db_session):
     assert q.status_code == 200
     m = q.json()
     assert m["total_leituras"] == 10 and m["com_foto"] == 5 and m["sem_foto"] == 5
-    assert m["fila_humana"] == {"pendentes": 3, "decididas": 2}
+    # pendentes: as 3 triadas e as 5 sem foto (solucao v2: tambem esperam o analista)
+    assert m["fila_humana"] == {"pendentes": 8, "decididas": 2}
     assert m["auto_decididas"]["quantidade"] == 0
     assert m["quarentena_por_tipo"]["foto_orfa"] == 1
     assert m["defeitos_qualidade"] == {"glare": 1}

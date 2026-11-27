@@ -1,28 +1,63 @@
-"""Fila humana: listagem, reserva de item e decisao do auditor."""
+"""Fila humana: listagem, resumo por fila sugerida, reserva de item e decisao do auditor,
+uma a uma ou em lote.
+
+Solucao v2: toda leitura passa por aqui; a maquina so sugere a fila
+(`leituras.fila_sugerida`) e quem aprova ou reprova e o analista, sempre com clique.
+Dentro da fila sugerida a ordem segue o score: `sugere_reprovar` do maior p_reprovar para
+o menor (o mais certo primeiro), `confirmar_leitura` do menor para o maior. Scores de
+politicas diferentes nao estao na mesma escala: a ordem agrupa pela politica da sugestao
+(`leituras.politica_sugestao`), a vigente primeiro e depois as antigas, e ordena pelo score
+dentro de cada grupo; o filtro `politica` restringe a uma so.
+"""
 
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import Integer, case, cast, func, literal_column, nulls_last, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from inspecao import auditoria
 from inspecao.auth.deps import Auditor
 from inspecao.db import get_db
-from inspecao.enums import DecisaoHumana, StatusLeitura
+from inspecao.enums import (
+    DecisaoHumana,
+    FilaSugerida,
+    MotivoAnalista,
+    MotivoReprovacao,
+    StatusLeitura,
+)
 from inspecao.estados import transicionar
-from inspecao.models import Leitura, Lote, RevisaoHumana
+from inspecao.inference.detector import DetectorMalConfigurado
+from inspecao.models import Leitura, Lote, RevisaoHumana, Usuario
+from inspecao.monitoramento import sinais
 from inspecao.rotulagem import producao
 from inspecao.routers.operacao import carregar_leitura, leitura_completa, leitura_resumo
-from inspecao.schemas import DecisaoIn, LeituraOut, LeituraResumoOut, Pagina, RevisaoOut
+from inspecao.schemas import (
+    DecisaoIn,
+    DecisaoLoteIn,
+    DecisaoLoteItemOut,
+    DecisaoLoteOut,
+    LeituraOut,
+    LeituraResumoOut,
+    Pagina,
+    PoliticaVigenteOut,
+    ResumoFilaHumanaOut,
+    ResumoFilaOut,
+    ResumoMotivoOut,
+    RevisaoOut,
+)
 
 router = APIRouter(prefix="/fila-humana", tags=["fila-humana"])
 DB = Annotated[Session, Depends(get_db)]
 
 RESERVA = timedelta(minutes=10)
 ITEM_INDISPONIVEL = "item indisponivel para decisao"
+LEITURA_NAO_ENCONTRADA = "leitura nao encontrada"
+FILA_MUDOU = "a fila sugerida do item mudou desde a listagem"
+JA_DECIDIDA_POR_VOCE = "item ja decidido por voce"
+CHAVE_COM_OUTRA_DECISAO = "chave_idempotencia ja usada neste item com outra decisao ou motivo"
 
 
 def _agora() -> datetime:
@@ -38,22 +73,102 @@ def _livre_para(usuario_id: int):
     )
 
 
+def _politica_ativa_ou_nada():
+    try:
+        return sinais.politica_ativa()
+    except DetectorMalConfigurado:
+        return None
+
+
+def _politica_vigente() -> str | None:
+    """A politica do detector configurado, ou None se a API nao consegue resolve-la (a
+    ordem cai so na versao da politica, da mais nova para a mais antiga)."""
+    ativa = _politica_ativa_ou_nada()
+    return ativa.versao if ativa else None
+
+
+def _ordem_do_score(fila: FilaSugerida | None) -> tuple:
+    """Ordem pelo score dentro da fila filtrada, por grupo de politica (a vigente primeiro,
+    depois as outras da versao mais nova para a mais antiga, pelo numero); vazia nas filas
+    sem lado sugerido."""
+    if fila is FilaSugerida.SUGERE_REPROVAR:
+        score = nulls_last(Leitura.p_reprovar.desc())
+    elif fila is FilaSugerida.CONFIRMAR_LEITURA:
+        score = nulls_last(Leitura.p_reprovar.asc())
+    else:
+        return ()
+    vigente = _politica_vigente()
+    grupo = (case((Leitura.politica_sugestao == vigente, 0), else_=1),) if vigente else ()
+    # Numero da versao, nao a string: politica@v10 vem antes de politica@v9.
+    numero = cast(func.substring(Leitura.politica_sugestao, r"@v(\d+)$"), Integer)
+    return (*grupo, nulls_last(numero.desc()), Leitura.politica_sugestao, score)
+
+
+# O motivo mais provavel da maquina (top-1 de `motivo_sugerido`). A mesma expressao do
+# indice `ix_leituras_motivo_top1` (migracao a8c2e5f1d930), para o planner usa-lo.
+# Literal (e nao `.op("->")(0)`): com parametros ligados a expressao nao casaria com a do
+# indice no plano generico.
+MOTIVO_TOP1 = literal_column("(leituras.motivo_sugerido -> 0 ->> 'motivo')")
+
+
+def _na_fila(
+    fila: FilaSugerida | None,
+    politica: str | None = None,
+    motivo: str | None = None,
+    sem_sugestao: bool = False,
+):
+    if fila is not None and sem_sugestao:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "use `fila` ou `sem_sugestao`, nao os dois"
+        )
+    condicao = Leitura.status_atual == StatusLeitura.FILA_HUMANA
+    if fila:
+        condicao = condicao & (Leitura.fila_sugerida == fila.value)
+    if sem_sugestao:
+        condicao = condicao & Leitura.fila_sugerida.is_(None)
+    if politica:
+        condicao = condicao & (Leitura.politica_sugestao == politica)
+    if motivo:
+        condicao = condicao & (MOTIVO_TOP1 == str(motivo))
+    return condicao
+
+
+Politica = Annotated[
+    str | None, Query(description="so sugestoes desta politica (ex.: politica@v3)")
+]
+MotivoTop1 = Annotated[
+    MotivoAnalista | None,
+    Query(description="so leituras cujo motivo sugerido mais provavel (top-1) e este"),
+]
+SemSugestao = Annotated[
+    bool,
+    Query(description="so leituras sem fila sugerida (dado anterior a solucao v2)"),
+]
+
+
 @router.get("", response_model=Pagina[LeituraResumoOut])
 def listar(
     db: DB,
     usuario: Auditor,
     lote: str | None = None,
     nota: str | None = None,
+    fila: FilaSugerida | None = None,
+    politica: Politica = None,
+    motivo: MotivoTop1 = None,
+    sem_sugestao: SemSugestao = False,
     ordenar: Literal["antigas", "recentes"] = "antigas",
     pagina: int = Query(1, ge=1),
     por_pagina: int = Query(50, ge=1, le=200),
 ) -> Pagina[LeituraResumoOut]:
+    """Itens livres para o usuario. Com `fila`, so a fila sugerida pedida, ordenada pelo
+    score (`sugere_reprovar`: maior p_reprovar primeiro; `confirmar_leitura`: menor
+    primeiro); `ordenar` desempata e e a ordem das outras filas."""
     # Join com Lote sempre: a ordem "antigas" e por data de extracao do lote,
     # nao por id (os lotes nao foram ingeridos em ordem cronologica).
     base = (
         select(Leitura)
         .join(Lote)
-        .where(Leitura.status_atual == StatusLeitura.FILA_HUMANA, _livre_para(usuario.id))
+        .where(_na_fila(fila, politica, motivo, sem_sugestao), _livre_para(usuario.id))
     )
     if lote:
         base = base.where(Lote.nome == lote)
@@ -61,7 +176,7 @@ def listar(
         base = base.where(Leitura.nota_codigo == nota)
 
     total = db.scalar(select(func.count()).select_from(base.subquery()))
-    ordem = (
+    ordem = _ordem_do_score(fila) + (
         (Lote.data_extracao.asc(), Leitura.id.asc())
         if ordenar == "antigas"
         else (Lote.data_extracao.desc(), Leitura.id.desc())
@@ -79,7 +194,64 @@ def listar(
     )
 
 
-def consulta_proxima(usuario_id: int, lote: str | None = None, excluir: list[int] | None = None):
+@router.get("/resumo", response_model=ResumoFilaHumanaOut)
+def resumo(
+    db: DB, usuario: Auditor, lote: str | None = None, politica: Politica = None
+) -> ResumoFilaHumanaOut:
+    """Contagem da fila humana por fila sugerida: `total` pendente e `livres` para este
+    usuario (sem reserva ativa de outro). As 4 filas vem sempre, mesmo vazias; cada uma
+    com a contagem por motivo top-1 sugerido (`motivos`, so os presentes). Traz tambem a
+    politica vigente (a do detector configurado)."""
+    livre = case((_livre_para(usuario.id), 1), else_=0)
+    contar = (func.count(), func.coalesce(func.sum(livre), 0))
+    consulta = (
+        select(Leitura.fila_sugerida, *contar)
+        .where(_na_fila(None, politica))
+        .group_by(Leitura.fila_sugerida)
+    )
+    # Mesma expressao do indice ix_leituras_motivo_top1.
+    por_motivo = (
+        select(Leitura.fila_sugerida, MOTIVO_TOP1, *contar)
+        .where(_na_fila(None, politica), MOTIVO_TOP1.is_not(None))
+        .group_by(Leitura.fila_sugerida, MOTIVO_TOP1)
+    )
+    if lote:
+        consulta = consulta.join(Lote).where(Lote.nome == lote)
+        por_motivo = por_motivo.join(Lote).where(Lote.nome == lote)
+    contagem = {f: (int(t), int(n)) for f, t, n in db.execute(consulta).all()}
+    motivos: dict[str | None, list[ResumoMotivoOut]] = {}
+    for f, motivo, t, n in db.execute(por_motivo).all():
+        motivos.setdefault(f, []).append(ResumoMotivoOut(motivo=motivo, total=t, livres=n))
+    for lista in motivos.values():
+        lista.sort(key=lambda m: (-m.total, m.motivo.value))
+
+    def fila_out(f: str | None) -> ResumoFilaOut:
+        total, livres = contagem.get(f, (0, 0))
+        return ResumoFilaOut(fila=f, total=total, livres=livres, motivos=motivos.get(f, []))
+
+    filas = [fila_out(f.value) for f in FilaSugerida]
+    if None in contagem:  # leitura sem sugestao: so dado anterior a solucao v2
+        filas.append(fila_out(None))
+    ativa = _politica_ativa_ou_nada()
+    return ResumoFilaHumanaOut(
+        total=sum(f.total for f in filas),
+        livres=sum(f.livres for f in filas),
+        filas=filas,
+        politica_vigente=(
+            PoliticaVigenteOut(versao=ativa.versao, rodada=ativa.rodada) if ativa else None
+        ),
+    )
+
+
+def consulta_proxima(
+    usuario_id: int,
+    lote: str | None = None,
+    excluir: list[int] | None = None,
+    fila: FilaSugerida | None = None,
+    politica: str | None = None,
+    motivo: str | None = None,
+    sem_sugestao: bool = False,
+):
     """SELECT ... FOR UPDATE OF leituras SKIP LOCKED do proximo item livre.
 
     `of=Leitura` e essencial: sem ele o lock cai tambem na linha de `lotes`
@@ -89,10 +261,12 @@ def consulta_proxima(usuario_id: int, lote: str | None = None, excluir: list[int
     consulta = (
         select(Leitura.id)
         .join(Lote)
-        .where(Leitura.status_atual == StatusLeitura.FILA_HUMANA, _livre_para(usuario_id))
+        .where(_na_fila(fila, politica, motivo, sem_sugestao), _livre_para(usuario_id))
         # Reserva propria primeiro. case() em vez de boolean DESC: NULL DESC viria antes.
+        # Depois o score da fila pedida (`_ordem_do_score`), depois a data do lote.
         .order_by(
             case((Leitura.reservado_por == usuario_id, 0), else_=1),
+            *_ordem_do_score(fila),
             Lote.data_extracao,
             Leitura.id,
         )
@@ -113,13 +287,20 @@ def proxima(
     usuario: Auditor,
     lote: str | None = None,
     excluir: Annotated[list[int] | None, Query(max_length=200)] = None,
+    fila: FilaSugerida | None = None,
+    politica: Politica = None,
+    motivo: MotivoTop1 = None,
+    sem_sugestao: SemSugestao = False,
 ) -> LeituraOut:
     """Reserva o proximo item para este usuario por 10 minutos.
 
     `FOR UPDATE SKIP LOCKED` garante que dois auditores clicando ao mesmo tempo
-    recebem itens diferentes. `excluir` recebe os ids pulados na sessao.
+    recebem itens diferentes. `excluir` recebe os ids pulados na sessao; `fila` restringe
+    a uma fila sugerida, na ordem do score dela.
     """
-    leitura_id = db.scalar(consulta_proxima(usuario.id, lote, excluir))
+    leitura_id = db.scalar(
+        consulta_proxima(usuario.id, lote, excluir, fila, politica, motivo, sem_sugestao)
+    )
     if leitura_id is None:
         db.rollback()
         raise HTTPException(status.HTTP_404_NOT_FOUND, "fila vazia")
@@ -148,61 +329,195 @@ def liberar(leitura_id: int, db: DB, usuario: Auditor) -> None:
     db.commit()
 
 
-@router.post(
-    "/{leitura_id}/decisao", response_model=RevisaoOut, status_code=status.HTTP_201_CREATED
-)
-def decidir(leitura_id: int, dados: DecisaoIn, db: DB, usuario: Auditor) -> RevisaoOut:
-    if dados.decisao is DecisaoHumana.REPROVADA and dados.motivo is None:
+def _validar_motivo(decisao: DecisaoHumana, motivo: MotivoReprovacao | None) -> None:
+    if decisao is DecisaoHumana.REPROVADA and motivo is None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "reprovacao exige motivo")
-    if dados.decisao is DecisaoHumana.APROVADA and dados.motivo is not None:
+    if decisao is DecisaoHumana.APROVADA and motivo is not None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "aprovacao nao leva motivo")
 
-    leitura = db.scalar(select(Leitura).where(Leitura.id == leitura_id).with_for_update())
-    if leitura is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "leitura nao encontrada")
+
+def _disponivel(leitura: Leitura, usuario_id: int) -> bool:
+    """Na fila humana e sem reserva ativa de outro analista (a propria vale)."""
     reservada_por_outro = (
-        leitura.reservado_por not in (None, usuario.id)
+        leitura.reservado_por not in (None, usuario_id)
         and leitura.reservado_ate is not None
         and leitura.reservado_ate > _agora()
     )
-    if leitura.status_atual != StatusLeitura.FILA_HUMANA or reservada_por_outro:
-        # Texto constante para "ja decidida", "reabriu na maquina" e "reservada por
-        # outro": ecoar o status entregaria a decisao a um segundo revisor (M8).
-        raise HTTPException(status.HTTP_409_CONFLICT, ITEM_INDISPONIVEL)
+    return leitura.status_atual == StatusLeitura.FILA_HUMANA and not reservada_por_outro
 
+
+def _aplicar_decisao(
+    db: Session,
+    leitura: Leitura,
+    usuario: Usuario,
+    decisao: DecisaoHumana,
+    motivo: MotivoReprovacao | None,
+    observacao: str | None,
+    em_lote: bool,
+    chave_lote: str | None = None,
+) -> RevisaoHumana:
+    """Grava a revisao, transiciona, solta a reserva, registra o rotulo de producao e
+    sorteia a auditoria, sem commit. A leitura ja esta travada e disponivel."""
     revisao = RevisaoHumana(
         leitura_id=leitura.id,
         usuario_id=usuario.id,
-        decisao=dados.decisao.value,
-        motivo=dados.motivo.value if dados.motivo else None,
-        observacao=dados.observacao,
+        decisao=decisao.value,
+        motivo=motivo.value if motivo else None,
+        observacao=observacao,
+        em_lote=em_lote,
+        fila_sugerida=leitura.fila_sugerida,
+        politica_sugestao=leitura.politica_sugestao,
+        rodada_sugestao=leitura.rodada_sugestao,
+        chave_lote=chave_lote,
     )
     db.add(revisao)
 
     destino = (
         StatusLeitura.APROVADA_HUMANO
-        if dados.decisao is DecisaoHumana.APROVADA
+        if decisao is DecisaoHumana.APROVADA
         else StatusLeitura.REPROVADA_HUMANO
     )
-    transicionar(
-        db,
-        leitura,
-        destino,
-        ator=f"usuario:{usuario.id}",
-        detalhe={"motivo": revisao.motivo} if revisao.motivo else None,
-    )
+    detalhe = {"motivo": revisao.motivo} if revisao.motivo else {}
+    if em_lote:
+        detalhe["em_lote"] = True
+    transicionar(db, leitura, destino, ator=f"usuario:{usuario.id}", detalhe=detalhe or None)
     leitura.reservado_por = None
     leitura.reservado_ate = None
     # Active learning e auditoria amostral (M8), na transacao da decisao: se o rotulo
     # de producao ou a auditoria nao entram, a decisao tambem nao.
+    producao.registrar(db, leitura.id, usuario.id, decisao, motivo, revisao_id=revisao.id)
+    auditoria.sortear(db, revisao)
+    return revisao
+
+
+@router.post(
+    "/{leitura_id}/decisao", response_model=RevisaoOut, status_code=status.HTTP_201_CREATED
+)
+def decidir(leitura_id: int, dados: DecisaoIn, db: DB, usuario: Auditor) -> RevisaoOut:
+    """Motivo em `motivo` (enum gravado) ou em `motivo_analista` (vocabulario v2.2:
+    `reflexo`, `foco`, `obstrucao`, `distancia`, `display_apagado`, `outro`)."""
+    _validar_motivo(dados.decisao, dados.motivo)
+
+    leitura = db.scalar(select(Leitura).where(Leitura.id == leitura_id).with_for_update())
+    if leitura is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, LEITURA_NAO_ENCONTRADA)
+    if not _disponivel(leitura, usuario.id):
+        # Texto constante para "ja decidida", "reabriu na maquina" e "reservada por
+        # outro": ecoar o status entregaria a decisao a um segundo revisor (M8).
+        raise HTTPException(status.HTTP_409_CONFLICT, ITEM_INDISPONIVEL)
+
     try:
-        producao.registrar(
-            db, leitura.id, usuario.id, dados.decisao, dados.motivo, revisao_id=revisao.id
+        revisao = _aplicar_decisao(
+            db, leitura, usuario, dados.decisao, dados.motivo, dados.observacao, em_lote=False
         )
-        auditoria.sortear(db, revisao)
         db.commit()
     except IntegrityError as erro:
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, ITEM_INDISPONIVEL) from erro
     db.refresh(revisao)
     return RevisaoOut.model_validate(revisao)
+
+
+DECIDIDA_HUMANO = (StatusLeitura.APROVADA_HUMANO.value, StatusLeitura.REPROVADA_HUMANO.value)
+
+
+def _recusa(leitura_id: int, recusa: str, erro: str) -> DecisaoLoteItemOut:
+    return DecisaoLoteItemOut(id=leitura_id, ok=False, erro=erro, recusa=recusa)
+
+
+@router.post("/decisao-lote", response_model=DecisaoLoteOut)
+def decidir_em_lote(dados: DecisaoLoteIn, db: DB, usuario: Auditor) -> DecisaoLoteOut:
+    """A mesma decisao para ate 200 leituras, num clique do analista.
+
+    Cada id e conferido como na decisao unitaria (na fila humana e sem reserva ativa de
+    outro analista) e decidido num savepoint proprio: um item recusado nao derruba os
+    outros. Cada aceito ganha a sua `RevisaoHumana` (`em_lote = true`), a transicao, o
+    rotulo de producao e o sorteio de auditoria, como na unitaria; tudo num commit so.
+    As leituras sao travadas em ordem de id (dois lotes concorrentes nao se travam em
+    ciclo); a resposta volta na ordem pedida.
+
+    Recusas (`recusa`): `nao_encontrada`; `fila_mudou` (com `fila`, a fila sugerida atual
+    do item e outra: o recalculo mudou a sugestao depois da listagem); `ja_decidida_por_voce`
+    (o proprio analista ja decidiu o item: reenvio); `indisponivel` (texto constante da
+    unitaria, para decidida por outro, reservada por outro ou fora da fila). Com
+    `chave_idempotencia`, o item que este analista ja decidiu com a mesma chave volta
+    `ok=true` com a revisao gravada, se a decisao e o motivo forem os mesmos; senao,
+    `chave_com_outra_decisao`. Reenvio CONCORRENTE com a mesma chave: a segunda requisicao
+    nao ve as revisoes da primeira antes do commit dela; espera o lock da leitura e responde
+    `ja_decidida_por_voce` para esses itens. Nunca ha dupla decisao (o lock da leitura e a
+    checagem de status garantem)."""
+    _validar_motivo(dados.decisao, dados.motivo)
+    chave = dados.chave_idempotencia
+    ja_gravadas: dict[int, tuple[int, str, str | None]] = {}
+    if chave is not None:
+        ja_gravadas = {
+            lid: (rid, decisao, motivo)
+            for lid, rid, decisao, motivo in db.execute(
+                select(
+                    RevisaoHumana.leitura_id,
+                    RevisaoHumana.id,
+                    RevisaoHumana.decisao,
+                    RevisaoHumana.motivo,
+                ).where(
+                    RevisaoHumana.usuario_id == usuario.id,
+                    RevisaoHumana.chave_lote == chave,
+                    RevisaoHumana.leitura_id.in_(dados.ids),
+                )
+            )
+        }
+    pedida = (dados.decisao.value, dados.motivo.value if dados.motivo else None)
+    resultado: dict[int, DecisaoLoteItemOut] = {}
+    for leitura_id in sorted(dados.ids):
+        if leitura_id in ja_gravadas:
+            revisao_id, *gravada = ja_gravadas[leitura_id]
+            if tuple(gravada) != pedida:
+                resultado[leitura_id] = _recusa(
+                    leitura_id, "chave_com_outra_decisao", CHAVE_COM_OUTRA_DECISAO
+                )
+            else:
+                resultado[leitura_id] = DecisaoLoteItemOut(
+                    id=leitura_id, ok=True, revisao_id=revisao_id
+                )
+            continue
+        leitura = db.scalar(select(Leitura).where(Leitura.id == leitura_id).with_for_update())
+        if leitura is None:
+            resultado[leitura_id] = _recusa(leitura_id, "nao_encontrada", LEITURA_NAO_ENCONTRADA)
+            continue
+        if leitura.status_atual in DECIDIDA_HUMANO and db.scalar(
+            select(RevisaoHumana.id).where(
+                RevisaoHumana.leitura_id == leitura.id, RevisaoHumana.usuario_id == usuario.id
+            )
+        ):
+            resultado[leitura_id] = _recusa(
+                leitura_id, "ja_decidida_por_voce", JA_DECIDIDA_POR_VOCE
+            )
+            continue
+        if not _disponivel(leitura, usuario.id):
+            resultado[leitura_id] = _recusa(leitura_id, "indisponivel", ITEM_INDISPONIVEL)
+            continue
+        if dados.fila is not None and leitura.fila_sugerida != dados.fila.value:
+            resultado[leitura_id] = _recusa(leitura_id, "fila_mudou", FILA_MUDOU)
+            continue
+        try:
+            with db.begin_nested():
+                revisao = _aplicar_decisao(
+                    db,
+                    leitura,
+                    usuario,
+                    dados.decisao,
+                    dados.motivo,
+                    dados.observacao,
+                    em_lote=True,
+                    chave_lote=chave,
+                )
+        except IntegrityError:
+            db.expire(leitura)
+            resultado[leitura_id] = _recusa(leitura_id, "indisponivel", ITEM_INDISPONIVEL)
+            continue
+        resultado[leitura_id] = DecisaoLoteItemOut(id=leitura_id, ok=True, revisao_id=revisao.id)
+    db.commit()
+    itens = [resultado[i] for i in dados.ids]
+    aceitas = sum(i.ok for i in itens)
+    return DecisaoLoteOut(
+        decisao=dados.decisao, aceitas=aceitas, recusadas=len(itens) - aceitas, itens=itens
+    )

@@ -4,12 +4,15 @@
  */
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { AxiosError, type AxiosResponse } from "axios";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
   AutoAprovacao,
   ConcordanciaAuditoria,
+  ConcordanciaFila,
+  ConcordanciaSugestao,
   LoteDrift,
   MetricasDrift,
   MetricasQualidade,
@@ -20,7 +23,13 @@ vi.mock("../api/servicos", async (importar) => {
   const real = await importar<typeof import("../api/servicos")>();
   return {
     ...real,
-    metricas: { qualidade: vi.fn(), drift: vi.fn(), autoAprovacao: vi.fn(), auditoria: vi.fn() },
+    metricas: {
+      qualidade: vi.fn(),
+      drift: vi.fn(),
+      autoAprovacao: vi.fn(),
+      auditoria: vi.fn(),
+      sugestao: vi.fn(),
+    },
   };
 });
 
@@ -271,6 +280,69 @@ const auditoria: ConcordanciaAuditoria = {
   ],
 };
 
+const fila = (
+  f: ConcordanciaFila["fila"],
+  d: number,
+  apr: number,
+  rep: number,
+  conc: number | null,
+  extra: Partial<ConcordanciaFila> = {},
+): ConcordanciaFila => ({
+  fila: f,
+  decididas: d,
+  aprovadas: apr,
+  reprovadas: rep,
+  em_lote: 0,
+  concordancia: conc,
+  reprovadas_com_motivo_sugerido: 0,
+  motivo_top1: null,
+  motivo_top2: null,
+  reprovadas_com_motivo_do_modelo: null,
+  motivo_top1_modelo: null,
+  motivo_top2_modelo: null,
+  ...extra,
+});
+
+// So decisoes UNITARIAS em `decididas`/`filas`; o lote vem a parte.
+const sugestao: ConcordanciaSugestao = {
+  decididas: 140,
+  filas: [
+    fila("sugere_reprovar", 80, 8, 72, 0.9, {
+      reprovadas_com_motivo_sugerido: 50,
+      motivo_top1: 0.62,
+      motivo_top2: 0.84,
+      reprovadas_com_motivo_do_modelo: 40,
+      motivo_top1_modelo: 0.7,
+      motivo_top2_modelo: 0.9,
+    }),
+    fila("atencao", 10, 1, 9, null, { reprovadas_com_motivo_sugerido: 6, motivo_top1: 0.5, motivo_top2: 0.6667 }),
+    fila("confirmar_leitura", 50, 40, 10, 0.8),
+    fila("sem_foto", 0, 0, 0, null),
+  ],
+  politica: "politica@v3",
+  decididas_em_lote: 300,
+  filas_lote: [
+    fila("sugere_reprovar", 200, 5, 195, 0.975, { em_lote: 200 }),
+    fila("confirmar_leitura", 100, 100, 0, 1, { em_lote: 100 }),
+  ],
+  por_politica: [
+    {
+      politica: "politica@v3",
+      decididas: 120,
+      decididas_em_lote: 280,
+      filas: [fila("sugere_reprovar", 70, 7, 63, 0.9), fila("confirmar_leitura", 50, 40, 10, 0.8)],
+      filas_lote: [],
+    },
+    {
+      politica: "politica@v1",
+      decididas: 20,
+      decididas_em_lote: 20,
+      filas: [fila("sugere_reprovar", 10, 1, 9, 0.9)],
+      filas_lote: [],
+    },
+  ],
+};
+
 function renderizar(esquema: "light" | "dark" = "light") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
@@ -289,6 +361,96 @@ describe("Metricas", () => {
     m.drift.mockResolvedValue(drift);
     m.autoAprovacao.mockResolvedValue(auto);
     m.auditoria.mockResolvedValue(auditoria);
+    m.sugestao.mockResolvedValue(sugestao);
+  });
+
+  it("concordancia com a sugestao: numero principal so unitario, top-k amplo e do modelo", async () => {
+    renderizar();
+    const painel = await screen.findByTestId("painel-sugestao");
+    expect(within(painel).getByTestId("sugestao-unitarias")).toHaveTextContent("140 decisões unitárias");
+    const tabela = within(painel).getByTestId("tabela-sugestao");
+    const linha = (rotulo: string) => within(tabela).getByText(rotulo).closest("tr")!;
+    const reprovar = linha("Sugere reprovar");
+    expect(reprovar).toHaveTextContent("80");
+    expect(reprovar).toHaveTextContent(/90,0\s*%.*reprovadas/);
+    expect(reprovar).toHaveTextContent("62,0% · 84,0% (n 50)");
+    expect(reprovar).toHaveTextContent("70,0% · 90,0% (n 40)"); // vocabulario do modelo
+    expect(linha("Atenção")).toHaveTextContent("sem lado sugerido");
+    expect(linha("Confirmar leitura")).toHaveTextContent(/80,0\s*%.*aprovadas/);
+    expect(linha("Sem foto")).toHaveTextContent("—");
+  });
+
+  it("lote a parte e rotulado, fora do numero principal", async () => {
+    renderizar();
+    const lote = await screen.findByTestId("sugestao-lote");
+    expect(lote).toHaveTextContent("Decisões em lote");
+    expect(lote).toHaveTextContent("à parte");
+    expect(lote).toHaveTextContent("300 decisões");
+    expect(within(lote).getByText("Sugere reprovar").closest("tr")).toHaveTextContent("97,5%");
+    expect(within(screen.getByTestId("tabela-sugestao")).queryByText("200")).not.toBeInTheDocument();
+  });
+
+  it("por politica: tabela sem filtro; o seletor pede a politica a API", async () => {
+    renderizar();
+    const tabela = await screen.findByTestId("tabela-por-politica");
+    expect(within(tabela).getByText("politica@v3").closest("tr")).toHaveTextContent("120");
+    expect(within(tabela).getByText("politica@v1")).toBeInTheDocument();
+
+    // sem filtro o topo e da vigente, rotulado
+    expect(screen.getByTestId("sugestao-politica")).toHaveTextContent("Política: politica@v3 vigente");
+
+    m.sugestao.mockImplementation(async (p?: string) =>
+      p === "politica@v1"
+        ? {
+            ...sugestao,
+            politica: "politica@v1",
+            decididas: 20,
+            filas: [fila("sugere_reprovar", 20, 2, 18, 0.9, { reprovadas_com_motivo_sugerido: 10, motivo_top1: 0.5, motivo_top2: 0.7 })],
+          }
+        : sugestao,
+    );
+    fireEvent.click(screen.getByRole("textbox", { name: "política da sugestão" }));
+    fireEvent.click(await screen.findByRole("option", { name: "politica@v1" }));
+    await waitFor(() => expect(m.sugestao).toHaveBeenCalledWith("politica@v1"));
+    expect(await screen.findByText("20 decisões unitárias")).toBeInTheDocument();
+    expect(screen.getByTestId("sugestao-politica")).toHaveTextContent("Política: politica@v1");
+    expect(screen.getByTestId("sugestao-politica")).not.toHaveTextContent("vigente");
+    // por_politica vem completo mesmo com filtro
+    expect(within(screen.getByTestId("tabela-por-politica")).getByText("politica@v3")).toBeInTheDocument();
+    // v1 nao tem cabeca de motivo: top-k do modelo nulo vira traco com explicacao
+    const linha = within(screen.getByTestId("tabela-sugestao")).getByText("Sugere reprovar").closest("tr")!;
+    expect(linha).toHaveTextContent("50,0% · 70,0% (n 10)");
+    expect(linha.lastElementChild).toHaveTextContent("—");
+    expect(screen.getByTestId("sem-motivo-modelo")).toHaveTextContent("só a v3 tem");
+  });
+
+  it("503 sem politica vigente: mostra a mensagem da API no lugar do painel", async () => {
+    m.sugestao.mockRejectedValue(
+      new AxiosError("503", "503", undefined, null, {
+        status: 503,
+        data: { detail: "nenhuma politica vigente: detector nao configurado" },
+      } as AxiosResponse),
+    );
+    renderizar();
+    expect(await screen.findByTestId("sugestao-sem-vigente")).toHaveTextContent(
+      "Sem política vigente da sugestão: nenhuma politica vigente: detector nao configurado",
+    );
+    expect(screen.queryByText(/Não foi possível carregar parte das métricas/)).not.toBeInTheDocument();
+  });
+
+  it("sem decisao com fila sugerida: mensagem de vazio", async () => {
+    m.sugestao.mockResolvedValue({ decididas: 0, filas: [], decididas_em_lote: 0, filas_lote: [], por_politica: [] });
+    renderizar();
+    expect(await screen.findByTestId("sugestao-vazia")).toBeInTheDocument();
+  });
+
+  it("auto-aprovacao fica numa secao rotulada como legado", async () => {
+    renderizar();
+    const secao = await screen.findByTestId("secao-legado");
+    expect(within(secao).getByText("legado")).toBeInTheDocument();
+    expect(within(secao).getByTestId("auto-aprovacao")).toBeInTheDocument();
+    const tabela = await screen.findByTestId("tabela-baseline");
+    expect(within(tabela).getByText("Auto-rejeitada (legado)")).toBeInTheDocument();
   });
 
   it("explica a auto-aprovacao desligada, sem limiar candidato, e o contador contra os 600", async () => {

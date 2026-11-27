@@ -9,7 +9,7 @@ acessivel ou os lotes ainda nao foram ingeridos.
 """
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, inspect, or_, select
 from sqlalchemy.orm import Session
 
 from inspecao.enums import Severidade, StatusLeitura, TipoInconsistencia
@@ -81,6 +81,18 @@ def _limpar_transacao(sessao):
     """
     yield
     sessao.rollback()
+
+
+def sem_foto(s):
+    """Leitura sem foto: estado `sem_foto` (ingestao antiga) ou, no banco ja migrado para a
+    solucao v2 (f3b9d1c7e520), fila humana com fila sugerida `sem_foto`."""
+    colunas = {c["name"] for c in inspect(s.get_bind()).get_columns("leituras")}
+    antigo = Leitura.status_atual == StatusLeitura.SEM_FOTO
+    return (
+        or_(antigo, Leitura.fila_sugerida.is_not_distinct_from("sem_foto"))
+        if "fila_sugerida" in colunas
+        else antigo
+    )
 
 
 def contar(s, modelo, *filtros):
@@ -197,13 +209,8 @@ def test_codigo_nao_mapeado_e_sempre_v100(sessao):
 
 
 def test_distribuicao_de_status(sessao):
-    linhas = dict(
-        sessao.execute(
-            select(Leitura.status_atual, func.count()).group_by(Leitura.status_atual)
-        ).all()
-    )
-    assert linhas.pop(StatusLeitura.SEM_FOTO.value) == SEM_FOTO
-    assert sum(linhas.values()) == COM_FOTO
+    assert contar(sessao, Leitura, sem_foto(sessao)) == SEM_FOTO
+    assert contar(sessao, Leitura, ~sem_foto(sessao)) == COM_FOTO
     assert COM_FOTO + SEM_FOTO == ESPERADO["leituras"]
 
 
@@ -213,7 +220,7 @@ def test_sem_foto_e_exatamente_quem_nao_tem_foto_principal(sessao):
         contar(
             sessao,
             Leitura,
-            Leitura.status_atual == StatusLeitura.SEM_FOTO,
+            sem_foto(sessao),
             Leitura.id.in_(com_foto),
         )
         == 0
@@ -222,7 +229,7 @@ def test_sem_foto_e_exatamente_quem_nao_tem_foto_principal(sessao):
         contar(
             sessao,
             Leitura,
-            Leitura.status_atual != StatusLeitura.SEM_FOTO,
+            ~sem_foto(sessao),
             Leitura.id.not_in(com_foto),
         )
         == 0

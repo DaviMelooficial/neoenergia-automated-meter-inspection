@@ -11,7 +11,7 @@ import {
   operacao,
   type ItemAuditoria,
   type LeituraOut,
-  type MotivoReprovacao,
+  type MotivoAnalista,
 } from "../api/servicos";
 import { BotoesDecisao } from "../components/BotoesDecisao";
 import { PainelLeitura } from "../components/PainelLeitura";
@@ -64,7 +64,7 @@ export function Auditoria() {
   const [vazia, setVazia] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
-  const [motivo, setMotivo] = useState<MotivoReprovacao | null>(null);
+  const [motivo, setMotivo] = useState<MotivoAnalista | null>(null);
   const [observacao, setObservacao] = useState("");
   const [feitas, setFeitas] = useState(0);
   const [pausada, setPausada] = useState(false);
@@ -122,7 +122,7 @@ export function Auditoria() {
       try {
         await auditoria.decidir(atual.auditoria, {
           decisao,
-          motivo: decisao === "reprovada" ? motivo : null,
+          motivo_analista: decisao === "reprovada" ? motivo : null,
           observacao: observacao.trim() || null,
         });
         setFeitas((n) => n + 1);

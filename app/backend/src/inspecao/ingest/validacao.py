@@ -2,7 +2,8 @@
 
 Roda ao final de `ingest.batch.ingerir`, dentro da mesma transacao. Aplica a
 regra de consistencia (`inference.consistency`) a cada leitura, registra as
-fotos orfas e move para `sem_foto` as leituras sem evidencia fotografica.
+fotos orfas e manda para a fila humana, com fila sugerida `sem_foto`, as leituras sem
+evidencia fotografica (solucao v2: nem a leitura sem foto e decidida sem clique humano).
 
 Nenhuma validacao bloqueia o lote inteiro. A granularidade e o registro:
 quem nao pode faturar recebe quarentena bloqueante, o resto segue.
@@ -16,7 +17,7 @@ from dataclasses import dataclass, field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from inspecao.enums import Ator, Severidade, StatusLeitura, TipoInconsistencia
+from inspecao.enums import Ator, FilaSugerida, Severidade, StatusLeitura, TipoInconsistencia
 from inspecao.estados import transicionar_em_lote
 from inspecao.inference.consistency import avaliar
 from inspecao.ingest.parser import LinhaLeitura
@@ -152,9 +153,13 @@ def validar_lote(
         sessao,
         sem_foto_ids,
         de=StatusLeitura.RECEBIDA,
-        para=StatusLeitura.SEM_FOTO,
+        para=StatusLeitura.FILA_HUMANA,
         ator=Ator.INGESTAO.value,
-        detalhe={"origem": "consistencia_ingestao"},
+        detalhe={
+            "origem": "consistencia_ingestao",
+            "fila_sugerida": FilaSugerida.SEM_FOTO.value,
+        },
+        fila_sugerida=FilaSugerida.SEM_FOTO,
     )
     resumo.quarentena_por_tipo = dict(sorted(contagem.items()))
     return resumo

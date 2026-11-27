@@ -5,6 +5,7 @@ import {
   Grid,
   Group,
   Progress,
+  Select,
   SimpleGrid,
   Stack,
   Table,
@@ -12,11 +13,18 @@ import {
   Title,
 } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
+import axios from "axios";
+import { useState } from "react";
 
+import { mensagemDeErro } from "../api/client";
 import {
+  FILAS,
   metricas,
+  rotuloFila,
   type AutoAprovacao,
   type ConcordanciaAuditoria,
+  type ConcordanciaFila,
+  type ConcordanciaSugestao,
   type LoteDrift,
   type MetricasDrift,
   type MetricasQualidade,
@@ -25,11 +33,12 @@ import {
 import { BarrasHorizontais, LinhaAcumulada, pct, SerieLotes } from "../components/Graficos";
 
 const BUCKETS = [
-  ["auto_rejeitada", "Auto-rejeitada"],
+  // auto-rejeitada e auto-aprovada sao do legado: na solucao v2 a maquina nao decide
+  ["auto_rejeitada", "Auto-rejeitada (legado)"],
   ["fila_humana", "Fila humana"],
   ["aprovada_humano", "Aprovada (humano)"],
   ["reprovada_humano", "Reprovada (humano)"],
-  ["auto_aprovada", "Auto-aprovada"],
+  ["auto_aprovada", "Auto-aprovada (legado)"],
   ["em_processamento", "Em processamento"],
 ] as const;
 
@@ -61,6 +70,233 @@ function Cartao({ titulo, valor, sub }: { titulo: string; valor: string | number
         <Text size="xs" c="dimmed">
           {sub}
         </Text>
+      )}
+    </Card>
+  );
+}
+
+const LADO_SUGERIDO: Partial<Record<string, string>> = {
+  sugere_reprovar: "reprovadas",
+  confirmar_leitura: "aprovadas",
+};
+
+function celulaConcordancia(f: ConcordanciaFila) {
+  return f.concordancia == null ? (
+    <Text span size="xs" c="dimmed">
+      sem lado sugerido
+    </Text>
+  ) : (
+    <>
+        {pct(f.concordancia)}{" "}
+        <Text span size="xs" c="dimmed">
+          {f.fila ? LADO_SUGERIDO[f.fila] : ""}
+        </Text>
+    </>
+  );
+}
+
+function BadgeFila({ fila }: { fila: ConcordanciaFila["fila"] }) {
+  return (
+    <Badge variant="light" color={FILAS.find((x) => x.valor === fila)?.cor ?? "gray"} tt="none">
+      {rotuloFila(fila)}
+    </Badge>
+  );
+}
+
+/** top-k com o n (denominador) ao lado. */
+function topK(t1: number | null | undefined, t2: number | null | undefined, n: number | null | undefined) {
+  if (t1 == null && t2 == null) return "—";
+  return `${pct(t1)} · ${pct(t2)}${n ? ` (n ${num(n)})` : ""}`;
+}
+
+/** Decisoes UNITARIAS por fila: o numero principal da maquina. */
+function TabelaUnitaria({ filas }: { filas: ConcordanciaFila[] }) {
+  const semModelo = filas.every((f) => f.reprovadas_com_motivo_do_modelo == null);
+  return (
+    <>
+    <Table striped data-testid="tabela-sugestao">
+      <Table.Thead>
+        <Table.Tr>
+          <Table.Th>Fila sugerida</Table.Th>
+          <Table.Th>Decididas</Table.Th>
+          <Table.Th>Aprovadas</Table.Th>
+          <Table.Th>Reprovadas</Table.Th>
+          <Table.Th>Concordância</Table.Th>
+          <Table.Th>Motivo top-1 · top-2 (amplo)</Table.Th>
+          <Table.Th>Motivo top-1 · top-2 (vocabulário do modelo)</Table.Th>
+        </Table.Tr>
+      </Table.Thead>
+      <Table.Tbody>
+        {filas.map((f) => (
+          <Table.Tr key={f.fila ?? "sem"}>
+            <Table.Td>
+              <BadgeFila fila={f.fila} />
+            </Table.Td>
+            <Table.Td>{num(f.decididas)}</Table.Td>
+            <Table.Td>{num(f.aprovadas)}</Table.Td>
+            <Table.Td>{num(f.reprovadas)}</Table.Td>
+            <Table.Td>{celulaConcordancia(f)}</Table.Td>
+            <Table.Td>{topK(f.motivo_top1, f.motivo_top2, f.reprovadas_com_motivo_sugerido)}</Table.Td>
+            <Table.Td
+              title={
+                f.reprovadas_com_motivo_do_modelo == null
+                  ? "política sem cabeça de motivo: só a v3 sugere motivo no vocabulário do modelo"
+                  : undefined
+              }
+            >
+              {topK(f.motivo_top1_modelo, f.motivo_top2_modelo, f.reprovadas_com_motivo_do_modelo)}
+            </Table.Td>
+          </Table.Tr>
+        ))}
+      </Table.Tbody>
+    </Table>
+    {semModelo && (
+      <Text size="xs" c="dimmed" mt={4} data-testid="sem-motivo-modelo">
+        Motivo no vocabulário do modelo: “—” nesta política, que não tem cabeça de motivo (só a v3 tem).
+      </Text>
+    )}
+    </>
+  );
+}
+
+/** Solucao v2: a maquina so sugere a fila; a medida dela e a concordancia do analista com
+ * o lado sugerido (sugere reprovar -> reprovou; confirmar leitura -> aprovou) e o acerto do
+ * motivo sugerido entre as reprovadas. O numero principal e so de decisoes UNITARIAS: o
+ * lote vem a parte (aprovar em lote "Confirmar leitura" concorda por construcao). */
+export function PainelSugestao({
+  s,
+  politicas,
+  politica,
+  onPolitica,
+}: {
+  s: ConcordanciaSugestao;
+  politicas: string[];
+  politica: string | null;
+  onPolitica: (p: string | null) => void;
+}) {
+  const filasLote = (s.filas_lote ?? []).filter((f) => f.decididas > 0);
+  // por_politica vem sempre completo, com ou sem filtro
+  const porPolitica = s.por_politica ?? [];
+  return (
+    <Card withBorder data-testid="painel-sugestao">
+      <Group justify="space-between" mb="xs" wrap="wrap">
+        <Title order={5}>Concordância com a sugestão</Title>
+        <Group gap="sm">
+          <Select
+            aria-label="política da sugestão"
+            data={[{ value: "", label: "Vigente" }, ...politicas.map((p) => ({ value: p, label: p }))]}
+            value={politica ?? ""}
+            onChange={(v) => onPolitica(v ? v : null)}
+            allowDeselect={false}
+            size="xs"
+            w={200}
+            data-testid="seletor-politica"
+          />
+          <Text size="sm" c="dimmed" data-testid="sugestao-unitarias">
+            {num(s.decididas)} decisões unitárias
+          </Text>
+        </Group>
+      </Group>
+      <Text size="sm" mb={4} data-testid="sugestao-politica">
+        Política:{" "}
+        <Text span ff="monospace" fw={600}>
+          {s.politica ?? "—"}
+        </Text>{" "}
+        {politica === null && (
+          <Badge size="sm" variant="light" color="green">
+            vigente
+          </Badge>
+        )}
+      </Text>
+      <Text size="xs" c="dimmed" mb="sm">
+        Tudo abaixo, exceto a tabela por política, é só desta política. A máquina só sugere a fila; quem decide é o analista. Número principal: só decisões uma a uma.
+        Concordância: em “Sugere reprovar”, a fração reprovada; em “Confirmar leitura”, a aprovada. Motivo
+        top-1/top-2: entre as reprovadas com motivo sugerido, a fração em que o motivo do analista é o 1º da
+        máquina, ou um dos 2 primeiros; “vocabulário do modelo” conta só reflexo, foco, obstrução e distância
+        com display. Só contas reais.
+      </Text>
+      {s.decididas === 0 ? (
+        <Text size="sm" c="dimmed" data-testid="sugestao-vazia">
+          Nenhuma decisão unitária de analista com fila sugerida ainda.
+        </Text>
+      ) : (
+        <TabelaUnitaria filas={s.filas} />
+      )}
+
+      <Stack gap={4} mt="md" data-testid="sugestao-lote">
+        <Group gap="xs">
+          <Title order={6}>Decisões em lote</Title>
+          <Badge variant="outline" color="gray" size="sm">
+            à parte
+          </Badge>
+          <Text size="sm" c="dimmed">
+            {num(s.decididas_em_lote ?? 0)} decisões
+          </Text>
+        </Group>
+        <Text size="xs" c="dimmed">
+          Fora do número principal: aprovar em lote “Confirmar leitura” concorda com a sugestão por
+          construção, e o lote mede o analista escolhendo a seleção, não a máquina.
+        </Text>
+        {filasLote.length > 0 && (
+          <Table striped>
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>Fila sugerida</Table.Th>
+                <Table.Th>Decididas</Table.Th>
+                <Table.Th>Aprovadas</Table.Th>
+                <Table.Th>Reprovadas</Table.Th>
+                <Table.Th>Concordância</Table.Th>
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {filasLote.map((f) => (
+                <Table.Tr key={f.fila ?? "sem"}>
+                  <Table.Td>
+                    <BadgeFila fila={f.fila} />
+                  </Table.Td>
+                  <Table.Td>{num(f.decididas)}</Table.Td>
+                  <Table.Td>{num(f.aprovadas)}</Table.Td>
+                  <Table.Td>{num(f.reprovadas)}</Table.Td>
+                  <Table.Td>{celulaConcordancia(f)}</Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        )}
+      </Stack>
+
+      {porPolitica.length > 0 && (
+        <Stack gap={4} mt="md">
+          <Title order={6}>Por política</Title>
+          <Text size="xs" c="dimmed">
+            p_reprovar e cena só se comparam dentro da mesma política. Decisões unitárias.
+          </Text>
+          <Table striped data-testid="tabela-por-politica">
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>Política</Table.Th>
+                <Table.Th>Unitárias</Table.Th>
+                <Table.Th>Em lote</Table.Th>
+                <Table.Th>Sugere reprovar: reprovadas</Table.Th>
+                <Table.Th>Confirmar leitura: aprovadas</Table.Th>
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {porPolitica.map((pp) => {
+                const fila = (f: string) => pp.filas.find((x) => x.fila === f);
+                return (
+                  <Table.Tr key={pp.politica ?? "sem"} fw={pp.politica === s.politica ? 700 : undefined}>
+                    <Table.Td ff="monospace">{pp.politica ?? "sem política"}</Table.Td>
+                    <Table.Td>{num(pp.decididas)}</Table.Td>
+                    <Table.Td>{num(pp.decididas_em_lote)}</Table.Td>
+                    <Table.Td>{pct(fila("sugere_reprovar")?.concordancia)}</Table.Td>
+                    <Table.Td>{pct(fila("confirmar_leitura")?.concordancia)}</Table.Td>
+                  </Table.Tr>
+                );
+              })}
+            </Table.Tbody>
+          </Table>
+        </Stack>
       )}
     </Card>
   );
@@ -492,17 +728,47 @@ export function Metricas() {
   const d = useQuery({ queryKey: ["metricas", "drift"], queryFn: metricas.drift });
   const e = useQuery({ queryKey: ["metricas", "auto-aprovacao"], queryFn: metricas.autoAprovacao });
   const a = useQuery({ queryKey: ["metricas", "auditoria"], queryFn: metricas.auditoria });
+  // Sem politica: o geral e a lista de politicas (por_politica). Com politica: so ela.
+  const [politica, setPolitica] = useState<string | null>(null);
+  const sgGeral = useQuery({ queryKey: ["metricas", "sugestao", null], queryFn: () => metricas.sugestao() });
+  const sgPolitica = useQuery({
+    queryKey: ["metricas", "sugestao", politica],
+    queryFn: () => metricas.sugestao(politica ?? undefined),
+    enabled: politica !== null,
+  });
+  const sg = politica ? sgPolitica : sgGeral;
+  // Sem politica (503) a API nao tem topo: a mensagem dela vai no lugar do painel.
+  const semVigente =
+    politica === null && axios.isAxiosError(sgGeral.error) && sgGeral.error.response?.status === 503;
+  const politicas = ((sg.data ?? sgGeral.data)?.por_politica ?? [])
+    .map((pp) => pp.politica)
+    .filter((x): x is string => x != null);
   const m = q.data;
 
   return (
     <Stack>
       <Title order={3}>Métricas de operação</Title>
-      {(q.isError || d.isError || e.isError || a.isError) && (
+      {(q.isError || d.isError || e.isError || a.isError || (sg.isError && !semVigente)) && (
         <Alert color="red" role="alert">
           Não foi possível carregar parte das métricas.
         </Alert>
       )}
-      {e.data && <PainelAutoAprovacao e={e.data} />}
+      {sg.data ? (
+        <PainelSugestao s={sg.data} politicas={politicas} politica={politica} onPolitica={setPolitica} />
+      ) : semVigente ? (
+        <Card withBorder data-testid="sugestao-sem-vigente">
+          <Title order={5}>Concordância com a sugestão</Title>
+          <Text size="sm" c="dimmed" mt={4}>
+            Sem política vigente da sugestão: {mensagemDeErro(sgGeral.error, "detector não configurado")}.
+          </Text>
+        </Card>
+      ) : (
+        !sg.isError && (
+          <Card withBorder>
+            <Text c="dimmed">carregando a concordância com a sugestão…</Text>
+          </Card>
+        )
+      )}
       {m && (
         <Card withBorder>
           <Title order={5}>Baseline sobre os lotes reais</Title>
@@ -582,6 +848,22 @@ export function Metricas() {
         </Title>
         {a.data ? <PainelAuditoria a={a.data} /> : <Text c="dimmed">carregando…</Text>}
       </Card>
+
+      {e.data && (
+        <Stack gap="xs" data-testid="secao-legado">
+          <Group gap="xs">
+            <Title order={5}>Auto-aprovação</Title>
+            <Badge color="gray" variant="outline">
+              legado
+            </Badge>
+          </Group>
+          <Text size="xs" c="dimmed">
+            Da política anterior à solução v2. Hoje a máquina não aprova nem reprova nada sozinha: só sugere a
+            fila. Mantido para histórico.
+          </Text>
+          <PainelAutoAprovacao e={e.data} />
+        </Stack>
+      )}
 
       {m && (
         <Grid>

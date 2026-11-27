@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   AutoAprovacao,
   ConcordanciaAuditoria,
+  ConcordanciaSugestao,
   LoteDrift,
   MetricasDrift,
   MetricasQualidade,
@@ -20,7 +21,13 @@ vi.mock("../api/servicos", async (importar) => {
   const real = await importar<typeof import("../api/servicos")>();
   return {
     ...real,
-    metricas: { qualidade: vi.fn(), drift: vi.fn(), autoAprovacao: vi.fn(), auditoria: vi.fn() },
+    metricas: {
+      qualidade: vi.fn(),
+      drift: vi.fn(),
+      autoAprovacao: vi.fn(),
+      auditoria: vi.fn(),
+      sugestao: vi.fn(),
+    },
   };
 });
 
@@ -271,6 +278,56 @@ const auditoria: ConcordanciaAuditoria = {
   ],
 };
 
+const sugestao: ConcordanciaSugestao = {
+  decididas: 140,
+  filas: [
+    {
+      fila: "sugere_reprovar",
+      decididas: 80,
+      aprovadas: 8,
+      reprovadas: 72,
+      em_lote: 60,
+      concordancia: 0.9,
+      reprovadas_com_motivo_sugerido: 50,
+      motivo_top1: 0.62,
+      motivo_top2: 0.84,
+    },
+    {
+      fila: "atencao",
+      decididas: 10,
+      aprovadas: 1,
+      reprovadas: 9,
+      em_lote: 0,
+      concordancia: null,
+      reprovadas_com_motivo_sugerido: 6,
+      motivo_top1: 0.5,
+      motivo_top2: 0.6667,
+    },
+    {
+      fila: "confirmar_leitura",
+      decididas: 50,
+      aprovadas: 40,
+      reprovadas: 10,
+      em_lote: 5,
+      concordancia: 0.8,
+      reprovadas_com_motivo_sugerido: 0,
+      motivo_top1: null,
+      motivo_top2: null,
+    },
+    {
+      fila: "sem_foto",
+      decididas: 0,
+      aprovadas: 0,
+      reprovadas: 0,
+      em_lote: 0,
+      concordancia: null,
+      reprovadas_com_motivo_sugerido: 0,
+      motivo_top1: null,
+      motivo_top2: null,
+    },
+  ],
+};
+
 function renderizar(esquema: "light" | "dark" = "light") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
@@ -289,6 +346,39 @@ describe("Metricas", () => {
     m.drift.mockResolvedValue(drift);
     m.autoAprovacao.mockResolvedValue(auto);
     m.auditoria.mockResolvedValue(auditoria);
+    m.sugestao.mockResolvedValue(sugestao);
+  });
+
+  it("concordancia com a sugestao por fila, com motivo top-1/top-2", async () => {
+    renderizar();
+    const painel = await screen.findByTestId("painel-sugestao");
+    expect(painel).toHaveTextContent("140 decisões de analista");
+    const linha = (rotulo: string) => within(painel).getByText(rotulo).closest("tr")!;
+    const reprovar = linha("Sugere reprovar");
+    expect(reprovar).toHaveTextContent("80");
+    expect(reprovar).toHaveTextContent("60"); // em lote
+    expect(reprovar).toHaveTextContent(/90,0\s*%.*reprovadas/);
+    expect(reprovar).toHaveTextContent("62,0%");
+    expect(reprovar).toHaveTextContent("84,0%");
+    expect(reprovar).toHaveTextContent("(n 50)");
+    expect(linha("Atenção")).toHaveTextContent("sem lado sugerido");
+    expect(linha("Confirmar leitura")).toHaveTextContent(/80,0\s*%.*aprovadas/);
+    expect(linha("Sem foto")).toHaveTextContent("—");
+  });
+
+  it("sem decisao com fila sugerida: mensagem de vazio", async () => {
+    m.sugestao.mockResolvedValue({ decididas: 0, filas: [] });
+    renderizar();
+    expect(await screen.findByTestId("sugestao-vazia")).toBeInTheDocument();
+  });
+
+  it("auto-aprovacao fica numa secao rotulada como legado", async () => {
+    renderizar();
+    const secao = await screen.findByTestId("secao-legado");
+    expect(within(secao).getByText("legado")).toBeInTheDocument();
+    expect(within(secao).getByTestId("auto-aprovacao")).toBeInTheDocument();
+    const tabela = await screen.findByTestId("tabela-baseline");
+    expect(within(tabela).getByText("Auto-rejeitada (legado)")).toBeInTheDocument();
   });
 
   it("explica a auto-aprovacao desligada, sem limiar candidato, e o contador contra os 600", async () => {

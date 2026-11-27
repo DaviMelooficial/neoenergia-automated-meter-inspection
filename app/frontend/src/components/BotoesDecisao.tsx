@@ -1,42 +1,53 @@
-import { Button, Group, Kbd, Radio, Stack, Text, Textarea } from "@mantine/core";
+import { Badge, Button, Group, Kbd, Radio, Stack, Text, Textarea } from "@mantine/core";
 
-import { MOTIVOS, type MotivoReprovacao } from "../api/servicos";
+import { MOTIVOS, type MotivoAnalista, type MotivoSugerido } from "../api/servicos";
 
 interface Props {
-  motivo: MotivoReprovacao | null;
+  motivo: MotivoAnalista | null;
   observacao: string;
   ocupado: boolean;
-  onMotivo: (m: MotivoReprovacao | null) => void;
+  onMotivo: (m: MotivoAnalista | null) => void;
   onObservacao: (texto: string) => void;
   onAprovar: () => void;
   onReprovar: () => void;
   onPular: () => void;
+  /** Motivos que o modelo sugere (top-2): so marcados na lista, nunca pre-selecionados. */
+  sugeridos?: MotivoSugerido[] | null;
 }
 
-/** Aprovar, reprovar (motivo em lista fechada) e pular, com os atalhos visiveis. */
+/** Aprovar, reprovar (motivo em lista fechada, vocabulario v2.2) e pular, com os atalhos visiveis. */
 export function BotoesDecisao(p: Props) {
   const reprovarHabilitado = p.motivo !== null && (p.motivo !== "outro" || p.observacao.trim() !== "");
+  const sugerido = (m: MotivoAnalista) => p.sugeridos?.find((s) => s.motivo === m);
   return (
     <Stack gap="sm">
       <Radio.Group
         label="Motivo da reprovação"
         description="obrigatório para reprovar · teclas 1 a 6"
         value={p.motivo ?? ""}
-        onChange={(v) => p.onMotivo((v || null) as MotivoReprovacao | null)}
+        onChange={(v) => p.onMotivo((v || null) as MotivoAnalista | null)}
       >
         <Stack gap={4} mt={6}>
-          {MOTIVOS.map((m) => (
-            <Radio
-              key={m.valor}
-              value={m.valor}
-              label={
-                <Group gap={6}>
-                  <Kbd size="xs">{m.tecla}</Kbd>
-                  <span>{m.rotulo}</span>
-                </Group>
-              }
-            />
-          ))}
+          {MOTIVOS.map((m) => {
+            const s = sugerido(m.valor);
+            return (
+              <Radio
+                key={m.valor}
+                value={m.valor}
+                label={
+                  <Group gap={6}>
+                    <Kbd size="xs">{m.tecla}</Kbd>
+                    <span>{m.rotulo}</span>
+                    {s && (
+                      <Badge size="xs" variant="light" color="violet" data-testid={`sugerido-${m.valor}`}>
+                        sugerido {Math.round(s.p * 100)}%
+                      </Badge>
+                    )}
+                  </Group>
+                }
+              />
+            );
+          })}
         </Stack>
       </Radio.Group>
       <Textarea
@@ -73,7 +84,7 @@ export function BotoesDecisao(p: Props) {
       </Button>
       <Text size="xs" c="dimmed">
         Aprovar confirma que a foto é legível e coerente com o declarado. Reprovar devolve a
-        leitura para revisita em campo.
+        leitura para revisita em campo. O motivo sugerido é só uma pista do modelo.
       </Text>
     </Stack>
   );

@@ -16,7 +16,7 @@ type Inferencia = LeituraOut["inferencias"][number];
 function leitura(historico: Historico[], inferencias: Inferencia[] = []): LeituraOut {
   return {
     id: 1,
-    lote: "PSP_EXTRATLEITIMPL_200526_0352",
+    lote: "PSP_EXTRATLEITIMPL_990526_0001",
     linha_csv: 2,
     medidores: ["3101"],
     posicao_lida: 1001,
@@ -87,5 +87,66 @@ describe("PainelLeitura", () => {
     expect(screen.queryByText("ilegível (decide)")).not.toBeInTheDocument();
     expect(screen.queryByTestId("defeitos-informativos")).not.toBeInTheDocument();
     expect(screen.getByText("90%")).toBeInTheDocument();
+  });
+
+  it("v2: fila sugerida, chance de reprovar, cena e motivo top-2, sem as classes do v1", () => {
+    const l: LeituraOut = {
+      ...leitura([], [{ modelo: "qualidade@v2", saida: { fora_de_foco: 0.8 }, latencia_ms: 5, criado_em: "" }]),
+      fila_sugerida: "sugere_reprovar",
+      p_reprovar: 0.93,
+      cena_prevista: "eletromecanico",
+      motivo_sugerido: [
+        { motivo: "obstrucao", p: 0.55 },
+        { motivo: "distancia", p: 0.25 },
+      ],
+    };
+    render(
+      <MantineProvider>
+        <PainelLeitura leitura={l} />
+      </MantineProvider>,
+    );
+    const sugestao = screen.getByTestId("sugestao-modelo");
+    expect(screen.getByTestId("fila-sugerida")).toHaveTextContent("Sugere reprovar");
+    expect(sugestao).toHaveTextContent("chance de reprovar");
+    expect(sugestao).toHaveTextContent("93%");
+    expect(sugestao).toHaveTextContent("Cena prevista: eletromecânico");
+    expect(sugestao).toHaveTextContent("Obstrução (tampa suja, objeto) 55%");
+    expect(sugestao).toHaveTextContent("Distância ou enquadramento 25%");
+    expect(screen.queryByText("fora_de_foco")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("sinais-legado")).not.toBeInTheDocument();
+  });
+
+  it("v2 sem display: sem motivo provavel e cena ausente vira traco", () => {
+    const l: LeituraOut = {
+      ...leitura([]),
+      fila_sugerida: "confirmar_leitura",
+      p_reprovar: 0.04,
+      cena_prevista: null,
+      motivo_sugerido: null,
+    };
+    render(
+      <MantineProvider>
+        <PainelLeitura leitura={l} />
+      </MantineProvider>,
+    );
+    expect(screen.getByTestId("sugestao-modelo")).toHaveTextContent("Cena prevista: —");
+    expect(screen.queryByText("Motivo provável")).not.toBeInTheDocument();
+  });
+
+  it("legado (sem fila sugerida): mantem as classes do v1 e diz que e legado", () => {
+    render(
+      <MantineProvider>
+        <PainelLeitura
+          leitura={leitura(
+            [],
+            [{ modelo: "heuristica@v1", saida: { glare: 0.4 }, latencia_ms: 3, criado_em: "" }],
+          )}
+        />
+      </MantineProvider>,
+    );
+    expect(screen.getByTestId("sinais-legado")).toBeInTheDocument();
+    expect(screen.getByText("glare")).toBeInTheDocument();
+    expect(screen.getByText("40%")).toBeInTheDocument();
+    expect(screen.queryByTestId("sugestao-modelo")).not.toBeInTheDocument();
   });
 });

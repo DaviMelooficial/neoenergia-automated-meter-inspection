@@ -14,9 +14,12 @@ import {
 import { useQuery } from "@tanstack/react-query";
 
 import {
+  FILAS,
   metricas,
+  rotuloFila,
   type AutoAprovacao,
   type ConcordanciaAuditoria,
+  type ConcordanciaSugestao,
   type LoteDrift,
   type MetricasDrift,
   type MetricasQualidade,
@@ -25,11 +28,12 @@ import {
 import { BarrasHorizontais, LinhaAcumulada, pct, SerieLotes } from "../components/Graficos";
 
 const BUCKETS = [
-  ["auto_rejeitada", "Auto-rejeitada"],
+  // auto-rejeitada e auto-aprovada sao do legado: na solucao v2 a maquina nao decide
+  ["auto_rejeitada", "Auto-rejeitada (legado)"],
   ["fila_humana", "Fila humana"],
   ["aprovada_humano", "Aprovada (humano)"],
   ["reprovada_humano", "Reprovada (humano)"],
-  ["auto_aprovada", "Auto-aprovada"],
+  ["auto_aprovada", "Auto-aprovada (legado)"],
   ["em_processamento", "Em processamento"],
 ] as const;
 
@@ -61,6 +65,94 @@ function Cartao({ titulo, valor, sub }: { titulo: string; valor: string | number
         <Text size="xs" c="dimmed">
           {sub}
         </Text>
+      )}
+    </Card>
+  );
+}
+
+/** Solucao v2: a maquina so sugere a fila; a medida dela e a concordancia do analista com
+ * o lado sugerido (sugere reprovar -> reprovou; confirmar leitura -> aprovou) e o acerto do
+ * motivo sugerido entre as reprovadas. Atencao e sem foto nao sugerem lado. */
+export function PainelSugestao({ s }: { s: ConcordanciaSugestao }) {
+  const lado: Partial<Record<string, string>> = {
+    sugere_reprovar: "reprovadas",
+    confirmar_leitura: "aprovadas",
+  };
+  return (
+    <Card withBorder data-testid="painel-sugestao">
+      <Group justify="space-between" mb="xs">
+        <Title order={5}>Concordância com a sugestão</Title>
+        <Text size="sm" c="dimmed">
+          {num(s.decididas)} decisões de analista
+        </Text>
+      </Group>
+      <Text size="xs" c="dimmed" mb="sm">
+        A máquina só sugere a fila; quem decide é o analista. Concordância: em “Sugere reprovar”, a fração
+        reprovada; em “Confirmar leitura”, a aprovada. Motivo top-1/top-2: entre as reprovadas que tinham
+        motivo sugerido, a fração em que o motivo do analista é o 1º da máquina, ou um dos 2 primeiros. Só
+        contas reais.
+      </Text>
+      {s.decididas === 0 ? (
+        <Text size="sm" c="dimmed" data-testid="sugestao-vazia">
+          Nenhuma decisão de analista com fila sugerida ainda.
+        </Text>
+      ) : (
+        <Table striped data-testid="tabela-sugestao">
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th>Fila sugerida</Table.Th>
+              <Table.Th>Decididas</Table.Th>
+              <Table.Th>Aprovadas</Table.Th>
+              <Table.Th>Reprovadas</Table.Th>
+              <Table.Th>Em lote</Table.Th>
+              <Table.Th>Concordância</Table.Th>
+              <Table.Th>Motivo top-1</Table.Th>
+              <Table.Th>Motivo top-2</Table.Th>
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
+            {s.filas.map((f) => (
+              <Table.Tr key={f.fila ?? "sem"}>
+                <Table.Td>
+                  <Badge
+                    variant="light"
+                    color={FILAS.find((x) => x.valor === f.fila)?.cor ?? "gray"}
+                    tt="none"
+                  >
+                    {rotuloFila(f.fila)}
+                  </Badge>
+                </Table.Td>
+                <Table.Td>{num(f.decididas)}</Table.Td>
+                <Table.Td>{num(f.aprovadas)}</Table.Td>
+                <Table.Td>{num(f.reprovadas)}</Table.Td>
+                <Table.Td>{num(f.em_lote)}</Table.Td>
+                <Table.Td>
+                  {f.concordancia == null ? (
+                    <Text span size="xs" c="dimmed">
+                      sem lado sugerido
+                    </Text>
+                  ) : (
+                    <>
+                      {pct(f.concordancia)}{" "}
+                      <Text span size="xs" c="dimmed">
+                        {f.fila ? lado[f.fila] : ""}
+                      </Text>
+                    </>
+                  )}
+                </Table.Td>
+                <Table.Td>{f.motivo_top1 == null ? "—" : pct(f.motivo_top1)}</Table.Td>
+                <Table.Td>
+                  {f.motivo_top2 == null ? "—" : pct(f.motivo_top2)}{" "}
+                  {f.reprovadas_com_motivo_sugerido > 0 && (
+                    <Text span size="xs" c="dimmed">
+                      (n {num(f.reprovadas_com_motivo_sugerido)})
+                    </Text>
+                  )}
+                </Table.Td>
+              </Table.Tr>
+            ))}
+          </Table.Tbody>
+        </Table>
       )}
     </Card>
   );
@@ -492,17 +584,26 @@ export function Metricas() {
   const d = useQuery({ queryKey: ["metricas", "drift"], queryFn: metricas.drift });
   const e = useQuery({ queryKey: ["metricas", "auto-aprovacao"], queryFn: metricas.autoAprovacao });
   const a = useQuery({ queryKey: ["metricas", "auditoria"], queryFn: metricas.auditoria });
+  const sg = useQuery({ queryKey: ["metricas", "sugestao"], queryFn: metricas.sugestao });
   const m = q.data;
 
   return (
     <Stack>
       <Title order={3}>Métricas de operação</Title>
-      {(q.isError || d.isError || e.isError || a.isError) && (
+      {(q.isError || d.isError || e.isError || a.isError || sg.isError) && (
         <Alert color="red" role="alert">
           Não foi possível carregar parte das métricas.
         </Alert>
       )}
-      {e.data && <PainelAutoAprovacao e={e.data} />}
+      {sg.data ? (
+        <PainelSugestao s={sg.data} />
+      ) : (
+        !sg.isError && (
+          <Card withBorder>
+            <Text c="dimmed">carregando a concordância com a sugestão…</Text>
+          </Card>
+        )
+      )}
       {m && (
         <Card withBorder>
           <Title order={5}>Baseline sobre os lotes reais</Title>
@@ -582,6 +683,22 @@ export function Metricas() {
         </Title>
         {a.data ? <PainelAuditoria a={a.data} /> : <Text c="dimmed">carregando…</Text>}
       </Card>
+
+      {e.data && (
+        <Stack gap="xs" data-testid="secao-legado">
+          <Group gap="xs">
+            <Title order={5}>Auto-aprovação</Title>
+            <Badge color="gray" variant="outline">
+              legado
+            </Badge>
+          </Group>
+          <Text size="xs" c="dimmed">
+            Da política anterior à solução v2. Hoje a máquina não aprova nem reprova nada sozinha: só sugere a
+            fila. Mantido para histórico.
+          </Text>
+          <PainelAutoAprovacao e={e.data} />
+        </Stack>
+      )}
 
       {m && (
         <Grid>

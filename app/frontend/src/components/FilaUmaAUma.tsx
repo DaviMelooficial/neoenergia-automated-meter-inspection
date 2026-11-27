@@ -1,0 +1,249 @@
+import { Alert, Badge, Button, Card, Grid, Group, Stack, Text, Title } from "@mantine/core";
+import { notifications } from "@mantine/notifications";
+import { useQueryClient } from "@tanstack/react-query";
+import axios from "axios";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+import { mensagemDeErro } from "../api/client";
+import {
+  fila,
+  MOTIVOS,
+  rotuloFila,
+  type FilaSugerida,
+  type LeituraOut,
+  type MotivoAnalista,
+} from "../api/servicos";
+import { BotoesDecisao } from "./BotoesDecisao";
+import { preCarregarFoto, useFoto } from "./fotos";
+import { PainelLeitura } from "./PainelLeitura";
+import { useAtalhos } from "./useAtalhos";
+import { VisualizadorFoto } from "./VisualizadorFoto";
+
+interface Props {
+  /** Fila sugerida a trabalhar; nula = sem filtro (inclui leitura sem sugestao, legado). */
+  fila: FilaSugerida | null;
+  /** Confirmar leitura: a leitura declarada em destaque, para conferir com o display. */
+  destacarLeitura?: boolean;
+  /** Avisado depois de cada decisao, para a tela atualizar as contagens. */
+  onDecidiu?: () => void;
+}
+
+/**
+ * Uma foto por vez. Meta: decisao em menos de 5 segundos por foto.
+ * Reserva o item ao abrir (10 min), pre-carrega as proximas imagens da mesma fila
+ * enquanto o auditor decide, e responde a A / R / Espaco / 1-6 / setas.
+ */
+export function FilaUmaAUma({ fila: filaSugerida, destacarLeitura = false, onDecidiu }: Props) {
+  const qc = useQueryClient();
+  const [atual, setAtual] = useState<LeituraOut | null>(null);
+  const [filaVazia, setFilaVazia] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
+  const [ocupado, setOcupado] = useState(false);
+  const [motivo, setMotivo] = useState<MotivoAnalista | null>(null);
+  const [observacao, setObservacao] = useState("");
+  const [decididas, setDecididas] = useState(0);
+  const pulados = useRef<number[]>([]);
+  const atualRef = useRef<LeituraOut | null>(null);
+  atualRef.current = atual;
+  const filtro = useMemo(() => (filaSugerida ? { fila: filaSugerida } : {}), [filaSugerida]);
+
+  const urlFoto = atual?.foto_principal?.url ?? null;
+  const { data: srcFoto, isLoading: carregandoFoto } = useFoto(urlFoto);
+
+  // Ao sair da tela (ou trocar de fila), devolve a reserva em vez de prende-la por 10 minutos.
+  useEffect(() => {
+    return () => {
+      const id = atualRef.current?.id;
+      if (id) fila.liberar(id).catch(() => undefined);
+    };
+  }, []);
+
+  const carregarProxima = useCallback(async () => {
+    setErro(null);
+    setMotivo(null);
+    setObservacao("");
+    try {
+      const proxima = await fila.proxima(pulados.current, filtro);
+      setAtual(proxima);
+      setFilaVazia(false);
+    } catch (err) {
+      setAtual(null);
+      if (axios.isAxiosError(err) && err.response?.status === 404) {
+        setFilaVazia(true);
+      } else {
+        setErro(mensagemDeErro(err, "não foi possível carregar o próximo item"));
+      }
+    }
+  }, [filtro]);
+
+  // Um unico carregamento inicial, mesmo com o duplo mount do StrictMode em dev.
+  const iniciou = useRef(false);
+  useEffect(() => {
+    if (iniciou.current) return;
+    iniciou.current = true;
+    void carregarProxima();
+  }, [carregarProxima]);
+
+  // Pre-carrega as fotos dos proximos candidatos da mesma fila enquanto o auditor decide.
+  useEffect(() => {
+    if (!atual) return;
+    fila
+      .listar({ ...filtro, por_pagina: 4 })
+      .then((pagina) => {
+        pagina.itens
+          .filter((i) => i.id !== atual.id && !pulados.current.includes(i.id) && i.foto_principal)
+          .slice(0, 2)
+          .forEach((i) => void preCarregarFoto(qc, i.foto_principal!.url));
+      })
+      .catch(() => undefined);
+  }, [atual, qc, filtro]);
+
+  const decidir = useCallback(
+    async (decisao: "aprovada" | "reprovada") => {
+      if (!atual || ocupado) return;
+      if (decisao === "reprovada") {
+        if (!motivo) {
+          notifications.show({
+            color: "orange",
+            message: "Escolha o motivo da reprovação (teclas 1 a 6).",
+          });
+          return;
+        }
+        if (motivo === "outro" && observacao.trim() === "") {
+          notifications.show({ color: "orange", message: "Descreva o motivo em 'observação'." });
+          return;
+        }
+      }
+      setOcupado(true);
+      try {
+        await fila.decidir(atual.id, {
+          decisao,
+          motivo_analista: decisao === "reprovada" ? motivo : null,
+          observacao: observacao.trim() || null,
+        });
+        setDecididas((n) => n + 1);
+        onDecidiu?.();
+        await carregarProxima();
+      } catch (err) {
+        const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+        if (status === 409) {
+          notifications.show({
+            color: "yellow",
+            message: "Este item já foi decidido ou está reservado por outro auditor.",
+          });
+          await carregarProxima();
+        } else {
+          setErro(mensagemDeErro(err, "não foi possível registrar a decisão"));
+        }
+      } finally {
+        setOcupado(false);
+      }
+    },
+    [atual, ocupado, motivo, observacao, carregarProxima, onDecidiu],
+  );
+
+  const pular = useCallback(async () => {
+    if (!atual || ocupado) return;
+    setOcupado(true);
+    try {
+      await fila.liberar(atual.id);
+      pulados.current = [...pulados.current, atual.id].slice(-200);
+      await carregarProxima();
+    } catch (err) {
+      setErro(mensagemDeErro(err, "não foi possível pular o item"));
+    } finally {
+      setOcupado(false);
+    }
+  }, [atual, ocupado, carregarProxima]);
+
+  const atalhos = useMemo(() => {
+    const mapa: Record<string, () => void> = {
+      a: () => void decidir("aprovada"),
+      r: () => void decidir("reprovada"),
+      " ": () => void pular(),
+      escape: () => setMotivo(null),
+    };
+    for (const m of MOTIVOS) mapa[m.tecla] = () => setMotivo(m.valor);
+    return mapa;
+  }, [decidir, pular]);
+  useAtalhos(atalhos, atual !== null);
+
+  if (filaVazia) {
+    return (
+      <Alert color="green" title="Fila vazia" role="status">
+        Não há itens {filaSugerida ? `em "${rotuloFila(filaSugerida)}"` : ""} aguardando revisão.{" "}
+        {decididas > 0 && `Você decidiu ${decididas} nesta sessão.`}
+        <Group mt="sm">
+          <Button variant="light" onClick={() => void carregarProxima()}>
+            Verificar de novo
+          </Button>
+        </Group>
+      </Alert>
+    );
+  }
+
+  return (
+    <Stack gap="sm">
+      <Group justify="space-between">
+        <Group gap="xs">
+          {atual && (
+            <Badge variant="light" ff="monospace" data-testid="leitura-atual">
+              leitura #{atual.id}
+            </Badge>
+          )}
+        </Group>
+        <Text size="sm" c="dimmed" role="status" aria-live="polite">
+          decididas nesta sessão: <b>{decididas}</b>
+        </Text>
+      </Group>
+      {erro && (
+        <Alert color="red" withCloseButton onClose={() => setErro(null)} role="alert">
+          {erro}
+        </Alert>
+      )}
+      <Grid gutter="md" align="stretch">
+        <Grid.Col span={{ base: 12, md: 7 }}>
+          <VisualizadorFoto
+            src={srcFoto ?? null}
+            carregando={carregandoFoto || atual === null}
+            alt={atual ? `foto da leitura ${atual.id}, medidor ${atual.medidores.join("/")}` : ""}
+            ativo={atual !== null}
+          />
+        </Grid.Col>
+        <Grid.Col span={{ base: 12, md: 5 }}>
+          <Stack gap="md">
+            {destacarLeitura && atual && (
+              <Card withBorder bg="var(--mantine-color-green-light)" data-testid="leitura-destaque">
+                <Text size="sm" c="dimmed">
+                  Leitura declarada: confira com o display
+                </Text>
+                <Title order={1} ff="monospace" lh={1.1}>
+                  {atual.posicao_lida ?? "—"}
+                </Title>
+                <Text size="xs" c="dimmed">
+                  bate com a foto? <b>A</b> aprova; se não, escolha o motivo e <b>R</b>.
+                </Text>
+              </Card>
+            )}
+            <Card withBorder>
+              {atual ? <PainelLeitura leitura={atual} /> : <Text c="dimmed">carregando…</Text>}
+            </Card>
+            <Card withBorder>
+              <BotoesDecisao
+                motivo={motivo}
+                observacao={observacao}
+                ocupado={ocupado || atual === null}
+                onMotivo={setMotivo}
+                onObservacao={setObservacao}
+                onAprovar={() => void decidir("aprovada")}
+                onReprovar={() => void decidir("reprovada")}
+                onPular={() => void pular()}
+                sugeridos={atual?.motivo_sugerido}
+              />
+            </Card>
+          </Stack>
+        </Grid.Col>
+      </Grid>
+    </Stack>
+  );
+}

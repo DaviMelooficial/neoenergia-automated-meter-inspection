@@ -10,6 +10,7 @@ import hashlib
 import json
 import math
 import os
+from datetime import date
 from pathlib import Path
 
 import numpy as np
@@ -39,7 +40,7 @@ from inspecao.inference.qualidade_onnx import DetectorOnnx, preprocessar
 from inspecao.jobs import fila
 from inspecao.jobs.handlers import Contexto
 from inspecao.jobs.worker import processar_um
-from inspecao.models import Foto, Leitura, ResultadoInferencia
+from inspecao.models import Foto, HistoricoStatus, Leitura, ResultadoInferencia
 from tests import lote_sintetico as ls
 
 ENTRADA = {
@@ -344,6 +345,7 @@ def test_triagem_com_v2_sugere_e_manda_tudo_para_a_fila(db_session, tmp_path, mo
         "limiar_atencao": ATENCAO,
     }
     assert leitura.historico[-1].confianca == pytest.approx(leitura.p_reprovar)
+    assert (leitura.politica_sugestao, leitura.rodada_sugestao) == ("politica@v3", "teste-v2-s0")
 
 
 # ------------------------------------------------- artefato real (fora do git)
@@ -381,3 +383,83 @@ def test_artefato_real_carrega_e_avalia_imagem_sintetica():
     assert len(saida["motivo_top2"]) == 2
     sugestao = p.sugerir(saida)
     assert sugestao.fila in set(FilaSugerida) - {FilaSugerida.SEM_FOTO}
+
+
+# ------------------------------------------------------------- gate de dados
+
+
+def test_sigmoide_e_softmax_estaveis_sem_aviso():
+    import warnings
+
+    from inspecao.inference.qualidade_onnx import _sigmoide, _softmax
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert float(_sigmoide(np.float32(-1e4))) == 0.0
+        assert float(_sigmoide(np.float32(1e4))) == 1.0
+        assert float(_sigmoide(np.float32(0.0))) == 0.5
+        p = _softmax(np.array([1e4, -1e4, 0.0], np.float32))
+        assert p[0] == pytest.approx(1.0) and np.isfinite(p).all()
+    assert float(_sigmoide(np.float32(2.0))) == pytest.approx(1 / (1 + math.exp(-2.0)))
+
+
+def test_cli_recalcular_v3_orienta_sem_o_contrato(modelo, monkeypatch):
+    from inspecao.jobs.cli import payload_recalcular
+
+    monkeypatch.setattr(
+        "inspecao.config.get_settings", lambda: Settings(detector_qualidade="heuristica")
+    )
+    with pytest.raises(LookupError, match="MODELO_QUALIDADE_PATH"):
+        payload_recalcular("politica@v3")
+    monkeypatch.setattr(
+        "inspecao.config.get_settings",
+        lambda: Settings(detector_qualidade="onnx", modelo_qualidade_path=modelo),
+    )
+    assert payload_recalcular("politica@v3") == {"politica": "politica@v3"}
+
+
+@pytest.mark.parametrize(
+    "rota", ["/metricas/qualidade", "/metricas/drift", "/metricas/auto-aprovacao"]
+)
+def test_metricas_com_v3_sem_contrato_carregado_e_4xx(client, contas, rota):
+    from tests.usuarios_fixture import login
+
+    r = client.get(rota, params={"politica": "politica@v3"}, headers=login(client, contas["admin"]))
+    assert 400 <= r.status_code < 500, r.text
+    assert "nao foi carregado" in r.json()["detail"]
+
+
+def test_metricas_com_v3_vinculada_respondem(client, contas, modelo):
+    from tests.usuarios_fixture import login
+
+    DetectorOnnx(modelo)  # vincula a v3 neste processo
+    cab = login(client, contas["admin"])
+    for rota in ("/metricas/qualidade", "/metricas/drift", "/metricas/auto-aprovacao"):
+        r = client.get(rota, params={"politica": "politica@v3"}, headers=cab)
+        assert r.status_code == 200, (rota, r.text)
+
+
+def test_validacao_legada_grava_p_reprovar_da_triagem(db_session, tmp_path):
+    """Job de validacao enfileirado antes da solucao v2: a leitura vai para a fila com o
+    score e a politica da saida da triagem (era a decisao `seguir`)."""
+    from inspecao.inference.detector import DetectorNulo
+    from inspecao.jobs.handlers import validacao_leitura
+    from tests import m8_fixture as fx
+
+    lote = fx.lote(db_session, "0126_0041", date(2026, 1, 11))
+    lei, _ = fx.leitura(db_session, lote, StatusLeitura.VALIDACAO_LEITURA, fx.scores(0.02))
+    db_session.add(
+        HistoricoStatus(
+            leitura_id=lei.id,
+            status=StatusLeitura.VALIDACAO_LEITURA.value,
+            ator="modelo:heuristica@v1",
+            confianca=0.02,
+            detalhe={"politica": "politica@v1", "decisao": "seguir"},
+        )
+    )
+    db_session.flush()
+    ctx = Contexto(settings=get_settings(), detector=DetectorNulo(), storage=None)
+    validacao_leitura(ctx, db_session, {"leitura_id": lei.id})
+    db_session.flush()
+    assert (lei.status_atual, lei.fila_sugerida) == ("fila_humana", "confirmar_leitura")
+    assert (lei.p_reprovar, lei.politica_sugestao) == (0.02, "politica@v1")

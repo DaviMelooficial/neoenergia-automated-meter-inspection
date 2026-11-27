@@ -243,7 +243,14 @@ def concordancia_auditoria(db: DB, usuario: Supervisor) -> ConcordanciaAuditoria
 
 
 @router.get("/sugestao", response_model=ConcordanciaSugestaoOut)
-def concordancia_sugestao(db: DB, _: Supervisor) -> ConcordanciaSugestaoOut:
+def concordancia_sugestao(
+    db: DB,
+    _: Supervisor,
+    politica: Annotated[
+        str | None, Query(description="so as sugestoes desta politica (ex.: politica@v3)")
+    ] = None,
+) -> ConcordanciaSugestaoOut:
     """Por fila sugerida: decisoes do analista, concordancia com o lado sugerido e acerto
-    do motivo sugerido (top-1 e top-2). Definicao em `monitoramento.sugestao`."""
-    return ConcordanciaSugestaoOut.model_validate(sugestao.concordancia_por_fila(db))
+    do motivo sugerido (top-1 e top-2, amplo e no vocabulario do modelo). Unitarias no
+    principal, lote a parte, e por politica. Definicao em `monitoramento.sugestao`."""
+    return ConcordanciaSugestaoOut.model_validate(sugestao.concordancia_por_fila(db, politica))

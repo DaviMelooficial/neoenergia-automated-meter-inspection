@@ -88,6 +88,15 @@ class Leitura(Base):
         Index("ix_leituras_reserva", "reservado_por", "reservado_ate"),
         # Fila humana filtrada pela fila sugerida e ordenada pelo score dentro dela.
         Index("ix_leituras_fila_sugerida", "status_atual", "fila_sugerida", "p_reprovar"),
+        # Filtro da fila pelo motivo top-1 sugerido (`fila_humana.MOTIVO_TOP1`).
+        Index("ix_leituras_motivo_top1", text("(motivo_sugerido -> 0 ->> 'motivo')")),
+        Index(
+            "ix_leituras_fila_politica",
+            "status_atual",
+            "fila_sugerida",
+            "politica_sugestao",
+            "p_reprovar",
+        ),
         CheckConstraint(
             "fila_sugerida IS NULL OR fila_sugerida IN ("
             + ", ".join(f"'{f.value}'" for f in FilaSugerida)
@@ -119,6 +128,10 @@ class Leitura(Base):
     p_reprovar: Mapped[float | None] = mapped_column(Float, nullable=True)
     motivo_sugerido: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     cena_prevista: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    # A politica (e a rodada do modelo, na v3) da sugestao vigente: p_reprovar e cena_prevista
+    # so se comparam dentro da mesma politica (escala e vocabulario do detector dela).
+    politica_sugestao: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    rodada_sugestao: Mapped[str | None] = mapped_column(String(60), nullable=True)
     criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     lote: Mapped["Lote"] = relationship(back_populates="leituras")
@@ -370,6 +383,7 @@ class RevisaoHumana(Base):
     """Decisao de um auditor sobre uma leitura da fila humana. Append-only."""
 
     __tablename__ = "revisoes_humanas"
+    __table_args__ = (Index("ix_revisoes_chave_lote", "usuario_id", "chave_lote"),)
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     leitura_id: Mapped[int] = mapped_column(
@@ -389,6 +403,11 @@ class RevisaoHumana(Base):
     # A fila que a maquina sugeria quando o analista decidiu: base da concordancia
     # sugestao x decisao (`monitoramento.sugestao`).
     fila_sugerida: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    politica_sugestao: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    rodada_sugestao: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    # Chave de idempotencia do lote (opcional): reenviar o mesmo lote com a mesma chave
+    # devolve as revisoes ja gravadas em vez de recusar.
+    chave_lote: Mapped[str | None] = mapped_column(String(64), nullable=True)
     criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     leitura: Mapped["Leitura"] = relationship(back_populates="revisoes")

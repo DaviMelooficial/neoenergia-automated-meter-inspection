@@ -104,8 +104,12 @@ def ultimos_resultados(db: Session, modelo: str | None) -> list[Resultado]:
     return [Resultado(lote, foto, saida) for lote, foto, saida in db.execute(consulta)]
 
 
-def veredito_producao(db: Session) -> dict[int, bool]:
-    """foto_id -> legivel segundo os rotulos `producao` (ver docstring do modulo)."""
+def veredito_producao(db: Session, incluir_lote_confirmado: bool = False) -> dict[int, bool]:
+    """foto_id -> legivel segundo os rotulos `producao` (ver docstring do modulo). Por
+    padrao sem as aprovacoes em lote da fila `confirmar_leitura`
+    (`rotulagem.producao.aprovacao_em_lote_confirmada`)."""
+    from inspecao.rotulagem.producao import aprovacao_em_lote_confirmada
+
     consulta = (
         select(Rotulo.foto_id, func.bool_and(Rotulo.legivel))
         .where(
@@ -115,6 +119,8 @@ def veredito_producao(db: Session) -> dict[int, bool]:
         )
         .group_by(Rotulo.foto_id)
     )
+    if not incluir_lote_confirmado:
+        consulta = consulta.where(~aprovacao_em_lote_confirmada())
     return dict(db.execute(consulta).tuples().all())
 
 

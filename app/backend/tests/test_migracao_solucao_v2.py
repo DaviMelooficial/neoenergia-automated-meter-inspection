@@ -126,6 +126,10 @@ def test_migracao_upgrade_e_downgrade_com_dados():
                 c, fila_seg, "validacao_leitura", "modelo:heuristica@v1", 0.02, v1 % "seguir"
             )
             _historico(c, fila_seg, "fila_humana", "sistema")
+            # na fila antes do upgrade e sem foto principal: ganha `sem_foto`, e o downgrade
+            # nao a manda para o estado sem_foto (ela nao veio da ingestao nova)
+            fila_sem = _leitura(c, lote_id, 9, "fila_humana", com_foto=False)
+            _historico(c, fila_sem, "fila_humana", "sistema")
 
         command.upgrade(cfg, "head")
         with engine.begin() as c:
@@ -141,11 +145,29 @@ def test_migracao_upgrade_e_downgrade_com_dados():
             }
             assert estado == {
                 rej: ("fila_humana", "sugere_reprovar", 0.97),
-                rej_auditada: ("fila_humana", "sugere_reprovar", 0.9),
+                # decisao automatica ja auditada por humano: fica como esta
+                rej_auditada: ("rejeitada_qualidade", None, None),
                 auto_ap: ("fila_humana", "confirmar_leitura", 0.01),
                 sem: ("fila_humana", "sem_foto", None),
                 fila_hum: ("fila_humana", "atencao", 0.4),
                 fila_seg: ("fila_humana", "confirmar_leitura", 0.02),
+                fila_sem: ("fila_humana", "sem_foto", None),
+            }
+            # a8c2e5f1d930: politica da sugestao vigente, da ultima linha da maquina
+            politicas = dict(
+                c.execute(
+                    text("SELECT id, politica_sugestao FROM leituras WHERE lote_id = :l"),
+                    {"l": lote_id},
+                ).all()
+            )
+            assert politicas == {
+                rej: "politica@v1",
+                rej_auditada: None,
+                auto_ap: None,  # a linha antiga nao tinha politica no detalhe
+                sem: None,
+                fila_hum: "politica@v1",
+                fila_seg: "politica@v1",
+                fila_sem: None,
             }
             ultima = c.execute(
                 text(
@@ -194,6 +216,9 @@ def test_migracao_upgrade_e_downgrade_com_dados():
                 text("UPDATE leituras SET fila_sugerida = 'sem_foto' WHERE id = :i"),
                 {"i": nova_sem},
             )
+            _historico(
+                c, nova_sem, "fila_humana", "ingestao", detalhe='{"fila_sugerida": "sem_foto"}'
+            )
 
         command.downgrade(cfg, ANTES)
         with engine.begin() as c:
@@ -210,6 +235,7 @@ def test_migracao_upgrade_e_downgrade_com_dados():
                 sem: "sem_foto",
                 fila_hum: "fila_humana",
                 fila_seg: "fila_humana",
+                fila_sem: "fila_humana",
                 nova_sem: "sem_foto",
             }
             assert not c.scalar(

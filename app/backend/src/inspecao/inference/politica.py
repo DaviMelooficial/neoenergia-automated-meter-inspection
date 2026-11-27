@@ -80,7 +80,11 @@ class Sugestao:
     fila: FilaSugerida
     p_reprovar: float | None
     motivo: tuple[dict[str, Any], ...] = ()
+    # Vocabulario da cena e o do detector da politica (v1: 4 cenas; v2: 3).
     cena: str | None = None
+    # Quem sugeriu: a escala de p_reprovar e o vocabulario de cena sao os desta politica.
+    politica: str | None = None
+    rodada: str | None = None
 
 
 def _top2(scores: Mapping[str, float]) -> tuple[dict[str, Any], ...]:
@@ -165,7 +169,14 @@ class Politica:
             fila = FilaSugerida.ATENCAO
         else:
             fila = FilaSugerida.CONFIRMAR_LEITURA
-        return Sugestao(fila=fila, p_reprovar=p, motivo=motivo, cena=cena)
+        return Sugestao(
+            fila=fila,
+            p_reprovar=p,
+            motivo=motivo,
+            cena=cena,
+            politica=self.versao,
+            rodada=self.rodada,
+        )
 
     def aceita(self, modelo: str) -> bool:
         return self.modelo is None or self.modelo == modelo

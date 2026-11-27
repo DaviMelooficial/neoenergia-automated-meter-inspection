@@ -17,7 +17,9 @@ Esquema:
 Dados (upgrade):
 1. Toda leitura em `rejeitada_qualidade`, `auto_rejeitada`, `auto_aprovada` ou `sem_foto`
    volta para `fila_humana` (nenhuma delas tem decisao humana: esses estados so eram
-   alcancados pela maquina ou pela ingestao). Fila sugerida: rejeitada_qualidade e
+   alcancados pela maquina ou pela ingestao). Excecao: a leitura cuja decisao automatica ja
+   foi conferida por um segundo revisor (auditoria amostral decidida) fica como esta, com a
+   medida que ela sustenta; a migracao conta essas leituras no log (no banco do projeto, 0). Fila sugerida: rejeitada_qualidade e
    auto_rejeitada -> `sugere_reprovar`; auto_aprovada -> `confirmar_leitura`; sem_foto ->
    `sem_foto`. `p_reprovar` = a confianca (p_ruim) da linha do historico que pos a leitura
    no estado. Cada uma ganha uma linha de historico (`ator` sistema, `detalhe.motivo`
@@ -36,10 +38,13 @@ Downgrade:
    migracao ainda e a ultima) volta ao estado anterior; a linha e apagada e as auditorias
    invalidadas pela migracao que continuam pendentes sao revalidadas. As que o analista ja
    decidiu ficam decididas: decisao humana nao e desfeita.
-2. Leitura sem foto que a ingestao nova mandou para a fila e continua pendente volta para
-   `sem_foto` (era o que a ingestao antiga fazia), com uma linha de historico do sistema.
+2. Leitura sem foto que a INGESTAO NOVA mandou para a fila (linha `fila_humana` do ator
+   `ingestao` no historico) e continua pendente volta para `sem_foto` (era o que a ingestao
+   antiga fazia), com uma linha de historico do sistema. Leitura que ja estava na fila antes
+   do upgrade nao e tocada.
 3. As colunas e o indice sao removidos.
 """
+import logging
 from collections.abc import Sequence
 
 import sqlalchemy as sa
@@ -60,6 +65,9 @@ FILA_DO_ESTADO = {
     'auto_aprovada': 'confirmar_leitura',
     'sem_foto': 'sem_foto',
 }
+
+
+log = logging.getLogger("alembic.runtime.migration")
 
 
 def upgrade() -> None:
@@ -93,6 +101,19 @@ def upgrade() -> None:
 
     casos = ' '.join(f"WHEN '{e}' THEN '{f}'" for e, f in FILA_DO_ESTADO.items())
     estados = ', '.join(f"'{e}'" for e in FILA_DO_ESTADO)
+    auditada = (
+        "EXISTS (SELECT 1 FROM auditorias_amostrais a WHERE a.leitura_id = l.id "
+        "AND a.origem <> 'fila' AND a.decisao IS NOT NULL)"
+    )
+    ficam = op.get_bind().scalar(
+        sa.text(
+            f"SELECT count(*) FROM leituras l WHERE l.status_atual IN ({estados}) AND {auditada}"
+        )
+    )
+    log.info(
+        'solucao v2: %d leituras em estado automatico com auditoria decidida ficam como estao',
+        ficam,
+    )
     op.execute(
         f"""
         WITH alvo AS (
@@ -103,6 +124,7 @@ def upgrade() -> None:
               FROM leituras l
              WHERE l.status_atual IN ({estados})
                AND NOT EXISTS (SELECT 1 FROM revisoes_humanas r WHERE r.leitura_id = l.id)
+               AND NOT {auditada}
         ),
         invalidadas AS (
             UPDATE auditorias_amostrais a
@@ -204,6 +226,8 @@ def downgrade() -> None:
             UPDATE leituras l
                SET status_atual = 'sem_foto', reservado_por = NULL, reservado_ate = NULL
              WHERE l.status_atual = 'fila_humana' AND l.fila_sugerida = 'sem_foto'
+               AND EXISTS (SELECT 1 FROM historico_status h WHERE h.leitura_id = l.id
+                            AND h.status = 'fila_humana' AND h.ator = 'ingestao')
             RETURNING l.id
         )
         INSERT INTO historico_status (leitura_id, status, ator, detalhe)

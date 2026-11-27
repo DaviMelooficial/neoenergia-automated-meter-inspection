@@ -494,6 +494,60 @@
       }
      },
      {
+      "name": "politica",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "so sugestoes desta politica (ex.: politica@v3)",
+       "title": "Politica"
+      },
+      "description": "so sugestoes desta politica (ex.: politica@v3)"
+     },
+     {
+      "name": "motivo",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "reflexo",
+          "foco",
+          "obstrucao",
+          "distancia"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "so leituras cujo motivo sugerido mais provavel (top-1) e este",
+       "title": "Motivo"
+      },
+      "description": "so leituras cujo motivo sugerido mais provavel (top-1) e este"
+     },
+     {
+      "name": "sem_sugestao",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "description": "so leituras sem fila sugerida (dado anterior a solucao v2)",
+       "default": false,
+       "title": "Sem Sugestao"
+      },
+      "description": "so leituras sem fila sugerida (dado anterior a solucao v2)"
+     },
+     {
       "name": "ordenar",
       "in": "query",
       "required": false,
@@ -584,6 +638,24 @@
        ],
        "title": "Lote"
       }
+     },
+     {
+      "name": "politica",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "so sugestoes desta politica (ex.: politica@v3)",
+       "title": "Politica"
+      },
+      "description": "so sugestoes desta politica (ex.: politica@v3)"
      }
     ],
     "responses": {
@@ -675,6 +747,60 @@
        ],
        "title": "Fila"
       }
+     },
+     {
+      "name": "politica",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "so sugestoes desta politica (ex.: politica@v3)",
+       "title": "Politica"
+      },
+      "description": "so sugestoes desta politica (ex.: politica@v3)"
+     },
+     {
+      "name": "motivo",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "reflexo",
+          "foco",
+          "obstrucao",
+          "distancia"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "so leituras cujo motivo sugerido mais provavel (top-1) e este",
+       "title": "Motivo"
+      },
+      "description": "so leituras cujo motivo sugerido mais provavel (top-1) e este"
+     },
+     {
+      "name": "sem_sugestao",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "description": "so leituras sem fila sugerida (dado anterior a solucao v2)",
+       "default": false,
+       "title": "Sem Sugestao"
+      },
+      "description": "so leituras sem fila sugerida (dado anterior a solucao v2)"
      }
     ],
     "responses": {
@@ -806,7 +932,7 @@
      "fila-humana"
     ],
     "summary": "Decidir Em Lote",
-    "description": "A mesma decisao para ate 200 leituras, num clique do analista.\n\nCada id e conferido como na decisao unitaria (na fila humana e sem reserva ativa de\noutro analista) e decidido num savepoint proprio: um item recusado nao derruba os\noutros. Cada aceito ganha a sua `RevisaoHumana` (`em_lote = true`), a transicao, o\nrotulo de producao e o sorteio de auditoria, como na unitaria; tudo num commit so.\nAs leituras sao travadas em ordem de id (dois lotes concorrentes nao se travam em\nciclo); a resposta volta na ordem pedida. Recusa: `leitura nao encontrada` ou o texto\nconstante da unitaria (`item indisponivel para decisao`).",
+    "description": "A mesma decisao para ate 200 leituras, num clique do analista.\n\nCada id e conferido como na decisao unitaria (na fila humana e sem reserva ativa de\noutro analista) e decidido num savepoint proprio: um item recusado nao derruba os\noutros. Cada aceito ganha a sua `RevisaoHumana` (`em_lote = true`), a transicao, o\nrotulo de producao e o sorteio de auditoria, como na unitaria; tudo num commit so.\nAs leituras sao travadas em ordem de id (dois lotes concorrentes nao se travam em\nciclo); a resposta volta na ordem pedida.\n\nRecusas (`recusa`): `nao_encontrada`; `fila_mudou` (com `fila`, a fila sugerida atual\ndo item e outra: o recalculo mudou a sugestao depois da listagem); `ja_decidida_por_voce`\n(o proprio analista ja decidiu o item: reenvio); `indisponivel` (texto constante da\nunitaria, para decidida por outro, reservada por outro ou fora da fila). Com\n`chave_idempotencia`, o item que este analista ja decidiu com a mesma chave volta\n`ok=true` com a revisao gravada.",
     "operationId": "decidir_em_lote_fila_humana_decisao_lote_post",
     "requestBody": {
      "content": {
@@ -1394,8 +1520,33 @@
      "metricas"
     ],
     "summary": "Concordancia Sugestao",
-    "description": "Por fila sugerida: decisoes do analista, concordancia com o lado sugerido e acerto\ndo motivo sugerido (top-1 e top-2). Definicao em `monitoramento.sugestao`.",
+    "description": "Por fila sugerida: decisoes do analista, concordancia com o lado sugerido e acerto\ndo motivo sugerido (top-1 e top-2, amplo e no vocabulario do modelo). Unitarias no\nprincipal, lote a parte, e por politica. Definicao em `monitoramento.sugestao`.",
     "operationId": "concordancia_sugestao_metricas_sugestao_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "politica",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "so as sugestoes desta politica (ex.: politica@v3)",
+       "title": "Politica"
+      },
+      "description": "so as sugestoes desta politica (ex.: politica@v3)"
+     }
+    ],
     "responses": {
      "200": {
       "description": "Successful Response",
@@ -1406,13 +1557,18 @@
         }
        }
       }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
      }
-    },
-    "security": [
-     {
-      "HTTPBearer": []
-     }
-    ]
+    }
    }
   },
   "/rotulagem/proxima": {
@@ -2412,6 +2568,40 @@
        }
       ],
       "title": "Motivo Top2"
+     },
+     "reprovadas_com_motivo_do_modelo": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reprovadas Com Motivo Do Modelo",
+      "description": "reprovadas por reflexo, foco, obstrucao ou distancia, com motivo sugerido e cena prevista diferente de sem_display: o denominador do top-k do modelo"
+     },
+     "motivo_top1_modelo": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Motivo Top1 Modelo"
+     },
+     "motivo_top2_modelo": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Motivo Top2 Modelo"
      }
     },
     "type": "object",
@@ -2562,6 +2752,52 @@
     ],
     "title": "ConcordanciaMaquinaOut"
    },
+   "ConcordanciaPoliticaOut": {
+    "properties": {
+     "politica": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Politica"
+     },
+     "decididas": {
+      "type": "integer",
+      "title": "Decididas"
+     },
+     "filas": {
+      "items": {
+       "$ref": "#/components/schemas/ConcordanciaFilaOut"
+      },
+      "type": "array",
+      "title": "Filas"
+     },
+     "decididas_em_lote": {
+      "type": "integer",
+      "title": "Decididas Em Lote"
+     },
+     "filas_lote": {
+      "items": {
+       "$ref": "#/components/schemas/ConcordanciaFilaOut"
+      },
+      "type": "array",
+      "title": "Filas Lote"
+     }
+    },
+    "type": "object",
+    "required": [
+     "politica",
+     "decididas",
+     "filas",
+     "decididas_em_lote",
+     "filas_lote"
+    ],
+    "title": "ConcordanciaPoliticaOut"
+   },
    "ConcordanciaSugestaoOut": {
     "properties": {
      "decididas": {
@@ -2574,6 +2810,56 @@
       },
       "type": "array",
       "title": "Filas"
+     },
+     "politica": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Politica"
+     },
+     "decididas_em_lote": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Decididas Em Lote"
+     },
+     "filas_lote": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/ConcordanciaFilaOut"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Filas Lote"
+     },
+     "por_politica": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/ConcordanciaPoliticaOut"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Por Politica"
      }
     },
     "type": "object",
@@ -2581,7 +2867,8 @@
      "decididas",
      "filas"
     ],
-    "title": "ConcordanciaSugestaoOut"
+    "title": "ConcordanciaSugestaoOut",
+    "description": "`decididas`/`filas`: so decisoes UNITARIAS (o numero principal; aprovar em lote a fila\n`confirmar_leitura` concorda por construcao). Lote a parte em `filas_lote`. Com\n`politica`, tudo restrito a ela; sem, `por_politica` separa as politicas."
    },
    "ConsolidacaoOut": {
     "properties": {
@@ -2927,6 +3214,31 @@
        }
       ],
       "title": "Observacao"
+     },
+     "fila": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/FilaSugerida"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "fila que o analista via; item com outra fila sugerida agora e recusado (`fila_mudou`)"
+     },
+     "chave_idempotencia": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 64,
+        "minLength": 1
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Chave Idempotencia",
+      "description": "reenvio com a mesma chave devolve as revisoes ja gravadas (ok=true)"
      }
     },
     "type": "object",
@@ -2968,6 +3280,24 @@
        }
       ],
       "title": "Erro"
+     },
+     "recusa": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "nao_encontrada",
+         "indisponivel",
+         "fila_mudou",
+         "ja_decidida_por_voce"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Recusa",
+      "description": "codigo da recusa"
      }
     },
     "type": "object",
@@ -3901,7 +4231,31 @@
         "type": "null"
        }
       ],
-      "title": "Cena Prevista"
+      "title": "Cena Prevista",
+      "description": "no vocabulario do detector de `politica_sugestao` (v1: 4 cenas; v3: digital, eletromecanico, sem_display)"
+     },
+     "politica_sugestao": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Politica Sugestao",
+      "description": "politica da sugestao vigente: p_reprovar so se compara dentro dela"
+     },
+     "rodada_sugestao": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Rodada Sugestao"
      },
      "nota": {
       "anyOf": [
@@ -4100,7 +4454,31 @@
         "type": "null"
        }
       ],
-      "title": "Cena Prevista"
+      "title": "Cena Prevista",
+      "description": "no vocabulario do detector de `politica_sugestao` (v1: 4 cenas; v3: digital, eletromecanico, sem_display)"
+     },
+     "politica_sugestao": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Politica Sugestao",
+      "description": "politica da sugestao vigente: p_reprovar so se compara dentro dela"
+     },
+     "rodada_sugestao": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Rodada Sugestao"
      }
     },
     "type": "object",
@@ -4958,6 +5336,29 @@
        }
       ],
       "description": "o motivo gravado no vocabulario v2.2"
+     },
+     "politica_sugestao": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Politica Sugestao",
+      "description": "politica que sugeria a fila quando o analista decidiu"
+     },
+     "rodada_sugestao": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Rodada Sugestao"
      }
     },
     "type": "object",

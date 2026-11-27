@@ -54,6 +54,10 @@ def leitura_resumo(leitura: Leitura) -> LeituraResumoOut:
         reservado_por=leitura.reservado_por,
         reservado_ate=leitura.reservado_ate,
         criado_em=leitura.criado_em,
+        fila_sugerida=leitura.fila_sugerida,
+        p_reprovar=leitura.p_reprovar,
+        motivo_sugerido=leitura.motivo_sugerido,
+        cena_prevista=leitura.cena_prevista,
     )
 
 
@@ -137,8 +141,8 @@ STATUS_OCULTO = "decidida"
 
 def ocultar_decisao(saida: LeituraOut, leitura: Leitura, usuario: Usuario) -> LeituraOut:
     """Leitura decidida vista por quem nao a decidiu nem e admin: status vira `decidida`,
-    e saem revisoes, historico e inferencias (os scores entregariam a decisao e a origem
-    da maquina).
+    e saem revisoes, historico, inferencias e a sugestao da maquina (os scores entregariam a
+    decisao e a origem da maquina).
 
     Vale para TODA leitura decidida, em auditoria ou nao: bloquear so as que estao em
     auditoria faria do proprio bloqueio um oraculo de "esta leitura foi sorteada". O custo
@@ -149,7 +153,16 @@ def ocultar_decisao(saida: LeituraOut, leitura: Leitura, usuario: Usuario) -> Le
     if leitura.status_atual not in DECISOES_OCULTAS or usuario.id in autores or eh_admin(usuario):
         return saida
     oculto = {"status_atual": STATUS_OCULTO}
-    return saida.model_copy(update=oculto | {"revisoes": [], "historico": [], "inferencias": []})
+    # A sugestao da maquina (solucao v2) e score tambem: sai junto com as inferencias.
+    sugestao = {
+        "fila_sugerida": None,
+        "p_reprovar": None,
+        "motivo_sugerido": None,
+        "cena_prevista": None,
+    }
+    return saida.model_copy(
+        update=oculto | sugestao | {"revisoes": [], "historico": [], "inferencias": []}
+    )
 
 
 @router.get("/leituras/{leitura_id}", response_model=LeituraOut)

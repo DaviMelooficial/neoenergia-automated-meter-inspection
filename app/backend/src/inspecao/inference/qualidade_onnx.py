@@ -15,6 +15,14 @@ Saida, no mesmo formato do heuristico (chaves de score no nivel de cima):
   degradacao sintetica (o rotulo humano de defeito tem kappa baixo). A politica@v2 nao as
   le; a tela da fila as mostra;
 - `cena`: probabilidade de cada cena (dict, ignorado pela politica).
+
+Contrato do qualidade@v2 (com `saidas.motivo`; politica@v3), alem das chaves acima:
+- `p_sem_display`: softmax(cena / T_cena) na cena `sem_display`;
+- `p_legivel`: sigmoid(legivel / T_legivel); `ilegivel` = 1 - p_legivel, como no v1;
+- `p_reprovar` = p_sem_display + (1 - p_sem_display) * (1 - p_legivel), o score da v3
+  (`politica.DECISAO_V2`);
+- `motivo`: softmax dos 4 logits de motivo (motivo unico do esquema v2.2) e
+  `motivo_top2`, os 2 mais provaveis com a probabilidade.
 """
 
 import hashlib
@@ -112,11 +120,25 @@ class DetectorOnnx:
         p_legivel = float(_sigmoide(logits["legivel"][0] / c["temperatura_legivel"]).squeeze())
         p_defeitos = _sigmoide(logits["defeitos"][0])
         p_cena = _softmax(logits["cena"][0] / c["temperatura_cena"])
-        return {
+        classe = c.get("defeito_para_classe") or {}
+        saida: dict[str, Any] = {
             "ilegivel": 1.0 - p_legivel,
             **{
-                c["defeito_para_classe"][d]: float(p)
+                classe.get(d, d): float(p)
                 for d, p in zip(c["saidas"]["defeitos"], p_defeitos, strict=True)
             },
             "cena": {nome: float(p) for nome, p in zip(c["saidas"]["cena"], p_cena, strict=True)},
+        }
+        if "motivo" not in c["saidas"]:
+            return saida  # qualidade@v1
+        p_sem_display = saida["cena"]["sem_display"]
+        p_motivo = _softmax(logits["motivo"][0])
+        motivo = {nome: float(p) for nome, p in zip(c["saidas"]["motivo"], p_motivo, strict=True)}
+        top2 = sorted(motivo.items(), key=lambda kv: (-kv[1], kv[0]))[:2]
+        return saida | {
+            "p_legivel": p_legivel,
+            "p_sem_display": p_sem_display,
+            "p_reprovar": p_sem_display + (1.0 - p_sem_display) * (1.0 - p_legivel),
+            "motivo": motivo,
+            "motivo_top2": [{"motivo": m, "p": p} for m, p in top2],
         }

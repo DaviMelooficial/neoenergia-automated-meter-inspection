@@ -1,28 +1,47 @@
-"""Fila humana: listagem, reserva de item e decisao do auditor."""
+"""Fila humana: listagem, resumo por fila sugerida, reserva de item e decisao do auditor,
+uma a uma ou em lote.
+
+Solucao v2: toda leitura passa por aqui; a maquina so sugere a fila
+(`leituras.fila_sugerida`) e quem aprova ou reprova e o analista, sempre com clique.
+Dentro da fila sugerida a ordem segue o score: `sugere_reprovar` do maior p_reprovar para
+o menor (o mais certo primeiro), `confirmar_leitura` do menor para o maior.
+"""
 
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import case, func, nulls_last, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from inspecao import auditoria
 from inspecao.auth.deps import Auditor
 from inspecao.db import get_db
-from inspecao.enums import DecisaoHumana, StatusLeitura
+from inspecao.enums import DecisaoHumana, FilaSugerida, MotivoReprovacao, StatusLeitura
 from inspecao.estados import transicionar
-from inspecao.models import Leitura, Lote, RevisaoHumana
+from inspecao.models import Leitura, Lote, RevisaoHumana, Usuario
 from inspecao.rotulagem import producao
 from inspecao.routers.operacao import carregar_leitura, leitura_completa, leitura_resumo
-from inspecao.schemas import DecisaoIn, LeituraOut, LeituraResumoOut, Pagina, RevisaoOut
+from inspecao.schemas import (
+    DecisaoIn,
+    DecisaoLoteIn,
+    DecisaoLoteItemOut,
+    DecisaoLoteOut,
+    LeituraOut,
+    LeituraResumoOut,
+    Pagina,
+    ResumoFilaHumanaOut,
+    ResumoFilaOut,
+    RevisaoOut,
+)
 
 router = APIRouter(prefix="/fila-humana", tags=["fila-humana"])
 DB = Annotated[Session, Depends(get_db)]
 
 RESERVA = timedelta(minutes=10)
 ITEM_INDISPONIVEL = "item indisponivel para decisao"
+LEITURA_NAO_ENCONTRADA = "leitura nao encontrada"
 
 
 def _agora() -> datetime:
@@ -38,30 +57,44 @@ def _livre_para(usuario_id: int):
     )
 
 
+def _ordem_do_score(fila: FilaSugerida | None) -> tuple:
+    """Ordem pelo score dentro da fila filtrada; vazia nas filas sem lado sugerido."""
+    if fila is FilaSugerida.SUGERE_REPROVAR:
+        return (nulls_last(Leitura.p_reprovar.desc()),)
+    if fila is FilaSugerida.CONFIRMAR_LEITURA:
+        return (nulls_last(Leitura.p_reprovar.asc()),)
+    return ()
+
+
+def _na_fila(fila: FilaSugerida | None):
+    condicao = Leitura.status_atual == StatusLeitura.FILA_HUMANA
+    return condicao & (Leitura.fila_sugerida == fila.value) if fila else condicao
+
+
 @router.get("", response_model=Pagina[LeituraResumoOut])
 def listar(
     db: DB,
     usuario: Auditor,
     lote: str | None = None,
     nota: str | None = None,
+    fila: FilaSugerida | None = None,
     ordenar: Literal["antigas", "recentes"] = "antigas",
     pagina: int = Query(1, ge=1),
     por_pagina: int = Query(50, ge=1, le=200),
 ) -> Pagina[LeituraResumoOut]:
+    """Itens livres para o usuario. Com `fila`, so a fila sugerida pedida, ordenada pelo
+    score (`sugere_reprovar`: maior p_reprovar primeiro; `confirmar_leitura`: menor
+    primeiro); `ordenar` desempata e e a ordem das outras filas."""
     # Join com Lote sempre: a ordem "antigas" e por data de extracao do lote,
     # nao por id (os lotes nao foram ingeridos em ordem cronologica).
-    base = (
-        select(Leitura)
-        .join(Lote)
-        .where(Leitura.status_atual == StatusLeitura.FILA_HUMANA, _livre_para(usuario.id))
-    )
+    base = select(Leitura).join(Lote).where(_na_fila(fila), _livre_para(usuario.id))
     if lote:
         base = base.where(Lote.nome == lote)
     if nota:
         base = base.where(Leitura.nota_codigo == nota)
 
     total = db.scalar(select(func.count()).select_from(base.subquery()))
-    ordem = (
+    ordem = _ordem_do_score(fila) + (
         (Lote.data_extracao.asc(), Leitura.id.asc())
         if ordenar == "antigas"
         else (Lote.data_extracao.desc(), Leitura.id.desc())
@@ -79,7 +112,38 @@ def listar(
     )
 
 
-def consulta_proxima(usuario_id: int, lote: str | None = None, excluir: list[int] | None = None):
+@router.get("/resumo", response_model=ResumoFilaHumanaOut)
+def resumo(db: DB, usuario: Auditor, lote: str | None = None) -> ResumoFilaHumanaOut:
+    """Contagem da fila humana por fila sugerida: `total` pendente e `livres` para este
+    usuario (sem reserva ativa de outro). As 4 filas vem sempre, mesmo vazias."""
+    livre = case((_livre_para(usuario.id), 1), else_=0)
+    consulta = (
+        select(Leitura.fila_sugerida, func.count(), func.coalesce(func.sum(livre), 0))
+        .where(Leitura.status_atual == StatusLeitura.FILA_HUMANA)
+        .group_by(Leitura.fila_sugerida)
+    )
+    if lote:
+        consulta = consulta.join(Lote).where(Lote.nome == lote)
+    contagem = {f: (int(t), int(n)) for f, t, n in db.execute(consulta).all()}
+    filas = [
+        ResumoFilaOut(
+            fila=f, total=contagem.get(f.value, (0, 0))[0], livres=contagem.get(f.value, (0, 0))[1]
+        )
+        for f in FilaSugerida
+    ]
+    if None in contagem:  # leitura sem sugestao: so dado anterior a solucao v2
+        filas.append(ResumoFilaOut(fila=None, total=contagem[None][0], livres=contagem[None][1]))
+    return ResumoFilaHumanaOut(
+        total=sum(f.total for f in filas), livres=sum(f.livres for f in filas), filas=filas
+    )
+
+
+def consulta_proxima(
+    usuario_id: int,
+    lote: str | None = None,
+    excluir: list[int] | None = None,
+    fila: FilaSugerida | None = None,
+):
     """SELECT ... FOR UPDATE OF leituras SKIP LOCKED do proximo item livre.
 
     `of=Leitura` e essencial: sem ele o lock cai tambem na linha de `lotes`
@@ -89,10 +153,12 @@ def consulta_proxima(usuario_id: int, lote: str | None = None, excluir: list[int
     consulta = (
         select(Leitura.id)
         .join(Lote)
-        .where(Leitura.status_atual == StatusLeitura.FILA_HUMANA, _livre_para(usuario_id))
+        .where(_na_fila(fila), _livre_para(usuario_id))
         # Reserva propria primeiro. case() em vez de boolean DESC: NULL DESC viria antes.
+        # Depois o score da fila pedida (`_ordem_do_score`), depois a data do lote.
         .order_by(
             case((Leitura.reservado_por == usuario_id, 0), else_=1),
+            *_ordem_do_score(fila),
             Lote.data_extracao,
             Leitura.id,
         )
@@ -113,13 +179,15 @@ def proxima(
     usuario: Auditor,
     lote: str | None = None,
     excluir: Annotated[list[int] | None, Query(max_length=200)] = None,
+    fila: FilaSugerida | None = None,
 ) -> LeituraOut:
     """Reserva o proximo item para este usuario por 10 minutos.
 
     `FOR UPDATE SKIP LOCKED` garante que dois auditores clicando ao mesmo tempo
-    recebem itens diferentes. `excluir` recebe os ids pulados na sessao.
+    recebem itens diferentes. `excluir` recebe os ids pulados na sessao; `fila` restringe
+    a uma fila sugerida, na ordem do score dela.
     """
-    leitura_id = db.scalar(consulta_proxima(usuario.id, lote, excluir))
+    leitura_id = db.scalar(consulta_proxima(usuario.id, lote, excluir, fila))
     if leitura_id is None:
         db.rollback()
         raise HTTPException(status.HTTP_404_NOT_FOUND, "fila vazia")
@@ -148,61 +216,137 @@ def liberar(leitura_id: int, db: DB, usuario: Auditor) -> None:
     db.commit()
 
 
-@router.post(
-    "/{leitura_id}/decisao", response_model=RevisaoOut, status_code=status.HTTP_201_CREATED
-)
-def decidir(leitura_id: int, dados: DecisaoIn, db: DB, usuario: Auditor) -> RevisaoOut:
-    if dados.decisao is DecisaoHumana.REPROVADA and dados.motivo is None:
+def _validar_motivo(decisao: DecisaoHumana, motivo: MotivoReprovacao | None) -> None:
+    if decisao is DecisaoHumana.REPROVADA and motivo is None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "reprovacao exige motivo")
-    if dados.decisao is DecisaoHumana.APROVADA and dados.motivo is not None:
+    if decisao is DecisaoHumana.APROVADA and motivo is not None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "aprovacao nao leva motivo")
 
-    leitura = db.scalar(select(Leitura).where(Leitura.id == leitura_id).with_for_update())
-    if leitura is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "leitura nao encontrada")
+
+def _disponivel(leitura: Leitura, usuario_id: int) -> bool:
+    """Na fila humana e sem reserva ativa de outro analista (a propria vale)."""
     reservada_por_outro = (
-        leitura.reservado_por not in (None, usuario.id)
+        leitura.reservado_por not in (None, usuario_id)
         and leitura.reservado_ate is not None
         and leitura.reservado_ate > _agora()
     )
-    if leitura.status_atual != StatusLeitura.FILA_HUMANA or reservada_por_outro:
-        # Texto constante para "ja decidida", "reabriu na maquina" e "reservada por
-        # outro": ecoar o status entregaria a decisao a um segundo revisor (M8).
-        raise HTTPException(status.HTTP_409_CONFLICT, ITEM_INDISPONIVEL)
+    return leitura.status_atual == StatusLeitura.FILA_HUMANA and not reservada_por_outro
 
+
+def _aplicar_decisao(
+    db: Session,
+    leitura: Leitura,
+    usuario: Usuario,
+    decisao: DecisaoHumana,
+    motivo: MotivoReprovacao | None,
+    observacao: str | None,
+    em_lote: bool,
+) -> RevisaoHumana:
+    """Grava a revisao, transiciona, solta a reserva, registra o rotulo de producao e
+    sorteia a auditoria, sem commit. A leitura ja esta travada e disponivel."""
     revisao = RevisaoHumana(
         leitura_id=leitura.id,
         usuario_id=usuario.id,
-        decisao=dados.decisao.value,
-        motivo=dados.motivo.value if dados.motivo else None,
-        observacao=dados.observacao,
+        decisao=decisao.value,
+        motivo=motivo.value if motivo else None,
+        observacao=observacao,
+        em_lote=em_lote,
+        fila_sugerida=leitura.fila_sugerida,
     )
     db.add(revisao)
 
     destino = (
         StatusLeitura.APROVADA_HUMANO
-        if dados.decisao is DecisaoHumana.APROVADA
+        if decisao is DecisaoHumana.APROVADA
         else StatusLeitura.REPROVADA_HUMANO
     )
-    transicionar(
-        db,
-        leitura,
-        destino,
-        ator=f"usuario:{usuario.id}",
-        detalhe={"motivo": revisao.motivo} if revisao.motivo else None,
-    )
+    detalhe = {"motivo": revisao.motivo} if revisao.motivo else {}
+    if em_lote:
+        detalhe["em_lote"] = True
+    transicionar(db, leitura, destino, ator=f"usuario:{usuario.id}", detalhe=detalhe or None)
     leitura.reservado_por = None
     leitura.reservado_ate = None
     # Active learning e auditoria amostral (M8), na transacao da decisao: se o rotulo
     # de producao ou a auditoria nao entram, a decisao tambem nao.
+    producao.registrar(db, leitura.id, usuario.id, decisao, motivo, revisao_id=revisao.id)
+    auditoria.sortear(db, revisao)
+    return revisao
+
+
+@router.post(
+    "/{leitura_id}/decisao", response_model=RevisaoOut, status_code=status.HTTP_201_CREATED
+)
+def decidir(leitura_id: int, dados: DecisaoIn, db: DB, usuario: Auditor) -> RevisaoOut:
+    """Motivo em `motivo` (enum gravado) ou em `motivo_analista` (vocabulario v2.2:
+    `reflexo`, `foco`, `obstrucao`, `distancia`, `display_apagado`, `outro`)."""
+    _validar_motivo(dados.decisao, dados.motivo)
+
+    leitura = db.scalar(select(Leitura).where(Leitura.id == leitura_id).with_for_update())
+    if leitura is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, LEITURA_NAO_ENCONTRADA)
+    if not _disponivel(leitura, usuario.id):
+        # Texto constante para "ja decidida", "reabriu na maquina" e "reservada por
+        # outro": ecoar o status entregaria a decisao a um segundo revisor (M8).
+        raise HTTPException(status.HTTP_409_CONFLICT, ITEM_INDISPONIVEL)
+
     try:
-        producao.registrar(
-            db, leitura.id, usuario.id, dados.decisao, dados.motivo, revisao_id=revisao.id
+        revisao = _aplicar_decisao(
+            db, leitura, usuario, dados.decisao, dados.motivo, dados.observacao, em_lote=False
         )
-        auditoria.sortear(db, revisao)
         db.commit()
     except IntegrityError as erro:
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, ITEM_INDISPONIVEL) from erro
     db.refresh(revisao)
     return RevisaoOut.model_validate(revisao)
+
+
+@router.post("/decisao-lote", response_model=DecisaoLoteOut)
+def decidir_em_lote(dados: DecisaoLoteIn, db: DB, usuario: Auditor) -> DecisaoLoteOut:
+    """A mesma decisao para ate 200 leituras, num clique do analista.
+
+    Cada id e conferido como na decisao unitaria (na fila humana e sem reserva ativa de
+    outro analista) e decidido num savepoint proprio: um item recusado nao derruba os
+    outros. Cada aceito ganha a sua `RevisaoHumana` (`em_lote = true`), a transicao, o
+    rotulo de producao e o sorteio de auditoria, como na unitaria; tudo num commit so.
+    As leituras sao travadas em ordem de id (dois lotes concorrentes nao se travam em
+    ciclo); a resposta volta na ordem pedida. Recusa: `leitura nao encontrada` ou o texto
+    constante da unitaria (`item indisponivel para decisao`)."""
+    _validar_motivo(dados.decisao, dados.motivo)
+    resultado: dict[int, DecisaoLoteItemOut] = {}
+    for leitura_id in sorted(dados.ids):
+        leitura = db.scalar(select(Leitura).where(Leitura.id == leitura_id).with_for_update())
+        if leitura is None:
+            resultado[leitura_id] = DecisaoLoteItemOut(
+                id=leitura_id, ok=False, erro=LEITURA_NAO_ENCONTRADA
+            )
+            continue
+        if not _disponivel(leitura, usuario.id):
+            resultado[leitura_id] = DecisaoLoteItemOut(
+                id=leitura_id, ok=False, erro=ITEM_INDISPONIVEL
+            )
+            continue
+        try:
+            with db.begin_nested():
+                revisao = _aplicar_decisao(
+                    db,
+                    leitura,
+                    usuario,
+                    dados.decisao,
+                    dados.motivo,
+                    dados.observacao,
+                    em_lote=True,
+                )
+        except IntegrityError:
+            db.expire(leitura)
+            resultado[leitura_id] = DecisaoLoteItemOut(
+                id=leitura_id, ok=False, erro=ITEM_INDISPONIVEL
+            )
+            continue
+        resultado[leitura_id] = DecisaoLoteItemOut(id=leitura_id, ok=True, revisao_id=revisao.id)
+    db.commit()
+    itens = [resultado[i] for i in dados.ids]
+    aceitas = sum(i.ok for i in itens)
+    return DecisaoLoteOut(
+        decisao=dados.decisao, aceitas=aceitas, recusadas=len(itens) - aceitas, itens=itens
+    )

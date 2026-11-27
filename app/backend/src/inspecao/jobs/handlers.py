@@ -11,11 +11,11 @@ from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from inspecao.config import Settings
-from inspecao.enums import StatusLeitura, TipoJob
+from inspecao.enums import FilaSugerida, StatusLeitura, TipoJob
 from inspecao.estados import ESTADOS_REDECIDIVEIS, transicionar
 from inspecao.inference import politica as politica_mod
 from inspecao.inference.detector import Detector, decodificar
-from inspecao.inference.politica import POLITICA_ATUAL, Decisao, Politica
+from inspecao.inference.politica import POLITICA_ATUAL, Politica, Sugestao
 from inspecao.jobs import fila
 from inspecao.models import (
     AuditoriaAmostral,
@@ -43,13 +43,6 @@ def _leitura(sessao: Session, leitura_id: int) -> Leitura:
     if leitura is None:
         raise LookupError(f"leitura {leitura_id} nao existe")
     return leitura
-
-
-DESTINO: dict[Decisao, StatusLeitura] = {
-    Decisao.REJEITAR: StatusLeitura.REJEITADA_QUALIDADE,
-    Decisao.SEGUIR: StatusLeitura.VALIDACAO_LEITURA,
-    Decisao.HUMANO: StatusLeitura.FILA_HUMANA,
-}
 
 
 def _foto_principal(sessao: Session, leitura: Leitura) -> Foto:
@@ -126,27 +119,42 @@ def _travar_auditorias_pendentes(sessao: Session, leitura_id: int) -> bool:
     return not any(ate is not None and ate > agora for _, ate in travadas)
 
 
-def _decidir(
-    politica: Politica, modelo: str, saida: dict[str, Any]
-) -> tuple[Decisao, float | None, dict]:
-    """Aplica a politica e monta o `detalhe` do historico. Politica calibrada para
-    outro detector nao decide: tudo vai para humano, com o motivo registrado."""
+def _sugerir(politica: Politica, modelo: str, saida: dict[str, Any]) -> tuple[Sugestao, dict]:
+    """Aplica a politica (so sugere a fila) e monta o `detalhe` do historico. Politica
+    calibrada para outro detector nao sugere pelo score: `atencao`, com o motivo
+    registrado. A v3 grava tambem a rodada e os limiares do contrato que a calibraram."""
     detalhe: dict[str, Any] = {"politica": politica.versao}
     if not politica.aceita(modelo):
-        detalhe |= {"decisao": Decisao.HUMANO.value, "motivo": "politica_de_outro_detector"}
-        return Decisao.HUMANO, None, detalhe
-    decisao, p_ruim = politica.decidir(saida)
-    detalhe["decisao"] = decisao.value
-    return decisao, p_ruim, detalhe
+        sugestao = Sugestao(fila=FilaSugerida.ATENCAO, p_reprovar=None)
+        detalhe |= {"fila_sugerida": sugestao.fila.value, "motivo": "politica_de_outro_detector"}
+        return sugestao, detalhe
+    sugestao = politica.sugerir(saida)
+    detalhe["fila_sugerida"] = sugestao.fila.value
+    if politica.do_contrato:
+        detalhe |= {
+            "rodada": politica.rodada,
+            "limiar_rejeita": politica.limiar_rejeita,
+            "limiar_atencao": politica.limiar_atencao,
+        }
+    return sugestao, detalhe
+
+
+def gravar_sugestao(leitura: Leitura, sugestao: Sugestao) -> None:
+    leitura.fila_sugerida = sugestao.fila.value
+    leitura.p_reprovar = sugestao.p_reprovar
+    leitura.motivo_sugerido = list(sugestao.motivo) or None
+    leitura.cena_prevista = sugestao.cena
 
 
 def _sair_da_triagem(
-    sessao: Session, leitura: Leitura, decisao: Decisao, ator: str, p_ruim, detalhe: dict
+    sessao: Session, leitura: Leitura, sugestao: Sugestao, ator: str, detalhe: dict
 ) -> None:
-    # A auditoria amostral da decisao automatica (M8) e sorteada dentro de `transicionar`.
-    transicionar(sessao, leitura, DESTINO[decisao], ator, p_ruim, detalhe)
-    if decisao is Decisao.SEGUIR:
-        fila.enfileirar(sessao, TipoJob.VALIDACAO_LEITURA, {"leitura_id": leitura.id})
+    """Toda leitura triada vai para a fila humana, com a fila sugerida. Nenhuma decisao."""
+    transicionar(sessao, leitura, StatusLeitura.FILA_HUMANA, ator, sugestao.p_reprovar, detalhe)
+    gravar_sugestao(leitura, sugestao)
+    # Depois do `transicionar` (o refresh com lock dele descartaria a sugestao pendente) e
+    # ja no banco: quem chama pode expirar a sessao antes do commit.
+    sessao.flush()
 
 
 def _ja_inferida(sessao: Session, foto_id: int, modelo: str) -> bool:
@@ -223,12 +231,13 @@ def triagem_qualidade(ctx: Contexto, sessao: Session, payload: dict) -> None:
         )
     )
 
-    decisao, p_ruim, detalhe = _decidir(ctx.politica, ctx.detector.nome, saida)
-    _sair_da_triagem(sessao, leitura, decisao, ator, p_ruim, detalhe)
+    sugestao, detalhe = _sugerir(ctx.politica, ctx.detector.nome, saida)
+    _sair_da_triagem(sessao, leitura, sugestao, ator, detalhe)
 
 
-# Saidas da triagem: a linha do historico que diz qual detector e politica decidiram por
-# ultimo (a mesma definicao de `monitoramento.qualidade.por_detector`).
+# Saidas da triagem: a linha do historico que diz qual detector e politica sugeriram por
+# ultimo (a mesma definicao de `monitoramento.qualidade.por_detector`). Desde a solucao v2
+# so `fila_humana`; as outras duas ficam para o historico anterior.
 SAIDAS_DA_TRIAGEM = (
     StatusLeitura.REJEITADA_QUALIDADE.value,
     StatusLeitura.VALIDACAO_LEITURA.value,
@@ -239,8 +248,9 @@ SAIDAS_DA_TRIAGEM = (
 def _ultima_decisao_automatica(
     sessao: Session, leitura_ids: list[int]
 ) -> dict[int, tuple[str, str | None, str | None]]:
-    """leitura_id -> (ator, politica, decisao) da ultima saida da triagem gravada pela
-    maquina."""
+    """leitura_id -> (ator, politica, fila sugerida) da ultima saida da triagem gravada
+    pela maquina. Linha anterior a solucao v2 nao tem `fila_sugerida`: vem None e a leitura
+    e recalculada."""
     if not leitura_ids:
         return {}
     consulta = (
@@ -248,7 +258,7 @@ def _ultima_decisao_automatica(
             HistoricoStatus.leitura_id,
             HistoricoStatus.ator,
             HistoricoStatus.detalhe["politica"].astext,
-            HistoricoStatus.detalhe["decisao"].astext,
+            HistoricoStatus.detalhe["fila_sugerida"].astext,
         )
         .where(
             HistoricoStatus.leitura_id.in_(leitura_ids),
@@ -259,22 +269,23 @@ def _ultima_decisao_automatica(
         .order_by(HistoricoStatus.leitura_id, HistoricoStatus.id.desc())
     )
     return {
-        lid: (ator, politica, decisao) for lid, ator, politica, decisao in sessao.execute(consulta)
+        lid: (ator, politica, fila_sugerida)
+        for lid, ator, politica, fila_sugerida in sessao.execute(consulta)
     }
 
 
 def recalcular_decisao(ctx: Contexto, sessao: Session, payload: dict) -> None:
-    """Reaplica uma politica aos resultados ja gravados do lote, sem abrir imagem.
+    """Reaplica uma politica aos resultados ja gravados do lote, sem abrir imagem. So
+    recalcula a FILA SUGERIDA: a leitura sai e volta para a fila humana, nunca e decidida.
 
     Payload: `{lote_id, politica}` (versao, ex.: "politica@v1"; padrao: a do worker).
-    So mexe em leituras em ESTADOS_REDECIDIVEIS sem reserva ativa, travadas por
-    `_travar_redecidiveis` ate o commit, usando o resultado mais recente do detector
-    da politica para a foto principal. Leitura cuja decisao nao muda E cuja ultima
-    decisao automatica ja e desta politica (mesmo ator) nao ganha linha de historico.
-    Decisao igual vinda de outra politica e regravada (reabre e decide de novo, pelo
-    `transicionar`): sem isso, voltar da v2 para a v1 deixaria a ultima linha citando a
-    v2, e a atribuicao por politica (`/metricas/qualidade`), o estrato de falso positivo
-    e o sorteio da auditoria da v1 ficariam com a v2.
+    So mexe em leituras em ESTADOS_REDECIDIVEIS (a fila humana) sem reserva ativa,
+    travadas por `_travar_redecidiveis` ate o commit, usando o resultado mais recente do
+    detector da politica para a foto principal. Leitura cuja fila sugerida nao muda E cuja
+    ultima sugestao ja e desta politica (mesmo ator) nao ganha linha de historico. Fila
+    igual vinda de outra politica e regravada (passa pela triagem de novo, pelo
+    `transicionar`): sem isso, voltar da v3 para a v1 deixaria a ultima linha citando a
+    v3, e a atribuicao por politica (`/metricas/qualidade`) ficaria com ela.
     """
     lote = sessao.get(Lote, int(payload["lote_id"]))
     if lote is None:
@@ -307,11 +318,12 @@ def recalcular_decisao(ctx: Contexto, sessao: Session, payload: dict) -> None:
 
     contagem: Counter[str] = Counter()
     for leitura, modelo, saida in linhas:
-        decisao, p_ruim, detalhe = _decidir(politica, modelo, saida)
-        # "Mesma" = a ultima decisao gravada pela maquina e esta (ator, politica e decisao),
-        # e nao o status: `seguir` sai para validacao_leitura e acaba na fila pelo sistema,
-        # e comparar status reabriria essa leitura a cada passada.
-        if ultimas.get(leitura.id) == (f"modelo:{modelo}", politica.versao, decisao.value):
+        sugestao, detalhe = _sugerir(politica, modelo, saida)
+        # "Mesma" = a ultima sugestao gravada pela maquina e esta (ator, politica e fila).
+        if ultimas.get(leitura.id) == (f"modelo:{modelo}", politica.versao, sugestao.fila.value):
+            # Sem linha nova no historico, mas as colunas da sugestao sao (re)gravadas: a
+            # migracao da solucao v2 deixou motivo e cena nulos nas leituras antigas.
+            gravar_sugestao(leitura, sugestao)
             contagem["inalterada"] += 1
             continue
         # Reconfere a linha antes de reabrir (defesa em profundidade: o lock acima ja
@@ -331,8 +343,9 @@ def recalcular_decisao(ctx: Contexto, sessao: Session, payload: dict) -> None:
             ator=ator,
             detalhe={"motivo": "recalcular_decisao", "de": de, "politica": politica.versao},
         )
-        _sair_da_triagem(sessao, leitura, decisao, ator, p_ruim, detalhe | {"recalculo": True})
-        contagem[f"{de}->{DESTINO[decisao].value}"] += 1
+        antes = leitura.fila_sugerida
+        _sair_da_triagem(sessao, leitura, sugestao, ator, detalhe | {"recalculo": True})
+        contagem[f"{antes}->{sugestao.fila.value}"] += 1
     # `candidatas` e contada sem lock, antes do SELECT que trava: uma reserva commitada
     # entre os dois tira a leitura das candidatas sem ela estar travada por ninguem.
     # Por isso a diferenca e uma estimativa das linhas travadas por outra transacao.
@@ -371,8 +384,9 @@ def recalcular_decisao(ctx: Contexto, sessao: Session, payload: dict) -> None:
 
 
 def validacao_leitura(ctx: Contexto, sessao: Session, payload: dict) -> None:
-    """Ponto B. Sem classificador de cena nem OCR (bloqueados por dados e pelo
-    gate de resolucao), toda leitura que chega aqui vai para a fila humana."""
+    """Ponto B. So para jobs enfileirados antes da solucao v2 (a triagem nao enfileira mais
+    validacao): a leitura vai para a fila humana, sugerida para `confirmar_leitura` (era
+    a decisao `seguir` da politica)."""
     leitura = _leitura(sessao, int(payload["leitura_id"]))
     if leitura.status_atual != StatusLeitura.VALIDACAO_LEITURA:
         log.info("leitura %s ja esta em %s, validacao ignorada", leitura.id, leitura.status_atual)
@@ -382,8 +396,13 @@ def validacao_leitura(ctx: Contexto, sessao: Session, payload: dict) -> None:
         leitura,
         StatusLeitura.FILA_HUMANA,
         ator="sistema",
-        detalhe={"motivo": "ponto_b_indisponivel"},
+        detalhe={
+            "motivo": "ponto_b_indisponivel",
+            "fila_sugerida": FilaSugerida.CONFIRMAR_LEITURA.value,
+        },
     )
+    if leitura.fila_sugerida is None:
+        leitura.fila_sugerida = FilaSugerida.CONFIRMAR_LEITURA.value
 
 
 def reprocessar_lote(ctx: Contexto, sessao: Session, payload: dict) -> None:

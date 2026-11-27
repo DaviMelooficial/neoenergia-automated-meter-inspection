@@ -165,3 +165,21 @@ def contas_reais(db: Session) -> dict:
         "supervisor": conta("supervisora", Papel.SUPERVISOR),
         "admin": conta("admin", Papel.ADMIN),
     }
+
+
+def decisao_automatica_legada(
+    db: Session, lei: Leitura, status: StatusLeitura, ator: str, detalhe: dict
+) -> HistoricoStatus:
+    """Decisao automatica de ANTES da solucao v2 (rejeitada_qualidade, auto_rejeitada,
+    auto_aprovada), gravada como `estados.transicionar` gravava: o status, a linha do
+    historico, a ativacao da politica e o sorteio da auditoria. A maquina de estados nao
+    chega mais nesses estados; a auditoria e as metricas continuam lendo os dados antigos."""
+    from inspecao import auditoria
+
+    lei.status_atual = status.value
+    registro = HistoricoStatus(leitura_id=lei.id, status=status.value, ator=ator, detalhe=detalhe)
+    db.add(registro)
+    db.flush()
+    auditoria.registrar_ativacao(db, registro)
+    auditoria.sortear_decisao_automatica(db, lei.id, registro)
+    return registro

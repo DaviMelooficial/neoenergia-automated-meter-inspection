@@ -4,7 +4,9 @@
 media nada disso. `/metricas/drift` devolve a serie por lote com os 5 sinais do
 plano 04, secao 7.1, contra a baseline. `/metricas/auto-aprovacao` explica por que
 a auto-aprovacao esta desligada e conta a evidencia acumulada; `/metricas/auditoria`
-e a concordancia continua da auditoria amostral. Definicoes em `inspecao.monitoramento`.
+e a concordancia continua da auditoria amostral; `/metricas/sugestao` e a concordancia da
+fila sugerida pela maquina com a decisao do analista (solucao v2: a maquina nao decide mais,
+e esta passa a ser a medida dela). Definicoes em `inspecao.monitoramento`.
 """
 
 from typing import Annotated
@@ -29,11 +31,17 @@ from inspecao.models import (
     ResultadoInferencia,
     RevisaoHumana,
 )
-from inspecao.monitoramento import auto_aprovacao, sinais
+from inspecao.monitoramento import auto_aprovacao, sinais, sugestao
 from inspecao.monitoramento import drift as drift_mod
 from inspecao.monitoramento import qualidade as qualidade_mod
 from inspecao.rotulagem.servico import eh_admin
-from inspecao.schemas import AutoAprovacaoOut, ConcordanciaAuditoriaOut, DriftOut, QualidadeOut
+from inspecao.schemas import (
+    AutoAprovacaoOut,
+    ConcordanciaAuditoriaOut,
+    ConcordanciaSugestaoOut,
+    DriftOut,
+    QualidadeOut,
+)
 
 router = APIRouter(prefix="/metricas", tags=["metricas"])
 DB = Annotated[Session, Depends(get_db)]
@@ -232,3 +240,10 @@ def concordancia_auditoria(db: DB, usuario: Supervisor) -> ConcordanciaAuditoria
     return ConcordanciaAuditoriaOut.model_validate(
         auditoria.concordancia(db, detalhe=eh_admin(usuario))
     )
+
+
+@router.get("/sugestao", response_model=ConcordanciaSugestaoOut)
+def concordancia_sugestao(db: DB, _: Supervisor) -> ConcordanciaSugestaoOut:
+    """Por fila sugerida: decisoes do analista, concordancia com o lado sugerido e acerto
+    do motivo sugerido (top-1 e top-2). Definicao em `monitoramento.sugestao`."""
+    return ConcordanciaSugestaoOut.model_validate(sugestao.concordancia_por_fila(db))

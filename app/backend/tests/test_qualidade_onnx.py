@@ -238,8 +238,12 @@ def test_recalcular_sem_politica_deixa_o_worker_decidir():
         payload_recalcular("politica@v9")
 
 
-def test_detector_sem_politica_registrada_e_erro():
+def test_detector_sem_politica_registrada_e_erro(monkeypatch):
     with pytest.raises(LookupError, match="sem politica registrada"):
+        politica_para("qualidade@v9")
+    # A v3 le os limiares do contrato: sem ele carregado no processo, recusa.
+    monkeypatch.setattr(politica_mod, "_VINCULADAS", {})
+    with pytest.raises(LookupError, match="nao foi carregado"):
         politica_para("qualidade@v2")
 
 
@@ -276,7 +280,7 @@ def test_cada_detector_tem_a_sua_politica():
     assert POLITICA_V1.chaves == CLASSES  # a do M5 nao mudou
 
 
-def test_triagem_com_detector_onnx_grava_e_decide_pela_v2(db_session, tmp_path, modelo_onnx):
+def test_triagem_com_detector_onnx_grava_e_sugere_pela_v2(db_session, tmp_path, modelo_onnx):
     staging = ls.criar_staging(tmp_path / "staging")  # fotos pretas: ilegivel ~ 1
     _, lote, storage = ls.ingerir_sintetico(db_session, staging, tmp_path / "storage")
     det = DetectorOnnx(modelo_onnx)
@@ -288,16 +292,22 @@ def test_triagem_com_detector_onnx_grava_e_decide_pela_v2(db_session, tmp_path, 
             assert processar_um(ctx, db_session, job), job.erro
 
     db_session.expire_all()
-    status = db_session.scalars(
-        select(Leitura.status_atual).where(
+    status = db_session.execute(
+        select(Leitura.status_atual, Leitura.fila_sugerida).where(
             Leitura.lote_id == lote.id, Leitura.linha_csv.in_(ls.LINHAS_COM_FOTO)
         )
     ).all()
-    assert set(status) == {StatusLeitura.REJEITADA_QUALIDADE.value}
+    # Solucao v2: a rejeicao da v2 so sugere; a leitura espera o analista.
+    assert set(status) == {(StatusLeitura.FILA_HUMANA.value, "sugere_reprovar")}
     leitura = db_session.scalar(
         select(Leitura).where(Leitura.lote_id == lote.id, Leitura.linha_csv == 2)
     )
-    assert leitura.historico[-1].detalhe == {"politica": "politica@v2", "decisao": "rejeitar"}
+    assert leitura.historico[-1].detalhe == {
+        "politica": "politica@v2",
+        "fila_sugerida": "sugere_reprovar",
+    }
+    assert leitura.p_reprovar > POLITICA_V2.limiar_rejeita
+    assert leitura.cena_prevista in CENAS and len(leitura.motivo_sugerido) == 2
     saida = db_session.scalar(
         select(ResultadoInferencia.saida).join(Foto).where(Foto.leitura_id == leitura.id)
     )

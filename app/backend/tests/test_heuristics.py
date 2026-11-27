@@ -208,7 +208,7 @@ def test_politica_v0_manda_tudo_para_humano():
 def test_registro_de_politicas():
     assert POLITICA_ATUAL is POLITICA_V1
     assert obter("politica@v0") is POLITICA_V0
-    assert set(POLITICAS) == {"politica@v0", "politica@v1", "politica@v2"}
+    assert set(POLITICAS) == {"politica@v0", "politica@v1", "politica@v2", "politica@v3"}
     assert not POLITICA_V1.aceita("nulo@v0")
     with pytest.raises(LookupError):
         obter("politica@v9")

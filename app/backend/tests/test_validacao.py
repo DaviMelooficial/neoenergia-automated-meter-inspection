@@ -129,8 +129,10 @@ def test_status_por_linha(ingerido, db_session):
     _, lote = ingerido
     for linha in ls.LINHAS_COM_FOTO:
         assert leitura_da_linha(db_session, lote.id, linha).status_atual == "recebida", linha
+    # Solucao v2: sem foto nao e estado final automatico, vai para a fila humana.
     for linha in ls.LINHAS_SEM_FOTO:
-        assert leitura_da_linha(db_session, lote.id, linha).status_atual == "sem_foto", linha
+        leitura = leitura_da_linha(db_session, lote.id, linha)
+        assert (leitura.status_atual, leitura.fila_sugerida) == ("fila_humana", "sem_foto"), linha
 
 
 def test_historico_tem_nascimento_e_transicao(ingerido, db_session):
@@ -141,9 +143,9 @@ def test_historico_tem_nascimento_e_transicao(ingerido, db_session):
         .where(HistoricoStatus.leitura_id == sem_foto.id)
         .order_by(HistoricoStatus.id)
     ).all()
-    assert [h.status for h in hist] == ["recebida", "sem_foto"]
+    assert [h.status for h in hist] == ["recebida", "fila_humana"]
     assert {h.ator for h in hist} == {Ator.INGESTAO.value}
-    assert hist[1].detalhe == {"origem": "consistencia_ingestao"}
+    assert hist[1].detalhe == {"origem": "consistencia_ingestao", "fila_sugerida": "sem_foto"}
 
     normal = leitura_da_linha(db_session, lote.id, 2)
     assert [h.status for h in normal.historico] == ["recebida"]
@@ -177,9 +179,12 @@ def test_transicionar_grava_historico_e_recusa_aresta_invalida(ingerido, db_sess
         transicionar(db_session, leitura, StatusLeitura.APROVADA_HUMANO, ator="usuario:1")
     assert leitura.status_atual == StatusLeitura.TRIAGEM_QUALIDADE.value
 
-    final = leitura_da_linha(db_session, lote.id, 3)  # ja esta em sem_foto
+    sem_foto = leitura_da_linha(db_session, lote.id, 3)  # na fila humana, sem foto
     with pytest.raises(TransicaoInvalida):
-        transicionar(db_session, final, StatusLeitura.TRIAGEM_QUALIDADE, ator="heuristica")
+        transicionar(db_session, sem_foto, StatusLeitura.SEM_FOTO, ator="ingestao")
+    transicionar(db_session, sem_foto, StatusLeitura.REPROVADA_HUMANO, ator="usuario:1")
+    with pytest.raises(TransicaoInvalida):  # decisao humana e final
+        transicionar(db_session, sem_foto, StatusLeitura.TRIAGEM_QUALIDADE, ator="heuristica")
 
 
 def test_transicionar_em_lote_exige_que_todas_estejam_na_origem(ingerido, db_session):
@@ -202,9 +207,9 @@ def test_transicionar_em_lote_exige_que_todas_estejam_na_origem(ingerido, db_ses
     assert recebida.status_atual == StatusLeitura.RECEBIDA.value
     assert [h.status for h in recebida.historico] == ["recebida"]
 
-    assert transicionar_em_lote(db_session, [], StatusLeitura.RECEBIDA, "sem_foto", "x") == 0
+    assert transicionar_em_lote(db_session, [], StatusLeitura.RECEBIDA, "fila_humana", "x") == 0
     with pytest.raises(TransicaoInvalida):
-        transicionar_em_lote(db_session, [], StatusLeitura.SEM_FOTO, "recebida", "x")
+        transicionar_em_lote(db_session, [], StatusLeitura.RECEBIDA, "sem_foto", "x")
 
 
 def test_transicionar_em_lote_grava_confianca(ingerido, db_session):

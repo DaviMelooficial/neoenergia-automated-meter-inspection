@@ -11,29 +11,21 @@ from collections.abc import Iterable, Sequence
 from sqlalchemy import func, or_, update
 from sqlalchemy.orm import Session
 
-from inspecao.enums import StatusLeitura
+from inspecao.enums import FilaSugerida, StatusLeitura
 from inspecao.models import AuditoriaAmostral, HistoricoStatus, Leitura
 
 ESTADO_INICIAL = StatusLeitura.RECEBIDA
 
+# Solucao v2 (decisao do cliente): nada e aprovado nem reprovado sem clique humano. A
+# maquina so sugere a fila (`leituras.fila_sugerida`); toda leitura, com ou sem foto,
+# termina na fila humana, e os unicos estados finais alcancaveis sao os do analista.
 TRANSICOES: dict[StatusLeitura, frozenset[StatusLeitura]] = {
-    StatusLeitura.RECEBIDA: frozenset({StatusLeitura.TRIAGEM_QUALIDADE, StatusLeitura.SEM_FOTO}),
-    StatusLeitura.TRIAGEM_QUALIDADE: frozenset(
-        {
-            StatusLeitura.REJEITADA_QUALIDADE,
-            StatusLeitura.VALIDACAO_LEITURA,
-            StatusLeitura.FILA_HUMANA,
-        }
-    ),
-    StatusLeitura.VALIDACAO_LEITURA: frozenset(
-        {
-            StatusLeitura.AUTO_APROVADA,
-            StatusLeitura.AUTO_REJEITADA,
-            StatusLeitura.FILA_HUMANA,
-        }
-    ),
-    # -> TRIAGEM_QUALIDADE: re-decisao automatica (recalcular_decisao, troca de
-    # detector). So a partir dos estados em ESTADOS_REDECIDIVEIS.
+    # -> FILA_HUMANA: leitura sem foto, com fila_sugerida `sem_foto` (ingestao).
+    StatusLeitura.RECEBIDA: frozenset({StatusLeitura.TRIAGEM_QUALIDADE, StatusLeitura.FILA_HUMANA}),
+    StatusLeitura.TRIAGEM_QUALIDADE: frozenset({StatusLeitura.FILA_HUMANA}),
+    # So para jobs de validacao enfileirados antes da solucao v2.
+    StatusLeitura.VALIDACAO_LEITURA: frozenset({StatusLeitura.FILA_HUMANA}),
+    # -> TRIAGEM_QUALIDADE: recalculo da sugestao (recalcular_decisao, troca de detector).
     StatusLeitura.FILA_HUMANA: frozenset(
         {
             StatusLeitura.APROVADA_HUMANO,
@@ -41,12 +33,13 @@ TRANSICOES: dict[StatusLeitura, frozenset[StatusLeitura]] = {
             StatusLeitura.TRIAGEM_QUALIDADE,
         }
     ),
-    StatusLeitura.REJEITADA_QUALIDADE: frozenset({StatusLeitura.TRIAGEM_QUALIDADE}),
-    # Estados finais: nenhuma saida.
-    StatusLeitura.AUTO_APROVADA: frozenset(),
-    StatusLeitura.AUTO_REJEITADA: frozenset(),
     StatusLeitura.APROVADA_HUMANO: frozenset(),
     StatusLeitura.REPROVADA_HUMANO: frozenset(),
+    # Estados de decisao automatica, anteriores a solucao v2: nenhuma aresta chega neles
+    # nem sai deles (a migracao f3b9d1c7e520 devolveu as leituras deles para a fila).
+    StatusLeitura.REJEITADA_QUALIDADE: frozenset(),
+    StatusLeitura.AUTO_APROVADA: frozenset(),
+    StatusLeitura.AUTO_REJEITADA: frozenset(),
     StatusLeitura.SEM_FOTO: frozenset(),
 }
 
@@ -54,17 +47,14 @@ ESTADOS_FINAIS: frozenset[StatusLeitura] = frozenset(
     estado for estado, saidas in TRANSICOES.items() if not saidas
 )
 
-# Estados em que a ultima palavra foi da maquina e nenhum humano decidiu ainda:
-# mudar a politica ou o detector pode reabrir a leitura (volta para triagem e
-# sai de novo pela politica). Decisao humana nunca e reaberta.
-ESTADOS_REDECIDIVEIS: frozenset[StatusLeitura] = frozenset(
-    {StatusLeitura.FILA_HUMANA, StatusLeitura.REJEITADA_QUALIDADE}
-)
+# Estados em que a ultima palavra foi da maquina e nenhum humano decidiu ainda: mudar a
+# politica ou o detector recalcula a sugestao (volta para triagem e sai de novo para a
+# fila humana). Decisao humana nunca e reaberta.
+ESTADOS_REDECIDIVEIS: frozenset[StatusLeitura] = frozenset({StatusLeitura.FILA_HUMANA})
 
-
-# Decisoes da maquina que a auditoria amostral confere (M8): `transicionar` sorteia a
-# auditoria delas na mesma transacao. `transicionar_em_lote` (ingestao) recusa esses
-# destinos, para nenhuma decisao automatica escapar do sorteio.
+# Decisoes automaticas, so de antes da solucao v2. Nenhuma aresta de TRANSICOES chega
+# nelas (tests/test_estados.py); a auditoria amostral (M8) continua lendo as antigas. Se
+# uma voltasse a existir, `transicionar` a sortearia e `transicionar_em_lote` a recusaria.
 DECISOES_AUTOMATICAS_AUDITADAS: frozenset[str] = frozenset(
     {
         StatusLeitura.REJEITADA_QUALIDADE.value,
@@ -152,8 +142,11 @@ def transicionar_em_lote(
     ator: str,
     confianca: float | None = None,
     detalhe: dict | None = None,
+    fila_sugerida: FilaSugerida | None = None,
 ) -> int:
     """Move varias leituras pela MESMA aresta, em duas instrucoes SQL.
+
+    `fila_sugerida`, se dada, e gravada no mesmo UPDATE (ex.: `sem_foto` na ingestao).
 
     Usado pela ingestao (milhares de leituras por lote). O UPDATE exige que a
     leitura esteja em `de`: se alguma nao estiver, a funcao desfaz o UPDATE
@@ -177,7 +170,10 @@ def transicionar_em_lote(
             sessao.execute(
                 update(Leitura)
                 .where(Leitura.id.in_(ids), Leitura.status_atual == origem.value)
-                .values(status_atual=destino.value)
+                .values(
+                    status_atual=destino.value,
+                    **({"fila_sugerida": fila_sugerida.value} if fila_sugerida else {}),
+                )
                 .returning(Leitura.id)
             )
             .scalars()

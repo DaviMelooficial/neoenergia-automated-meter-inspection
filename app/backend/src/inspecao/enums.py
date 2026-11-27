@@ -97,6 +97,44 @@ class MotivoReprovacao(StrEnum):
     OUTRO = "outro"
 
 
+class FilaSugerida(StrEnum):
+    """Fila que a maquina SUGERE para uma leitura na fila humana (solucao v2). Nada e
+    aprovado ou reprovado sem clique do analista: a fila so ordena o trabalho."""
+
+    SUGERE_REPROVAR = "sugere_reprovar"  # p_reprovar >= limiar_rejeita
+    ATENCAO = "atencao"  # limiar_atencao <= p_reprovar < limiar_rejeita
+    CONFIRMAR_LEITURA = "confirmar_leitura"  # p_reprovar < limiar_atencao
+    SEM_FOTO = "sem_foto"  # leitura sem foto (consistencia da ingestao)
+
+
+class MotivoAnalista(StrEnum):
+    """Vocabulario do esquema v2.2 (motivo unico), o que o analista ve e escolhe. Gravado
+    como `MotivoReprovacao` (o enum antigo, que as CHECKs, os rotulos de producao e a
+    auditoria ja usam): ver `MOTIVO_ANALISTA_PARA_REPROVACAO` e `schemas._MotivoIn`."""
+
+    REFLEXO = "reflexo"
+    FOCO = "foco"
+    OBSTRUCAO = "obstrucao"
+    DISTANCIA = "distancia"
+    DISPLAY_APAGADO = "display_apagado"
+    OUTRO = "outro"
+
+
+# v2.2 -> enum gravado. Bijecao: os dados antigos continuam validos e cada motivo gravado
+# volta para um unico motivo v2.2 (`MOTIVO_REPROVACAO_PARA_ANALISTA`).
+MOTIVO_ANALISTA_PARA_REPROVACAO: dict[MotivoAnalista, MotivoReprovacao] = {
+    MotivoAnalista.REFLEXO: MotivoReprovacao.GLARE,
+    MotivoAnalista.FOCO: MotivoReprovacao.FORA_DE_FOCO,
+    MotivoAnalista.OBSTRUCAO: MotivoReprovacao.TAMPA_SUJA,
+    MotivoAnalista.DISTANCIA: MotivoReprovacao.ENQUADRAMENTO_INCORRETO,
+    MotivoAnalista.DISPLAY_APAGADO: MotivoReprovacao.DISPLAY_APAGADO,
+    MotivoAnalista.OUTRO: MotivoReprovacao.OUTRO,
+}
+MOTIVO_REPROVACAO_PARA_ANALISTA: dict[MotivoReprovacao, MotivoAnalista] = {
+    v: k for k, v in MOTIVO_ANALISTA_PARA_REPROVACAO.items()
+}
+
+
 # ---------------------------------------------------------------------------
 # Rotulagem (marco M6), esquema v2 de lab-02/rotulos/esquema.md
 # ---------------------------------------------------------------------------

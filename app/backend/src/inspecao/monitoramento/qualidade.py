@@ -14,7 +14,9 @@ Buckets de decisao, sobre o status atual de cada leitura com foto:
 Decisao de conta de teste (`inspecao.contas_teste`) nao e decisao de auditor: fica num
 bucket proprio, fora de aprovada/reprovada (no banco local, as 55 revisoes de E2E e demo).
 
-Taxa = bucket / leituras com foto (status diferente de `sem_foto`). A baseline e o
+Leitura sem foto conta como `sem_foto` (fora dos buckets) pelo status antigo ou, desde a
+solucao v2, pela fila sugerida `sem_foto` (ela fica na fila humana ate o clique do
+analista). Taxa = bucket / leituras com foto. A baseline e o
 agregado dos lotes do banco: no banco real, exatamente os 4 lotes ingeridos, a
 medida que o AS-IS nao tinha (plano 02).
 
@@ -30,7 +32,7 @@ from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from inspecao.contas_teste import decidida_por_teste
-from inspecao.enums import StatusLeitura
+from inspecao.enums import FilaSugerida, StatusLeitura
 from inspecao.inference.politica import Politica
 from inspecao.models import HistoricoStatus, Leitura, Lote
 from inspecao.monitoramento import sinais
@@ -61,12 +63,24 @@ LOTES_DE_TESTE: dict[str, tuple[str, ...]] = {
 }
 
 
-def _status():
-    """Status da leitura, com a decisao de conta de teste separada."""
-    humano = Leitura.status_atual.in_([S.APROVADA_HUMANO.value, S.REPROVADA_HUMANO.value])
-    return case((humano & decidida_por_teste(Leitura.id), TESTE), else_=Leitura.status_atual).label(
-        "status"
+SEM_FOTO = FilaSugerida.SEM_FOTO.value
+
+
+def _sem_foto():
+    # IS NOT DISTINCT FROM: fila nula tem que dar falso, e nao NULL (o `~` do WHERE).
+    return (Leitura.status_atual == S.SEM_FOTO.value) | Leitura.fila_sugerida.is_not_distinct_from(
+        SEM_FOTO
     )
+
+
+def _status():
+    """Status da leitura, com a decisao de conta de teste e a leitura sem foto separadas."""
+    humano = Leitura.status_atual.in_([S.APROVADA_HUMANO.value, S.REPROVADA_HUMANO.value])
+    return case(
+        (_sem_foto(), S.SEM_FOTO.value),
+        (humano & decidida_por_teste(Leitura.id), TESTE),
+        else_=Leitura.status_atual,
+    ).label("status")
 
 
 SAIDAS_DA_TRIAGEM = (S.REJEITADA_QUALIDADE, S.VALIDACAO_LEITURA, S.FILA_HUMANA)
@@ -129,7 +143,7 @@ def por_detector(db: Session) -> list[dict[str, Any]]:
         select(ultima.c.ator, ultima.c.politica, st, func.count())
         .select_from(Leitura)
         .outerjoin(ultima, ultima.c.leitura_id == Leitura.id)
-        .where(Leitura.status_atual != S.SEM_FOTO.value)
+        .where(~_sem_foto())
         .group_by(ultima.c.ator, ultima.c.politica, st)
     ).all()
     grupos: dict[tuple[str, str], dict[str, int]] = {}

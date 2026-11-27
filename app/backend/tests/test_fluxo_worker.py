@@ -46,10 +46,18 @@ def test_fluxo_completo_com_detector_nulo(db_session, staging, tmp_path):
             .group_by(Leitura.status_atual)
         ).all()
     )
+    # Solucao v2: com e sem foto, tudo na fila humana; muda so a fila sugerida.
     assert por_status == {
-        StatusLeitura.FILA_HUMANA.value: len(ls.LINHAS_COM_FOTO),
-        StatusLeitura.SEM_FOTO.value: len(ls.LINHAS_SEM_FOTO),
+        StatusLeitura.FILA_HUMANA.value: len(ls.LINHAS_COM_FOTO) + len(ls.LINHAS_SEM_FOTO),
     }
+    por_fila = dict(
+        db_session.execute(
+            select(Leitura.fila_sugerida, func.count())
+            .where(Leitura.lote_id == lote.id)
+            .group_by(Leitura.fila_sugerida)
+        ).all()
+    )
+    assert por_fila == {"atencao": len(ls.LINHAS_COM_FOTO), "sem_foto": len(ls.LINHAS_SEM_FOTO)}
 
     # Historico completo de uma leitura com foto: recebida -> triagem -> fila
     leitura = db_session.scalar(
@@ -57,7 +65,7 @@ def test_fluxo_completo_com_detector_nulo(db_session, staging, tmp_path):
     )
     assert [h.status for h in leitura.historico] == ["recebida", "triagem_qualidade", "fila_humana"]
     assert leitura.historico[1].ator == "modelo:nulo@v0"
-    assert leitura.historico[2].detalhe == {"politica": "politica@v0", "decisao": "humano"}
+    assert leitura.historico[2].detalhe == {"politica": "politica@v0", "fila_sugerida": "atencao"}
     assert leitura.historico[2].confianca is None
 
     # Uma inferencia por foto principal, com saida vazia do detector nulo.
@@ -117,4 +125,4 @@ def test_reprocessar_lote_enfileira_recebidas_de_lote_sem_fila(db_session, stagi
         select(func.count())
         .select_from(Leitura)
         .where(Leitura.lote_id == lote.id, Leitura.status_atual == StatusLeitura.FILA_HUMANA)
-    ) == len(ls.LINHAS_COM_FOTO)
+    ) == len(ls.LINHAS_COM_FOTO) + len(ls.LINHAS_SEM_FOTO)  # as sem foto ja estavam na fila

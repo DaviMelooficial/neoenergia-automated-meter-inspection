@@ -7,6 +7,7 @@ import pytest
 
 from inspecao.enums import StatusLeitura
 from inspecao.estados import (
+    DECISOES_AUTOMATICAS_AUDITADAS,
     ESTADO_INICIAL,
     ESTADOS_FINAIS,
     ESTADOS_REDECIDIVEIS,
@@ -27,23 +28,51 @@ def test_estado_inicial_e_recebida_e_nao_e_final():
     assert ESTADO_INICIAL not in ESTADOS_FINAIS
 
 
-def test_estados_finais_sao_exatamente_os_cinco_terminais():
-    # rejeitada_qualidade deixou de ser final no M5: recalcular_decisao pode reabri-la.
-    assert ESTADOS_FINAIS == {
-        StatusLeitura.AUTO_APROVADA,
-        StatusLeitura.AUTO_REJEITADA,
-        StatusLeitura.APROVADA_HUMANO,
-        StatusLeitura.REPROVADA_HUMANO,
-        StatusLeitura.SEM_FOTO,
-    }
+# Estados de decisao automatica, de antes da solucao v2: ficam no enum pelos dados antigos.
+LEGADOS = {
+    StatusLeitura.REJEITADA_QUALIDADE,
+    StatusLeitura.AUTO_APROVADA,
+    StatusLeitura.AUTO_REJEITADA,
+    StatusLeitura.SEM_FOTO,
+}
+DECISOES_HUMANAS = {StatusLeitura.APROVADA_HUMANO, StatusLeitura.REPROVADA_HUMANO}
+
+
+def test_estados_finais_sao_as_decisoes_humanas_e_os_legados():
+    assert ESTADOS_FINAIS == DECISOES_HUMANAS | LEGADOS
+
+
+def _alcancaveis() -> set[StatusLeitura]:
+    vistos, pilha = {ESTADO_INICIAL}, [ESTADO_INICIAL]
+    while pilha:
+        for destino in TRANSICOES[pilha.pop()]:
+            if destino not in vistos:
+                vistos.add(destino)
+                pilha.append(destino)
+    return vistos
+
+
+def test_nenhuma_transicao_automatica_terminal():
+    """Solucao v2: nada e aprovado nem reprovado sem clique humano. Nenhuma aresta chega
+    num estado de decisao automatica, e as decisoes humanas so saem da fila humana."""
+    destinos = {d for saidas in TRANSICOES.values() for d in saidas}
+    assert not destinos & LEGADOS
+    assert not _alcancaveis() & LEGADOS
+    for de, saidas in TRANSICOES.items():
+        if saidas & DECISOES_HUMANAS:
+            assert de is StatusLeitura.FILA_HUMANA
+    # Todo caminho a partir da recepcao termina numa decisao humana.
+    finais_alcancaveis = {e for e in _alcancaveis() if not TRANSICOES[e]}
+    assert finais_alcancaveis == DECISOES_HUMANAS
+    assert not DECISOES_AUTOMATICAS_AUDITADAS & {d.value for d in destinos}
 
 
 @pytest.mark.parametrize(
     ("de", "para"),
     [
-        (StatusLeitura.RECEBIDA, StatusLeitura.SEM_FOTO),
+        (StatusLeitura.RECEBIDA, StatusLeitura.FILA_HUMANA),  # sem foto
         (StatusLeitura.RECEBIDA, StatusLeitura.TRIAGEM_QUALIDADE),
-        (StatusLeitura.TRIAGEM_QUALIDADE, StatusLeitura.VALIDACAO_LEITURA),
+        (StatusLeitura.TRIAGEM_QUALIDADE, StatusLeitura.FILA_HUMANA),
         (StatusLeitura.VALIDACAO_LEITURA, StatusLeitura.FILA_HUMANA),
         (StatusLeitura.FILA_HUMANA, StatusLeitura.APROVADA_HUMANO),
     ],
@@ -53,8 +82,8 @@ def test_transicoes_permitidas(de, para):
 
 
 def test_so_decisao_da_maquina_volta_para_triagem():
-    """Reabrir para re-decisao vale para fila_humana e rejeitada_qualidade; decisao
-    humana e estados finais nunca voltam."""
+    """Recalcular a sugestao reabre so a fila humana; decisao humana e estados finais
+    nunca voltam."""
     voltam = {de for de, saidas in TRANSICOES.items() if StatusLeitura.TRIAGEM_QUALIDADE in saidas}
     assert voltam == {StatusLeitura.RECEBIDA} | ESTADOS_REDECIDIVEIS
     assert not ESTADOS_REDECIDIVEIS & ESTADOS_FINAIS
@@ -70,6 +99,12 @@ def test_so_decisao_da_maquina_volta_para_triagem():
         (StatusLeitura.FILA_HUMANA, StatusLeitura.AUTO_APROVADA),  # humano nao auto-decide
         (StatusLeitura.FILA_HUMANA, StatusLeitura.REJEITADA_QUALIDADE),  # so via triagem
         (StatusLeitura.APROVADA_HUMANO, StatusLeitura.TRIAGEM_QUALIDADE),  # humano nao reabre
+        (StatusLeitura.RECEBIDA, StatusLeitura.SEM_FOTO),  # sem foto vai para a fila
+        (StatusLeitura.TRIAGEM_QUALIDADE, StatusLeitura.REJEITADA_QUALIDADE),  # nao auto-rejeita
+        (StatusLeitura.TRIAGEM_QUALIDADE, StatusLeitura.VALIDACAO_LEITURA),
+        (StatusLeitura.VALIDACAO_LEITURA, StatusLeitura.AUTO_APROVADA),
+        (StatusLeitura.VALIDACAO_LEITURA, StatusLeitura.AUTO_REJEITADA),
+        (StatusLeitura.REJEITADA_QUALIDADE, StatusLeitura.TRIAGEM_QUALIDADE),
     ],
 )
 def test_transicoes_proibidas(de, para):
@@ -78,7 +113,7 @@ def test_transicoes_proibidas(de, para):
 
 
 def test_aceita_status_como_string():
-    validar_transicao("recebida", "sem_foto")
+    validar_transicao("recebida", "fila_humana")
     with pytest.raises(ValueError):
         validar_transicao("recebida", "inexistente")
 

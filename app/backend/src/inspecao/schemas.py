@@ -6,7 +6,18 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 
-from inspecao.enums import Cena, DecisaoHumana, Defeito, MotivoReprovacao, Papel, RodadaRotulagem
+from inspecao.enums import (
+    MOTIVO_ANALISTA_PARA_REPROVACAO,
+    MOTIVO_REPROVACAO_PARA_ANALISTA,
+    Cena,
+    DecisaoHumana,
+    Defeito,
+    FilaSugerida,
+    MotivoAnalista,
+    MotivoReprovacao,
+    Papel,
+    RodadaRotulagem,
+)
 
 
 class _ORM(BaseModel):
@@ -124,6 +135,26 @@ class RevisaoOut(_ORM):
     motivo: MotivoReprovacao | None
     observacao: str | None
     criado_em: datetime
+    # Solucao v2. Opcionais no esquema para o front atual (que monta RevisaoOut nos testes)
+    # continuar compilando; a API sempre preenche.
+    em_lote: bool | None = None
+    fila_sugerida: FilaSugerida | None = None
+    motivo_analista: MotivoAnalista | None = Field(
+        default=None, description="o motivo gravado no vocabulario v2.2"
+    )
+
+    @model_validator(mode="after")
+    def _motivo_v22(self) -> "RevisaoOut":
+        if self.motivo is not None:
+            self.motivo_analista = MOTIVO_REPROVACAO_PARA_ANALISTA[self.motivo]
+        return self
+
+
+class MotivoSugeridoOut(BaseModel):
+    """Um dos 2 motivos (v2.2) mais provaveis segundo a maquina, com a probabilidade."""
+
+    motivo: MotivoAnalista
+    p: float
 
 
 class LeituraResumoOut(BaseModel):
@@ -138,6 +169,11 @@ class LeituraResumoOut(BaseModel):
     reservado_por: int | None
     reservado_ate: datetime | None
     criado_em: datetime
+    # Sugestao da maquina (solucao v2). So sugere: quem decide e o analista.
+    fila_sugerida: FilaSugerida | None = None
+    p_reprovar: float | None = None
+    motivo_sugerido: list[MotivoSugeridoOut] | None = None
+    cena_prevista: str | None = None
 
 
 class LeituraOut(LeituraResumoOut):
@@ -156,10 +192,74 @@ class Pagina[T](BaseModel):
     por_pagina: int
 
 
-class DecisaoIn(BaseModel):
-    decisao: DecisaoHumana
+class _MotivoIn(BaseModel):
+    """Motivo de reprovacao na entrada: `motivo` no enum gravado (o que o front atual envia)
+    ou `motivo_analista` no vocabulario v2.2 (`reflexo`, `foco`, `obstrucao`, `distancia`,
+    `display_apagado`, `outro`). O v2.2 e traduzido para `motivo` aqui
+    (`enums.MOTIVO_ANALISTA_PARA_REPROVACAO`): depois da validacao, `motivo` vale sempre."""
+
     motivo: MotivoReprovacao | None = None
+    motivo_analista: MotivoAnalista | None = None
+
+    @model_validator(mode="after")
+    def _traduzir_motivo(self):
+        if self.motivo_analista is None:
+            return self
+        traduzido = MOTIVO_ANALISTA_PARA_REPROVACAO[self.motivo_analista]
+        if self.motivo is not None and self.motivo is not traduzido:
+            raise ValueError("motivo e motivo_analista divergentes")
+        self.motivo = traduzido
+        return self
+
+
+class DecisaoIn(_MotivoIn):
+    decisao: DecisaoHumana
     observacao: str | None = Field(default=None, max_length=2000)
+
+
+LIMITE_DECISAO_LOTE = 200
+
+
+class DecisaoLoteIn(_MotivoIn):
+    """A mesma decisao para varias leituras da fila humana, num clique do analista."""
+
+    ids: list[int] = Field(min_length=1, max_length=LIMITE_DECISAO_LOTE)
+    decisao: DecisaoHumana
+    observacao: str | None = Field(default=None, max_length=2000)
+
+    @model_validator(mode="after")
+    def _ids_unicos(self) -> "DecisaoLoteIn":
+        if len(set(self.ids)) != len(self.ids):
+            raise ValueError("ids repetidos no lote")
+        return self
+
+
+class DecisaoLoteItemOut(BaseModel):
+    id: int
+    ok: bool
+    revisao_id: int | None = None
+    erro: str | None = None
+
+
+class DecisaoLoteOut(BaseModel):
+    decisao: DecisaoHumana
+    aceitas: int
+    recusadas: int
+    itens: list[DecisaoLoteItemOut]
+
+
+class ResumoFilaOut(BaseModel):
+    """`fila` nula: leitura na fila humana sem sugestao (so dado anterior a solucao v2)."""
+
+    fila: FilaSugerida | None
+    total: int
+    livres: int = Field(description="sem reserva ativa de outro analista")
+
+
+class ResumoFilaHumanaOut(BaseModel):
+    total: int
+    livres: int
+    filas: list[ResumoFilaOut]
 
 
 class ResolverQuarentenaIn(BaseModel):
@@ -595,3 +695,30 @@ class ConcordanciaAuditoriaOut(BaseModel):
     )
     por_lote: list[ConcordanciaLoteOut]
     serie: list[ConcordanciaDiaOut]
+
+
+# ------------------------------------------------- sugestao x decisao (solucao v2)
+
+
+class ConcordanciaFilaOut(BaseModel):
+    """Decisoes de analista (contas reais) numa fila sugerida.
+
+    `concordancia`: em `sugere_reprovar`, a fracao reprovada; em `confirmar_leitura`, a
+    aprovada; nas outras (sem lado sugerido), nula. `motivo_top1`/`motivo_top2`: entre as
+    reprovadas com motivo sugerido, a fracao em que o motivo do analista (v2.2) e o 1o, ou
+    esta entre os 2 primeiros, da maquina."""
+
+    fila: FilaSugerida | None
+    decididas: int
+    aprovadas: int
+    reprovadas: int
+    em_lote: int
+    concordancia: float | None
+    reprovadas_com_motivo_sugerido: int
+    motivo_top1: float | None
+    motivo_top2: float | None
+
+
+class ConcordanciaSugestaoOut(BaseModel):
+    decididas: int
+    filas: list[ConcordanciaFilaOut]

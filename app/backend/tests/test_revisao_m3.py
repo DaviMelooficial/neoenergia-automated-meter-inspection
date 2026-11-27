@@ -11,7 +11,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import sessionmaker
 
 from inspecao.config import get_settings
-from inspecao.enums import Papel, StatusJob, StatusLeitura, TipoJob
+from inspecao.enums import Papel, StatusJob, TipoJob
 from inspecao.inference.detector import DetectorNulo
 from inspecao.jobs import fila
 from inspecao.jobs.handlers import Contexto, ingerir_lote
@@ -344,7 +344,7 @@ def test_handler_ingerir_lote(db_session, staging, tmp_path, monkeypatch):
         db_session.scalar(
             select(func.count())
             .select_from(Leitura)
-            .where(Leitura.lote_id == lote.id, Leitura.status_atual == StatusLeitura.SEM_FOTO)
+            .where(Leitura.lote_id == lote.id, Leitura.fila_sugerida == "sem_foto")
         )
         == 5
     )

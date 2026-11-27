@@ -162,74 +162,20 @@ def test_integrity_error_do_sorteio_desfaz_a_decisao(
     assert not db_session.scalars(select(Rotulo).where(Rotulo.rodada == "producao")).all()
 
 
-def _reabrir_e_mandar_para_fila(db_session, lei):
-    from inspecao.estados import transicionar
-
-    transicionar(db_session, lei, S.TRIAGEM_QUALIDADE, ator="modelo:heuristica@v1")
-    transicionar(db_session, lei, S.FILA_HUMANA, ator="modelo:heuristica@v1")
-    db_session.commit()
-
-
-def test_auto_rejeitada_reaberta_e_decidida_na_fila(client, db_session, reais, lote_aud, sempre):
-    """Bloqueante do gate 3: auto-rejeitada sorteada que a maquina reabre e manda para a
-    fila. A pendente da decisao antiga e invalidada; a decisao do auditor grava (201) e
-    ganha auditoria propria, sem colidir com a da leitura."""
-    lei, _ = fx.leitura(db_session, lote_aud, S.REJEITADA_QUALIDADE, fx.scores(0.95))
-    assert auditoria.sortear_automaticas(db_session)["auto_rejeitada"] == 1
-    db_session.commit()
-    _reabrir_e_mandar_para_fila(db_session, lei)
-    antiga = db_session.scalar(
-        select(AuditoriaAmostral).where(AuditoriaAmostral.origem == "auto_rejeitada")
-    )
-    assert antiga.invalidada_em is not None and antiga.decisao is None
-    cab = login(client, reais["auditor"])
-    r = client.post(f"/fila-humana/{lei.id}/decisao", json={"decisao": "aprovada"}, headers=cab)
-    assert r.status_code == 201, r.text
-    origens = sorted(
-        a.origem
-        for a in db_session.scalars(
-            select(AuditoriaAmostral).where(AuditoriaAmostral.leitura_id == lei.id)
-        )
-    )
-    assert origens == ["auto_rejeitada", "fila"]
-    # a invalidada nao e entregue nem conta como pendente
-    item = client.post("/auditoria/proxima", headers=login(client, reais["auditor2"])).json()
-    nova = db_session.scalar(select(AuditoriaAmostral).where(AuditoriaAmostral.origem == "fila"))
-    assert item["auditoria"] == str(nova.codigo) and item["ha_mais"] is False
-    admin = client.get("/metricas/auditoria", headers=login(client, reais["admin"])).json()
-    assert (admin["pendentes"], admin["invalidadas"]) == (1, 1)
-
-
-def test_auditoria_decidida_sobrevive_a_reabertura(client, db_session, reais, lote_aud, sempre):
-    """A auditoria ja decidida mede a decisao antiga e continua contando."""
-    lei, _ = fx.leitura(db_session, lote_aud, S.REJEITADA_QUALIDADE, fx.scores(0.95))
-    auditoria.sortear_automaticas(db_session)
-    db_session.commit()
-    aud = db_session.scalar(select(AuditoriaAmostral))
-    cab = login(client, reais["auditor2"])
-    assert client.post("/auditoria/proxima", headers=cab).status_code == 200
-    r = client.post(f"/auditoria/{aud.codigo}/decisao", json={"decisao": "aprovada"}, headers=cab)
-    assert r.status_code == 201
-    _reabrir_e_mandar_para_fila(db_session, lei)
-    db_session.expire_all()
-    aud = db_session.get(AuditoriaAmostral, aud.id)
-    assert aud.invalidada_em is None and aud.decisao == "aprovada"
-    admin = client.get("/metricas/auditoria", headers=login(client, reais["admin"])).json()
-    assert admin["auto_rejeitadas"]["n"] == 1 and admin["auto_rejeitadas"]["erros"] == 1
-
-
-def test_triagem_sorteia_a_auto_rejeicao_na_mesma_transacao(db_session, lote_aud):
-    """Sem `make auditoria-sortear`: a saida da triagem para rejeitada_qualidade ja cria a
-    auditoria (taxa padrao de auto-rejeicao = 100%), apontando a linha do historico."""
+def test_triagem_nao_decide_nem_sorteia_auditoria_automatica(db_session, lote_aud, sempre):
+    """Solucao v2: o score que a v1 rejeitava so sugere `sugere_reprovar`; a leitura vai
+    para a fila humana, sem auditoria automatica nem ativacao de politica."""
     from inspecao.inference.politica import POLITICA_V1
-    from inspecao.jobs.handlers import _sair_da_triagem
+    from inspecao.jobs.handlers import _sair_da_triagem, _sugerir
+    from inspecao.models import AtivacaoPolitica
 
+    db_session.execute(text("DELETE FROM ativacoes_politica"))
     lei, _ = fx.leitura(db_session, lote_aud, S.TRIAGEM_QUALIDADE, fx.scores(0.95))
-    decisao, p, detalhe = POLITICA_V1.decidir(fx.scores(0.95)) + ({"politica": "politica@v1"},)
-    _sair_da_triagem(db_session, lei, decisao, "modelo:heuristica@v1", p, detalhe)
-    aud = db_session.scalar(select(AuditoriaAmostral).where(AuditoriaAmostral.leitura_id == lei.id))
-    assert aud.origem == "auto_rejeitada" and aud.historico_id is not None
-    assert db_session.get(HistoricoStatus, aud.historico_id).status == S.REJEITADA_QUALIDADE.value
+    sugestao, detalhe = _sugerir(POLITICA_V1, "heuristica@v1", fx.scores(0.95))
+    _sair_da_triagem(db_session, lei, sugestao, "modelo:heuristica@v1", detalhe)
+    assert (lei.status_atual, lei.fila_sugerida) == (S.FILA_HUMANA.value, "sugere_reprovar")
+    assert not db_session.scalars(select(AuditoriaAmostral)).all()
+    assert not db_session.scalars(select(AtivacaoPolitica)).all()
 
 
 def test_taxa_de_auto_rejeicao_e_separada_da_fila():
@@ -849,8 +795,6 @@ def test_falso_positivo_uma_leitura_por_estrato(db_session, client, reais, lote_
     Mesma leitura auto-rejeitada e auditada duas vezes pela v1: conta uma vez, a auditoria
     decidida mais antiga. Uma decisao da mesma leitura por outro detector/politica vai para
     o estrato dele e nao entra no da politica ativa."""
-    from inspecao.estados import transicionar
-
     lei, _ = fx.leitura(db_session, lote_aud, S.REJEITADA_QUALIDADE, fx.scores(0.95))
     auditoria.sortear_automaticas(db_session)
     primeira = db_session.scalar(select(AuditoriaAmostral))
@@ -860,8 +804,7 @@ def test_falso_positivo_uma_leitura_por_estrato(db_session, client, reais, lote_
         ("modelo:heuristica@v1", detalhe),
         ("modelo:qualidade@v1", {"politica": "politica@v2"}),
     ):
-        transicionar(db_session, lei, S.TRIAGEM_QUALIDADE, ator=ator)
-        transicionar(db_session, lei, S.REJEITADA_QUALIDADE, ator=ator, detalhe=det)
+        fx.decisao_automatica_legada(db_session, lei, S.REJEITADA_QUALIDADE, ator, det)
         nova = db_session.scalar(
             select(AuditoriaAmostral)
             .where(AuditoriaAmostral.decisao.is_(None))
@@ -909,47 +852,41 @@ def test_definicao_de_erro_da_maquina(origem, decisao, motivo, erro):
     assert auditoria.e_erro_da_maquina(origem, decisao, motivo) is erro
 
 
-def test_reabertura_pelo_recalcular_real(client, db_session, reais, lote_aud, sempre):
-    """Via `recalcular_decisao`: v0 manda a auto-rejeitada para a fila (pendente invalida),
-    v1 rejeita de novo (auditoria nova da decisao nova), v0 reabre outra vez e o auditor
-    decide na fila com 201 e auditoria propria."""
+def test_recalcular_so_sugere_e_nao_cria_auditoria_automatica(
+    client, db_session, reais, lote_aud, sempre
+):
+    """Via `recalcular_decisao`: a v1 sugere reprovar a leitura da fila, a v0 manda para
+    `atencao`, sem nunca decidir nem sortear auditoria automatica. A decisao do analista
+    grava (201) com a fila sugerida e ganha so a auditoria de fila."""
     from inspecao.inference.detector import DetectorNulo
     from inspecao.jobs.handlers import recalcular_decisao
     from tests.test_recalcular_decisao import ctx_com
 
     ctx = ctx_com(DetectorNulo(), None)
-    lei, _ = fx.leitura(db_session, lote_aud, S.REJEITADA_QUALIDADE, fx.scores(0.95))
-    auditoria.sortear_automaticas(db_session)
+    lei, _ = fx.leitura(db_session, lote_aud, S.FILA_HUMANA, fx.scores(0.95))
     db_session.commit()
 
-    def auds():
+    def estado():
         db_session.expire_all()
-        return db_session.scalars(
-            select(AuditoriaAmostral)
-            .where(AuditoriaAmostral.leitura_id == lei.id)
-            .order_by(AuditoriaAmostral.id)
-        ).all()
+        x = db_session.get(Leitura, lei.id)
+        return x.status_atual, x.fila_sugerida
 
-    recalcular_decisao(ctx, db_session, {"lote_id": lote_aud.id, "politica": "politica@v0"})
-    db_session.commit()
-    assert db_session.get(Leitura, lei.id).status_atual == S.FILA_HUMANA.value
-    (a1,) = auds()
-    assert a1.invalidada_em is not None
     recalcular_decisao(ctx, db_session, {"lote_id": lote_aud.id, "politica": "politica@v1"})
     db_session.commit()
-    assert db_session.get(Leitura, lei.id).status_atual == S.REJEITADA_QUALIDADE.value
-    a1, a2 = auds()
-    assert a2.origem == "auto_rejeitada" and a2.invalidada_em is None and a2.historico_id
+    assert estado() == (S.FILA_HUMANA.value, "sugere_reprovar")
     recalcular_decisao(ctx, db_session, {"lote_id": lote_aud.id, "politica": "politica@v0"})
     db_session.commit()
+    assert estado() == (S.FILA_HUMANA.value, "atencao")
+    assert not db_session.scalars(select(AuditoriaAmostral)).all()
     r = client.post(
         f"/fila-humana/{lei.id}/decisao",
         json={"decisao": "aprovada"},
         headers=login(client, reais["auditor"]),
     )
     assert r.status_code == 201, r.text
-    origens = [(a.origem, a.invalidada_em is not None) for a in auds()]
-    assert origens == [("auto_rejeitada", True), ("auto_rejeitada", True), ("fila", False)]
+    assert r.json()["fila_sugerida"] == "atencao"
+    origens = [a.origem for a in db_session.scalars(select(AuditoriaAmostral))]
+    assert origens == ["fila"]
 
 
 def test_recalcular_nao_reabre_com_auditoria_reservada(client, db_session, reais, lote_aud, sempre):
@@ -1013,10 +950,12 @@ def test_colisao_tolerada_devolve_none_e_avisa(db_session, lote_aud, sempre, cap
 
 
 def test_em_lote_recusa_destino_automatico(db_session, lote_aud):
+    """Desde a solucao v2 nenhuma aresta chega numa decisao automatica: a recusa vem da
+    tabela de transicoes, antes da guarda do sorteio."""
     from inspecao.estados import TransicaoInvalida, transicionar_em_lote
 
     lei, _ = fx.leitura(db_session, lote_aud, S.TRIAGEM_QUALIDADE, fx.scores(0.95))
-    with pytest.raises(TransicaoInvalida, match="use transicionar"):
+    with pytest.raises(TransicaoInvalida, match="nao permitida"):
         transicionar_em_lote(
             db_session, [lei.id], S.TRIAGEM_QUALIDADE, S.REJEITADA_QUALIDADE, ator="modelo:x"
         )
@@ -1028,17 +967,11 @@ def test_foto_de_calibracao_e_sorteada_mas_fica_fora_da_medida(
     """Gates 5 e 6: foto com rotulo de calibracao/treino e acerto por construcao. Ela e
     sorteada normalmente (excluir do sorteio diria "na fila de auditoria = veio da fila"),
     mas a auditoria decidida dela fica fora do estrato."""
-    from inspecao.estados import transicionar
-
     cal, foto_cal = fx.leitura(db_session, lote_aud, S.TRIAGEM_QUALIDADE, fx.scores(0.95))
     _rotulo_lab02(db_session, foto_cal.id)
     db_session.flush()
-    transicionar(
-        db_session,
-        cal,
-        S.REJEITADA_QUALIDADE,
-        "modelo:heuristica@v1",
-        detalhe={"politica": "politica@v1"},
+    fx.decisao_automatica_legada(
+        db_session, cal, S.REJEITADA_QUALIDADE, "modelo:heuristica@v1", {"politica": "politica@v1"}
     )
     aud = db_session.scalar(select(AuditoriaAmostral))
     assert aud is not None and aud.leitura_id == cal.id  # sorteada como qualquer outra
@@ -1191,14 +1124,10 @@ def test_erro_depende_da_etapa(etapa, decisao, motivo, erro):
 
 def test_rejeicao_por_divergencia_tem_estrato_proprio(client, db_session, reais, lote_aud, sempre):
     """AUTO_REJEITADA (validacao, ponto B) nao se soma a rejeitada_qualidade (triagem)."""
-    from inspecao.estados import transicionar
-
     for status in (S.REJEITADA_QUALIDADE, S.AUTO_REJEITADA):
         lei, _ = fx.leitura(db_session, lote_aud, S.TRIAGEM_QUALIDADE, fx.scores(0.95))
-        if status is S.AUTO_REJEITADA:
-            transicionar(db_session, lei, S.VALIDACAO_LEITURA, "modelo:heuristica@v1")
-        transicionar(
-            db_session, lei, status, "modelo:heuristica@v1", detalhe={"politica": "politica@v1"}
+        fx.decisao_automatica_legada(
+            db_session, lei, status, "modelo:heuristica@v1", {"politica": "politica@v1"}
         )
     for aud in db_session.scalars(select(AuditoriaAmostral)):
         _decidir_auditoria(db_session, aud, reais["auditor2"].id, "reprovada", "outro")
@@ -1232,45 +1161,6 @@ def _limpar_corrida(s, lote_id):
         c.execute(text("DELETE FROM usuarios WHERE email LIKE :d"), {"d": f"%{fx.DOMINIO_REAL}"})
 
 
-def test_corrida_reserva_durante_o_recalcular(monkeypatch, sempre):
-    """Bloqueante do gate 5, com a sonda do gate como base: o segundo revisor tenta
-    reservar NO MEIO do recalcular (outra conexao, commit real). O job ja travou a
-    auditoria pendente, entao o `/proxima` nao a entrega; a reabertura invalida sem
-    ninguem com o item na mao, e nao ha 404 depois de reserva."""
-    from inspecao.db import engine
-    from inspecao.inference.detector import DetectorNulo
-    from inspecao.jobs import handlers
-    from tests.test_recalcular_decisao import ctx_com
-
-    s, lote, lei, revisor, aud_id = _cenario_corrida()
-    entregue = {}
-    original = handlers.transicionar
-
-    def com_corrida(sess, leitura, novo, *a, **k):
-        if novo is S.TRIAGEM_QUALIDADE and "feito" not in entregue:
-            entregue["feito"] = True
-            with Session(engine) as outra:
-                entregue["aud"] = auditoria.reservar_proxima(outra, revisor.id)
-                outra.commit()
-        return original(sess, leitura, novo, *a, **k)
-
-    monkeypatch.setattr(handlers, "transicionar", com_corrida)
-    job = Session(engine, expire_on_commit=False)
-    try:
-        handlers.recalcular_decisao(
-            ctx_com(DetectorNulo(), None), job, {"lote_id": lote.id, "politica": "politica@v0"}
-        )
-        job.commit()
-        assert entregue["aud"] is None  # travada pelo job: nao entregue
-        s.expire_all()
-        a = s.get(AuditoriaAmostral, aud_id)
-        assert a.invalidada_em is not None and a.reservado_por is None
-        assert s.get(Leitura, lei.id).status_atual == S.FILA_HUMANA.value
-    finally:
-        job.close()
-        _limpar_corrida(s, lote.id)
-
-
 def test_reserva_antes_do_recalcular_pula_a_leitura(sempre):
     """A outra ordem: a reserva foi commitada antes do job. O recalcular pula a leitura e a
     auditoria segue valida e reservada."""
@@ -1302,17 +1192,12 @@ def test_reserva_antes_do_recalcular_pula_a_leitura(sempre):
 
 
 def _auto_rejeitada_auditada(db_session, lote, politica, revisor_id, decisao="aprovada"):
-    """Auto-rejeitada pela `politica` via `transicionar` (que grava a ativacao e sorteia),
-    com a auditoria decidida pelo `revisor_id`."""
-    from inspecao.estados import transicionar
-
+    """Auto-rejeitada (dado anterior a solucao v2) pela `politica`, gravada como o
+    `transicionar` gravava (ativacao e sorteio), com a auditoria decidida pelo
+    `revisor_id`."""
     lei, _ = fx.leitura(db_session, lote, S.TRIAGEM_QUALIDADE, fx.scores(0.95))
-    registro = transicionar(
-        db_session,
-        lei,
-        S.REJEITADA_QUALIDADE,
-        ator="modelo:qualidade@v1",
-        detalhe={"politica": politica},
+    registro = fx.decisao_automatica_legada(
+        db_session, lei, S.REJEITADA_QUALIDADE, "modelo:qualidade@v1", {"politica": politica}
     )
     aud = db_session.scalar(
         select(AuditoriaAmostral).where(AuditoriaAmostral.historico_id == registro.id)
@@ -1410,23 +1295,21 @@ def test_inspecao_m7_e_calibracao_e_obrigatoria_com_o_detector_onnx(
     assert contagem["inspecao_m7"] == 1 and "inspecao_m7" not in faltando
 
 
-def test_v1_v2_v1_devolve_a_atribuicao_e_o_estrato_a_v1(
-    client, db_session, reais, lote_aud, sempre
-):
-    """Bloqueante do gate de dados da integracao: voltar da v2 para a v1 pelo recalcular
-    nao pode deixar a ultima decisao citando a v2. A leitura que as duas rejeitam (e a que
-    as duas mandam para a fila) ganha a decisao da v1 de novo, com auditoria nova; a
-    decisao humana nao e tocada."""
+def test_v1_v2_v1_devolve_a_atribuicao_a_v1(client, db_session, reais, lote_aud, sempre):
+    """Bloqueante do gate de dados da integracao, na solucao v2: voltar da v2 para a v1
+    pelo recalcular nao pode deixar a ultima sugestao citando a v2, nem quando a fila
+    sugerida nao muda. A decisao humana nao e tocada, e nada e decidido nem auditado pela
+    maquina."""
     from inspecao.inference.detector import DetectorNulo
     from inspecao.jobs.handlers import recalcular_decisao
     from inspecao.models import ResultadoInferencia
     from inspecao.monitoramento import qualidade as qualidade_mod
     from tests.test_recalcular_decisao import ctx_com
 
-    # (status pela v1, p_ruim da heuristica, ilegivel do modelo)
+    # (status, p_ruim da heuristica, ilegivel do modelo)
     casos = {
-        "as_duas_rejeitam": (S.REJEITADA_QUALIDADE, 0.95, 0.99),
-        "so_a_v1": (S.REJEITADA_QUALIDADE, 0.95, 0.10),
+        "as_duas_rejeitam": (S.FILA_HUMANA, 0.95, 0.99),
+        "so_a_v1": (S.FILA_HUMANA, 0.95, 0.10),
         "so_a_v2": (S.FILA_HUMANA, 0.10, 0.99),
         "nenhuma": (S.FILA_HUMANA, 0.10, 0.10),
         "humana": (S.APROVADA_HUMANO, 0.10, 0.99),
@@ -1441,14 +1324,25 @@ def test_v1_v2_v1_devolve_a_atribuicao_e_o_estrato_a_v1(
         )
         leituras[nome] = lei
     fx.decisao(db_session, leituras["humana"], reais["auditor"].id, "aprovada")
-    auditoria.sortear_automaticas(db_session)
     db_session.flush()
     ctx = ctx_com(DetectorNulo(), None)
+
+    def filas():
+        db_session.expire_all()
+        return {
+            nome: db_session.get(Leitura, lei.id).fila_sugerida
+            for nome, lei in leituras.items()
+            if nome != "humana"
+        }
+
     recalcular_decisao(ctx, db_session, {"lote_id": lote_aud.id, "politica": "politica@v2"})
     db_session.flush()
-    db_session.expire_all()
-    # Estado intermediario: toda re-decidivel ja e da v2, inclusive as que nao mudam de
-    # status (as duas rejeitam; as duas mandam para a fila). So a humana fica na v1.
+    assert filas() == {
+        "as_duas_rejeitam": "sugere_reprovar",
+        "so_a_v1": "atencao",
+        "so_a_v2": "sugere_reprovar",
+        "nenhuma": "atencao",
+    }
     meio = {
         (g["detector"], g["politica"]): g["com_foto"]
         for g in qualidade_mod.por_detector(db_session)
@@ -1456,31 +1350,23 @@ def test_v1_v2_v1_devolve_a_atribuicao_e_o_estrato_a_v1(
     assert meio == {("qualidade@v1", "politica@v2"): 4, ("heuristica@v1", "politica@v1"): 1}
     recalcular_decisao(ctx, db_session, {"lote_id": lote_aud.id, "politica": "politica@v1"})
     db_session.flush()
-    db_session.expire_all()
-
+    assert filas() == {
+        "as_duas_rejeitam": "sugere_reprovar",
+        "so_a_v1": "sugere_reprovar",
+        "so_a_v2": "atencao",
+        "nenhuma": "atencao",
+    }
     grupos = {
         (g["detector"], g["politica"]): g["com_foto"]
         for g in qualidade_mod.por_detector(db_session)
     }
     assert grupos == {("heuristica@v1", "politica@v1"): 5}
     assert db_session.get(Leitura, leituras["humana"].id).status_atual == S.APROVADA_HUMANO.value
-    # cada rejeitada vigente tem auditoria valida da decisao da v1, e so ela
-    validas = db_session.execute(
-        select(AuditoriaAmostral.leitura_id, HistoricoStatus.detalhe["politica"].astext)
-        .join(HistoricoStatus, HistoricoStatus.id == AuditoriaAmostral.historico_id)
-        .where(AuditoriaAmostral.invalidada_em.is_(None))
-    ).all()
-    rejeitadas = {leituras["as_duas_rejeitam"].id, leituras["so_a_v1"].id}
-    assert sorted(validas) == sorted((lid, "politica@v1") for lid in rejeitadas)
-    for aud in db_session.scalars(
-        select(AuditoriaAmostral).where(AuditoriaAmostral.invalidada_em.is_(None))
-    ):
-        _decidir_auditoria(db_session, aud, reais["auditor2"].id, "reprovada", "fora_de_foco")
-    db_session.flush()
-    estrato = auditoria._estratos(db_session, "auto_rejeitada")[
-        ("heuristica@v1", "politica@v1", "qualidade")
-    ]
-    assert len(estrato) == 2
+    assert {x.status_atual for x in db_session.scalars(select(Leitura))} == {
+        S.FILA_HUMANA.value,
+        S.APROVADA_HUMANO.value,
+    }
+    assert not db_session.scalars(select(AuditoriaAmostral)).all()
 
 
 def test_lotes_de_calibracao_da_politica_entram_mesmo_fora_do_banco(

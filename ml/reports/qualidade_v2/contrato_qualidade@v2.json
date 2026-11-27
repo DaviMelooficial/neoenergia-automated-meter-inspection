@@ -1,0 +1,131 @@
+{
+ "versao": "qualidade@v2",
+ "rodada": "qv2-b9aecaf9856b-s2",
+ "semente": 2,
+ "commit": "f651ed2357603a4934204797e0f7d10c47b41e01",
+ "arvore_suja": false,
+ "onnx_sha256": "0650e04f3ab15c423c502b6946c7bba3a7b0b5211fd737e69613b447c34a9d72",
+ "onnx_bytes": 3749520,
+ "entrada": {
+  "nome": "entrada",
+  "layout": "NCHW",
+  "dtype": "float32",
+  "cores": "RGB",
+  "lado": 224,
+  "letterbox": "lado maior a 224 com INTER_AREA, centralizado",
+  "preenchimento_rgb": [
+   124,
+   116,
+   104
+  ],
+  "escala": 0.00392156862745098,
+  "media": [
+   0.485,
+   0.456,
+   0.406
+  ],
+  "desvio": [
+   0.229,
+   0.224,
+   0.225
+  ]
+ },
+ "saidas": {
+  "cena": [
+   "digital",
+   "eletromecanico",
+   "sem_display"
+  ],
+  "legivel": [
+   "legivel"
+  ],
+  "motivo": [
+   "reflexo",
+   "foco",
+   "obstrucao",
+   "distancia"
+  ],
+  "defeitos": [
+   "reflexo",
+   "fora_de_foco",
+   "tampa_suja",
+   "enquadramento",
+   "display_apagado"
+  ]
+ },
+ "defeito_para_classe": {
+  "reflexo": "glare",
+  "fora_de_foco": "fora_de_foco",
+  "tampa_suja": "tampa_suja",
+  "enquadramento": "enquadramento_incorreto",
+  "display_apagado": "display_apagado"
+ },
+ "temperatura_legivel": 1.0,
+ "temperatura_cena": 1.0,
+ "limiar_rejeita": 0.8118697549372353,
+ "limiar_atencao": 0.7313167427575461,
+ "limiar_aprova": null,
+ "decisao": {
+  "score": "p_reprovar",
+  "formula": "p_sem_display + (1 - p_sem_display) * (1 - sigmoid(legivel))",
+  "modo": "rigoroso"
+ },
+ "filas": {
+  "sugere_reprovar": "p_reprovar >= limiar_rejeita",
+  "atencao": "limiar_atencao <= p_reprovar < limiar_rejeita",
+  "confirmar_leitura": "p_reprovar < limiar_atencao",
+  "motivo": "argmax de softmax(motivo), so informativo quando a foto tem display e e ilegivel; defeitos so informativos (treinados com degradacao sintetica)"
+ },
+ "limiares_origem": "validacao (lote 220526), regra do relatorio: precisao95 = maior recall com precisao ponderada >= 0,95; youden = max TPR - FPR",
+ "paridade": {
+  "tolerancia": 0.0001,
+  "fotos": 587,
+  "max_dif_logit": {
+   "cena": 3.489851951599121e-05,
+   "legivel": 6.961822509765625e-05,
+   "motivo": 9.691715240478516e-05,
+   "defeitos": 0.000308990478515625
+  },
+  "max_dif_probabilidade": {
+   "cena": 1.239776611328125e-05,
+   "legivel": 8.732080459594727e-06,
+   "motivo": 2.580881118774414e-05,
+   "defeitos": 4.696846008300781e-05
+  },
+  "max_dif_p_reprovar": 8.662212413024228e-06,
+  "criterio": 9.691715240478516e-05,
+  "formas": {
+   "cena": [
+    587,
+    3
+   ],
+   "legivel": [
+    587,
+    1
+   ],
+   "motivo": [
+    587,
+    4
+   ],
+   "defeitos": [
+    587,
+    5
+   ]
+  },
+  "max_dif_logits_cpu_vs_treino": 0.00014919042587280273
+ },
+ "teste": {
+  "conjunto": "teste (lote 030726), metricas ponderadas pelo peso amostral",
+  "fotos": 292,
+  "fotos_motivo": 80,
+  "auroc_rota": 0.9260855461285631,
+  "auroc_legivel": 0.891616102466281,
+  "sugere_reprovar_precisao": 0.9090425892247644,
+  "sugere_reprovar_recall": 0.6378541237038013,
+  "cobertura_sugere_reprovar": 0.3396176662136143,
+  "cobertura_atencao": 0.05521222675274663,
+  "cobertura_confirmar_leitura": 0.605170107033639,
+  "motivo_top1": 0.6261693842043269,
+  "motivo_top2": 0.7919950329762083
+ }
+}

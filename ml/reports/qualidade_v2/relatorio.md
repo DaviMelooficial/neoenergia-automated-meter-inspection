@@ -200,7 +200,8 @@ A leitura está na conclusão, no topo. Rendimento medido por categoria do sorte
 - **v1 com dois scores de rota:** a comparação principal aplica ao v1 a mesma fórmula da v2 (p(sem_display) do v1 = ocorrência + não medidor); o score que a política do v1 usa em produção (p_ilegível) aparece como linha secundária.
 - **A comparação com o qualidade@v1 favorece o v2 no rótulo:** o v1 aprendeu o esquema do Lab 2 (cena de 4 classes, legível em todas as fotos) e é avaliado aqui contra a definição v2.2. O mapeamento de cena é exato no sentido v1 → v2, mas a v2.2 chama de sem_display fotos de medidor longe/escuro que o Lab 2 chamaria de digital ilegível.
 - **Curva:** mede "mais fotos dos mesmos lotes de treino", com o estágio 1 fixo; o IC da variação não reamostra o pool nem o estágio 1. Nada é extrapolado além do maior tamanho; o rendimento por categoria do sorteio é contagem sem peso, e o efeito de rótulos dirigidos sobre as métricas não está medido.
-- **Fora do escopo:** ONNX, backend e calibração de temperatura da v2 (os limiares são cortes em score, não probabilidades calibradas).
+- **Fora do escopo:** backend e calibração de temperatura da v2 (os limiares são cortes em score, não probabilidades calibradas).
+- **Exportação de produção** (`contrato_qualidade@v2.json`, `make qualidade-v2-exportar`; semente de menor perda de validação, modo rigoroso): o ONNX reproduz o p_reprovar do treino com diferença de até ~1e-5 (float32 do onnxruntime em CPU contra o treino em MPS), então a fila calculada no ONNX pode divergir da do treino numa foto cujo score coincide com o limiar. Na exportação de 27/11 (semente 2) isso aconteceu em 1 das 295 fotos da validação, a própria foto que define o limiar (distância 0); no teste nenhuma foto mudou de fila (a mais próxima está a 0,0018 de um limiar).
 
 ## 7. Tempos
 

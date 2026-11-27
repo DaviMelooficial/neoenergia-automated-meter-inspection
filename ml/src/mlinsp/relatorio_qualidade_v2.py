@@ -935,8 +935,16 @@ def texto(d: dict, av: dict, cv: dict, ct: dict, tempos: dict) -> str:
                "o IC da variação não reamostra o pool nem o estágio 1. Nada é extrapolado além do "
                "maior tamanho; o rendimento por categoria do sorteio é contagem sem peso, e o "
                "efeito de rótulos dirigidos sobre as métricas não está medido."),
-               ("- **Fora do escopo:** ONNX, backend e calibração de temperatura da v2 (os limiares "
+               ("- **Fora do escopo:** backend e calibração de temperatura da v2 (os limiares "
                "são cortes em score, não probabilidades calibradas)."),
+               ("- **Exportação de produção** (`contrato_qualidade@v2.json`, `make "
+                "qualidade-v2-exportar`; semente de menor perda de validação, modo rigoroso): o "
+                "ONNX reproduz o p_reprovar do treino com diferença de até ~1e-5 (float32 do "
+                "onnxruntime em CPU contra o treino em MPS), então a fila calculada no ONNX pode "
+                "divergir da do treino numa foto cujo score coincide com o limiar. Na exportação "
+                "de 27/11 (semente 2) isso aconteceu em 1 das 295 fotos da validação, a própria "
+                "foto que define o limiar (distância 0); no teste nenhuma foto mudou de fila (a "
+                "mais próxima está a 0,0018 de um limiar)."),
                "", f"## {7 if REF in pr else 6}. Tempos", "",
                (f"- Estágio 2 por execução ({d['desenho']['device'].upper()}; o tempo depende da "
                 "carga da máquina): "

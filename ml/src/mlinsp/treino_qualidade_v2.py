@@ -52,6 +52,9 @@ REFERENCIA = "principal/arquivo_500_20261107/principal_consolidado.csv"
 CHAVE_REFERENCIA = "b3a7e90242ba"
 VARIANTE_REF = "v2_ref"
 CHAVE_LINHA = ["variante", "n", "sorteio", "semente", "repeticao"]
+# retreino da semente de producao: diferenca maxima aceita para os logits gravados (no mesmo
+# device o treino e deterministico; a repeticao da semente 0 deu 0.0)
+TOL_REPRODUCAO = 1e-5
 
 
 def dados(args) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, dict]:
@@ -179,6 +182,102 @@ def conferir_referencia(args, m, imgs_ref: dict, n: int, seed: int, device) -> f
                        for s in ("validacao", "teste")}, antigo)
 
 
+def preparar(args, cfg: qualidade.Config, device) -> tuple:
+    """Rotulos, Lab 2, referencia, sintetico e a chave do desenho: o que `executar` e
+    `modelo_producao` precisam para treinar no mesmo desenho."""
+    part, rot, amostra, cont = dados(args)
+    lab = lab2_treino(args, part, rot)
+    rot_ref = None
+    if args.referencia is not None:
+        rot_ref, _ = rotulos_particionados(part, amostra, consolidados_referencia(args))
+    p_ruim = ler_exportacao(args.exportacao)["p_ruim"]
+    sint = qualidade.conjunto_sintetico(part, p_ruim, cfg.n_fontes_sinteticas,
+                                        cfg.semente_sintetico, cache=args.artefatos / "m7")
+    chave, comp = chave_desenho(cfg, sint, rot, lab, device.type, rot_ref,
+                                args.chave_referencia if rot_ref is not None else None)
+    return part, rot, amostra, cont, lab, rot_ref, sint, chave, comp
+
+
+def semente_producao(execucoes: pd.DataFrame) -> int:
+    """Semente de producao: a de menor perda de validacao no treino principal (v2 inteiro,
+    sorteio 0, sem a repeticao); empate vai para a menor semente. Mesma regra da semente da
+    matriz no relatorio."""
+    ex = execucoes[(execucoes["variante"] == "v2") & (execucoes["sorteio"] == 0)
+                   & ~execucoes["repeticao"].astype(bool)]
+    ex = ex[ex["n"] == ex["n"].max()]
+    if not len(ex):
+        raise SystemExit("execucoes.csv sem o treino principal do v2")
+    return int(ex.sort_values(["val_perda", "semente"]).iloc[0]["semente"])
+
+
+def arquivo_modelo(dir_art: Path, chave: str, n: int, semente: int) -> Path:
+    return dir_art / f"modelo_{chave}_v2_n{n}_s{semente}.pt"
+
+
+def conferir_reproducao(dif: float, tolerancia: float = TOL_REPRODUCAO) -> None:
+    """Recusa (SystemExit) se o retreino nao reproduz os logits gravados; NaN tambem recusa."""
+    if not dif <= tolerancia:
+        raise SystemExit(f"retreino nao reproduz os logits gravados (diferenca {dif:.3g} > "
+                         f"{tolerancia}); pesos NAO gravados")
+
+
+def gravar_pesos(estado: dict, destino: Path) -> bool:
+    """Grava o state_dict em `destino`. Ja existindo: pesos identicos = nada a fazer (False);
+    outros pesos = recusa, sem sobrescrever. True = gravado."""
+    if destino.exists():
+        atual = torch.load(destino, map_location="cpu", weights_only=True)
+        if atual.keys() != estado.keys() or any(not torch.equal(atual[k], estado[k])
+                                                for k in estado):
+            raise SystemExit(f"{destino} ja existe com outros pesos; nao sobrescrito")
+        return False
+    torch.save(estado, destino)
+    return True
+
+
+def modelo_producao(args) -> None:
+    """Retreina a semente de producao do v2 (desenho de reports/qualidade_v2/desenho.json),
+    confere os logits de validacao e teste contra o npz gravado pela execucao principal e so
+    entao grava o state_dict final em artifacts/qualidade_v2/modelo_<chave>_v2_n<n>_s<s>.pt.
+    Nao toca em execucoes.csv, desenho.json, rotulos nem logits. Recusa: desenho diferente do
+    versionado, diferenca de logits acima de TOL_REPRODUCAO, e um .pt existente com outros
+    pesos."""
+    cfg = qualidade.Config(sementes=tuple(args.sementes))
+    torch.set_num_threads(args.threads)
+    device = modelo.escolher_device()
+    curva._checar_device(device)
+    dir_art = args.artefatos / "qualidade_v2"
+    desenho = json.loads((args.saida / "desenho.json").read_text())
+    _, rot, _, _, _, _, sint, chave, _ = preparar(args, cfg, device)
+    if chave != desenho["chave"]:
+        raise SystemExit(f"desenho {chave} != o versionado {desenho['chave']}: os pesos nao "
+                         "seriam os do relatorio")
+    seed = semente_producao(curva.ler_execucoes(args.saida / "execucoes.csv", chave))
+    conj = {s: rot[rot["split"] == s] for s in SPLITS}
+    n = len(conj["treino"])
+    arq_npz = dir_art / f"logits_{chave}_{nome_execucao('v2', n, 0, seed, False)}.npz"
+    with np.load(arq_npz) as z:
+        gravados = dict(z)
+    print(f"semente de producao {seed} (menor perda de validacao); desenho {chave}; "
+          f"device {device.type}", flush=True)
+    imgs = {s: qualidade.carregar_lote(list(d["caminho"])) for s, d in conj.items()}
+    t = time.perf_counter()
+    m, g, hist = curva.restaurar(
+        curva.estagio1_reaproveitado(seed, cfg, sint, device, args.artefatos / "curva"), device)
+    q2.adaptar_cabecas(m)
+    m, hist = q2.estagio2_v2(m, g, hist, cfg, sint, imgs["treino"], q2.alvos_v2(conj["treino"]),
+                             imgs["validacao"], q2.alvos_v2(conj["validacao"]),
+                             q2.y_reprovar(conj["validacao"]), device)
+    dif = dif_logits({s: qualidade.prever(m, imgs[s], device) for s in ("validacao", "teste")},
+                     gravados)
+    print(f"retreino: {time.perf_counter() - t:.0f} s, epoca {hist['melhor_epoca_2']}; "
+          f"max |logits - {arq_npz.name}| = {dif:.3g}", flush=True)
+    conferir_reproducao(dif)
+    destino = arquivo_modelo(dir_art, chave, n, seed)
+    gravado = gravar_pesos({k: v.detach().cpu().clone() for k, v in m.state_dict().items()},
+                           destino)
+    print(f"{destino}: {'gravado' if gravado else 'ja existe, pesos identicos'}", flush=True)
+
+
 def executar(args) -> None:
     cfg = qualidade.Config(sementes=tuple(args.sementes))
     torch.set_num_threads(args.threads)
@@ -190,17 +289,9 @@ def executar(args) -> None:
     arq_csv = dir_rep / "execucoes.csv"
     t0 = time.perf_counter()
 
-    part, rot, amostra, cont = dados(args)
-    lab = lab2_treino(args, part, rot)
-    rot_ref = None
-    if args.referencia is not None:
-        rot_ref, _ = rotulos_particionados(part, amostra, consolidados_referencia(args))
+    _, rot, _, cont, lab, rot_ref, sint, chave, comp = preparar(args, cfg, device)
+    if rot_ref is not None:
         conj_ref = {s: rot_ref[rot_ref["split"] == s] for s in SPLITS}
-    p_ruim = ler_exportacao(args.exportacao)["p_ruim"]
-    sint = qualidade.conjunto_sintetico(part, p_ruim, cfg.n_fontes_sinteticas,
-                                        cfg.semente_sintetico, cache=args.artefatos / "m7")
-    chave, comp = chave_desenho(cfg, sint, rot, lab, device.type, rot_ref,
-                                args.chave_referencia if rot_ref is not None else None)
     ant = curva.ler_execucoes(arq_csv, chave)
     feitas = {(v, int(n), int(d), int(s), bool(r)) for v, n, d, s, r in
               ant[CHAVE_LINHA].itertuples(index=False)} if len(ant) else set()
@@ -320,6 +411,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--sementes", type=int, nargs="+", default=list(qualidade.Config.sementes))
     ap.add_argument("--fracoes", type=float, nargs="+", default=[0.25, 0.5, 0.75])
     ap.add_argument("--sorteios", type=int, default=3)
+    ap.add_argument("--modelo-producao", action="store_true",
+                    help="so retreina a semente de producao (menor perda de validacao) e grava "
+                         "o state_dict, se os logits baterem com os gravados")
     ap.add_argument("--threads", type=int, default=4,
                     help="threads de CPU do torch (o treino roda no MPS; a CPU e dividida)")
     args = ap.parse_args(argv)
@@ -331,7 +425,10 @@ def main(argv: list[str] | None = None) -> int:
     if "referencia" in args.etapas and args.referencia is None:
         print(f"AVISO: etapa referencia pulada: {args.rotulador_v2 / REFERENCIA} nao existe "
               "(passe --referencia)", flush=True)
-    executar(args)
+    if args.modelo_producao:
+        modelo_producao(args)
+    else:
+        executar(args)
     return 0
 
 

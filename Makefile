@@ -3,7 +3,8 @@
         rotulos-importar rotulos-importar-inspecao rotulos-importar-inspecao-m7 rotulos-kappa rotulos-exportar \
         api-dev worker-dev front-dev test lint up down logs reset health lab02 \
         m7-treinar m7-calibrar m7-avaliar m7-exportar m7-paridade m7-amostra-inspecao \
-        qualidade-v2-consolidar qualidade-v2-treinar qualidade-v2-relatorio
+        qualidade-v2-consolidar qualidade-v2-treinar qualidade-v2-relatorio \
+        qualidade-v2-modelo qualidade-v2-exportar
 
 help:  ## lista os alvos disponiveis
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -184,6 +185,12 @@ qualidade-v2-treinar:  ## treino v2 (3 sementes + repeticao), variante + Lab 2, 
 
 qualidade-v2-relatorio:  ## metricas de produto no teste, comparacao com v1/heuristica e curva -> ml/reports/qualidade_v2/
 	cd ml && uv run python -m mlinsp.relatorio_qualidade_v2 $(QV2_ENTRADAS)
+
+qualidade-v2-modelo:  ## retreina a semente de producao (menor perda de validacao), confere os logits gravados e salva o state_dict
+	cd ml && uv run python -m mlinsp.treino_qualidade_v2 $(QV2_ENTRADAS) --modelo-producao
+
+qualidade-v2-exportar:  ## qualidade@v2.onnx + contrato json (modo rigoroso) com paridade torch x onnx; copia em ml/reports/qualidade_v2/
+	cd ml && uv run python -m mlinsp.export_onnx_v2 --base "$(QV2_BASE)" --artefatos $(QV2_ART)
 
 # ---------------------------------------------------------------------------
 # Stack completa

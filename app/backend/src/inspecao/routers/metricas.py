@@ -252,5 +252,8 @@ def concordancia_sugestao(
 ) -> ConcordanciaSugestaoOut:
     """Por fila sugerida: decisoes do analista, concordancia com o lado sugerido e acerto
     do motivo sugerido (top-1 e top-2, amplo e no vocabulario do modelo). Unitarias no
-    principal, lote a parte, e por politica. Definicao em `monitoramento.sugestao`."""
-    return ConcordanciaSugestaoOut.model_validate(sugestao.concordancia_por_fila(db, politica))
+    principal, lote a parte, e por politica. O topo e de uma politica so: a pedida ou, sem
+    `politica`, a vigente (detector configurado; sem ele, 503). Definicao em
+    `monitoramento.sugestao`."""
+    alvo = politica or sinais.politica_ativa().versao
+    return ConcordanciaSugestaoOut.model_validate(sugestao.concordancia_por_fila(db, alvo))

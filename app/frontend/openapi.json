@@ -518,13 +518,7 @@
       "schema": {
        "anyOf": [
         {
-         "enum": [
-          "reflexo",
-          "foco",
-          "obstrucao",
-          "distancia"
-         ],
-         "type": "string"
+         "$ref": "#/components/schemas/MotivoAnalista"
         },
         {
          "type": "null"
@@ -615,7 +609,7 @@
      "fila-humana"
     ],
     "summary": "Resumo",
-    "description": "Contagem da fila humana por fila sugerida: `total` pendente e `livres` para este\nusuario (sem reserva ativa de outro). As 4 filas vem sempre, mesmo vazias.",
+    "description": "Contagem da fila humana por fila sugerida: `total` pendente e `livres` para este\nusuario (sem reserva ativa de outro). As 4 filas vem sempre, mesmo vazias; cada uma\ncom a contagem por motivo top-1 sugerido (`motivos`, so os presentes). Traz tambem a\npolitica vigente (a do detector configurado).",
     "operationId": "resumo_fila_humana_resumo_get",
     "security": [
      {
@@ -773,13 +767,7 @@
       "schema": {
        "anyOf": [
         {
-         "enum": [
-          "reflexo",
-          "foco",
-          "obstrucao",
-          "distancia"
-         ],
-         "type": "string"
+         "$ref": "#/components/schemas/MotivoAnalista"
         },
         {
          "type": "null"
@@ -932,7 +920,7 @@
      "fila-humana"
     ],
     "summary": "Decidir Em Lote",
-    "description": "A mesma decisao para ate 200 leituras, num clique do analista.\n\nCada id e conferido como na decisao unitaria (na fila humana e sem reserva ativa de\noutro analista) e decidido num savepoint proprio: um item recusado nao derruba os\noutros. Cada aceito ganha a sua `RevisaoHumana` (`em_lote = true`), a transicao, o\nrotulo de producao e o sorteio de auditoria, como na unitaria; tudo num commit so.\nAs leituras sao travadas em ordem de id (dois lotes concorrentes nao se travam em\nciclo); a resposta volta na ordem pedida.\n\nRecusas (`recusa`): `nao_encontrada`; `fila_mudou` (com `fila`, a fila sugerida atual\ndo item e outra: o recalculo mudou a sugestao depois da listagem); `ja_decidida_por_voce`\n(o proprio analista ja decidiu o item: reenvio); `indisponivel` (texto constante da\nunitaria, para decidida por outro, reservada por outro ou fora da fila). Com\n`chave_idempotencia`, o item que este analista ja decidiu com a mesma chave volta\n`ok=true` com a revisao gravada.",
+    "description": "A mesma decisao para ate 200 leituras, num clique do analista.\n\nCada id e conferido como na decisao unitaria (na fila humana e sem reserva ativa de\noutro analista) e decidido num savepoint proprio: um item recusado nao derruba os\noutros. Cada aceito ganha a sua `RevisaoHumana` (`em_lote = true`), a transicao, o\nrotulo de producao e o sorteio de auditoria, como na unitaria; tudo num commit so.\nAs leituras sao travadas em ordem de id (dois lotes concorrentes nao se travam em\nciclo); a resposta volta na ordem pedida.\n\nRecusas (`recusa`): `nao_encontrada`; `fila_mudou` (com `fila`, a fila sugerida atual\ndo item e outra: o recalculo mudou a sugestao depois da listagem); `ja_decidida_por_voce`\n(o proprio analista ja decidiu o item: reenvio); `indisponivel` (texto constante da\nunitaria, para decidida por outro, reservada por outro ou fora da fila). Com\n`chave_idempotencia`, o item que este analista ja decidiu com a mesma chave volta\n`ok=true` com a revisao gravada, se a decisao e o motivo forem os mesmos; senao,\n`chave_com_outra_decisao`. Reenvio CONCORRENTE com a mesma chave: a segunda requisicao\nnao ve as revisoes da primeira antes do commit dela; espera o lock da leitura e responde\n`ja_decidida_por_voce` para esses itens. Nunca ha dupla decisao (o lock da leitura e a\nchecagem de status garantem).",
     "operationId": "decidir_em_lote_fila_humana_decisao_lote_post",
     "requestBody": {
      "content": {
@@ -1520,7 +1508,7 @@
      "metricas"
     ],
     "summary": "Concordancia Sugestao",
-    "description": "Por fila sugerida: decisoes do analista, concordancia com o lado sugerido e acerto\ndo motivo sugerido (top-1 e top-2, amplo e no vocabulario do modelo). Unitarias no\nprincipal, lote a parte, e por politica. Definicao em `monitoramento.sugestao`.",
+    "description": "Por fila sugerida: decisoes do analista, concordancia com o lado sugerido e acerto\ndo motivo sugerido (top-1 e top-2, amplo e no vocabulario do modelo). Unitarias no\nprincipal, lote a parte, e por politica. O topo e de uma politica so: a pedida ou, sem\n`politica`, a vigente (detector configurado; sem ele, 503). Definicao em\n`monitoramento.sugestao`.",
     "operationId": "concordancia_sugestao_metricas_sugestao_get",
     "security": [
      {
@@ -2579,7 +2567,7 @@
        }
       ],
       "title": "Reprovadas Com Motivo Do Modelo",
-      "description": "reprovadas por reflexo, foco, obstrucao ou distancia, com motivo sugerido e cena prevista diferente de sem_display: o denominador do top-k do modelo"
+      "description": "reprovadas por reflexo, foco, obstrucao ou distancia, com motivo sugerido e cena prevista diferente de sem_display: o denominador do top-k do modelo. Nulo (e os top-k do modelo tambem) em politica sem cabeca de motivo (so a v3 tem)"
      },
      "motivo_top1_modelo": {
       "anyOf": [
@@ -2820,7 +2808,8 @@
         "type": "null"
        }
       ],
-      "title": "Politica"
+      "title": "Politica",
+      "description": "a politica que o topo representa: a pedida em `politica` ou a vigente"
      },
      "decididas_em_lote": {
       "anyOf": [
@@ -2868,7 +2857,7 @@
      "filas"
     ],
     "title": "ConcordanciaSugestaoOut",
-    "description": "`decididas`/`filas`: so decisoes UNITARIAS (o numero principal; aprovar em lote a fila\n`confirmar_leitura` concorda por construcao). Lote a parte em `filas_lote`. Com\n`politica`, tudo restrito a ela; sem, `por_politica` separa as politicas."
+    "description": "`decididas`/`filas`: so decisoes UNITARIAS (o numero principal; decidir em lote\nconcorda com a sugestao por construcao) e de UMA politica, a de `politica` (a pedida ou,\nsem filtro, a vigente). Lote a parte em `filas_lote`. `por_politica` traz todas as\npoliticas, cada uma com os seus blocos."
    },
    "ConsolidacaoOut": {
     "properties": {
@@ -3289,7 +3278,8 @@
          "nao_encontrada",
          "indisponivel",
          "fila_mudou",
-         "ja_decidida_por_voce"
+         "ja_decidida_por_voce",
+         "chave_com_outra_decisao"
         ]
        },
        {
@@ -4907,6 +4897,30 @@
     ],
     "title": "PeriodoOut"
    },
+   "PoliticaVigenteOut": {
+    "properties": {
+     "versao": {
+      "type": "string",
+      "title": "Versao"
+     },
+     "rodada": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Rodada"
+     }
+    },
+    "type": "object",
+    "required": [
+     "versao"
+    ],
+    "title": "PoliticaVigenteOut"
+   },
    "ProdutividadeOut": {
     "properties": {
      "usuario_id": {
@@ -5225,6 +5239,17 @@
       },
       "type": "array",
       "title": "Filas"
+     },
+     "politica_vigente": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/PoliticaVigenteOut"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "politica do detector configurado (a que sugere agora); nula se a API nao consegue resolve-la"
      }
     },
     "type": "object",
@@ -5255,6 +5280,21 @@
       "type": "integer",
       "title": "Livres",
       "description": "sem reserva ativa de outro analista"
+     },
+     "motivos": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/ResumoMotivoOut"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Motivos",
+      "description": "contagem por motivo top-1 sugerido, so os motivos presentes na fila"
      }
     },
     "type": "object",
@@ -5265,6 +5305,29 @@
     ],
     "title": "ResumoFilaOut",
     "description": "`fila` nula: leitura na fila humana sem sugestao (so dado anterior a solucao v2)."
+   },
+   "ResumoMotivoOut": {
+    "properties": {
+     "motivo": {
+      "$ref": "#/components/schemas/MotivoAnalista"
+     },
+     "total": {
+      "type": "integer",
+      "title": "Total"
+     },
+     "livres": {
+      "type": "integer",
+      "title": "Livres"
+     }
+    },
+    "type": "object",
+    "required": [
+     "motivo",
+     "total",
+     "livres"
+    ],
+    "title": "ResumoMotivoOut",
+    "description": "Leituras da fila cujo motivo sugerido mais provavel (top-1) e `motivo`."
    },
    "RevisaoOut": {
     "properties": {

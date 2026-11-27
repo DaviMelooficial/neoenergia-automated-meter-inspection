@@ -382,6 +382,18 @@ def validar_contrato_onnx(contrato: Mapping[str, Any]) -> Politica:
     return politica
 
 
+def numero_da_versao(versao: str | None) -> int | None:
+    """`politica@v10` -> 10 (a ordem das versoes e numerica: v10 vem depois de v9)."""
+    achado = re.fullmatch(r".*@v(\d+)", versao or "")
+    return int(achado.group(1)) if achado else None
+
+
+def ordem_da_versao(versao: str | None) -> tuple:
+    """Chave de ordenacao: da versao mais nova para a mais antiga, sem versao no fim."""
+    n = numero_da_versao(versao)
+    return (n is None, -(n or 0), versao or "")
+
+
 def obter(versao: str) -> Politica:
     try:
         politica = POLITICAS[versao]

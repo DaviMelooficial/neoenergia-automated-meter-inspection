@@ -14,14 +14,20 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import case, func, literal_column, nulls_last, or_, select
+from sqlalchemy import Integer, case, cast, func, literal_column, nulls_last, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from inspecao import auditoria
 from inspecao.auth.deps import Auditor
 from inspecao.db import get_db
-from inspecao.enums import DecisaoHumana, FilaSugerida, MotivoReprovacao, StatusLeitura
+from inspecao.enums import (
+    DecisaoHumana,
+    FilaSugerida,
+    MotivoAnalista,
+    MotivoReprovacao,
+    StatusLeitura,
+)
 from inspecao.estados import transicionar
 from inspecao.inference.detector import DetectorMalConfigurado
 from inspecao.models import Leitura, Lote, RevisaoHumana, Usuario
@@ -36,8 +42,10 @@ from inspecao.schemas import (
     LeituraOut,
     LeituraResumoOut,
     Pagina,
+    PoliticaVigenteOut,
     ResumoFilaHumanaOut,
     ResumoFilaOut,
+    ResumoMotivoOut,
     RevisaoOut,
 )
 
@@ -49,6 +57,7 @@ ITEM_INDISPONIVEL = "item indisponivel para decisao"
 LEITURA_NAO_ENCONTRADA = "leitura nao encontrada"
 FILA_MUDOU = "a fila sugerida do item mudou desde a listagem"
 JA_DECIDIDA_POR_VOCE = "item ja decidido por voce"
+CHAVE_COM_OUTRA_DECISAO = "chave_idempotencia ja usada neste item com outra decisao ou motivo"
 
 
 def _agora() -> datetime:
@@ -64,18 +73,24 @@ def _livre_para(usuario_id: int):
     )
 
 
-def _politica_vigente() -> str | None:
-    """A politica do detector configurado, ou None se a API nao consegue resolve-la (a
-    ordem cai so na versao da politica, da mais nova para a mais antiga)."""
+def _politica_ativa_ou_nada():
     try:
-        return sinais.politica_ativa().versao
+        return sinais.politica_ativa()
     except DetectorMalConfigurado:
         return None
 
 
+def _politica_vigente() -> str | None:
+    """A politica do detector configurado, ou None se a API nao consegue resolve-la (a
+    ordem cai so na versao da politica, da mais nova para a mais antiga)."""
+    ativa = _politica_ativa_ou_nada()
+    return ativa.versao if ativa else None
+
+
 def _ordem_do_score(fila: FilaSugerida | None) -> tuple:
     """Ordem pelo score dentro da fila filtrada, por grupo de politica (a vigente primeiro,
-    depois as outras da mais nova para a mais antiga); vazia nas filas sem lado sugerido."""
+    depois as outras da versao mais nova para a mais antiga, pelo numero); vazia nas filas
+    sem lado sugerido."""
     if fila is FilaSugerida.SUGERE_REPROVAR:
         score = nulls_last(Leitura.p_reprovar.desc())
     elif fila is FilaSugerida.CONFIRMAR_LEITURA:
@@ -84,7 +99,9 @@ def _ordem_do_score(fila: FilaSugerida | None) -> tuple:
         return ()
     vigente = _politica_vigente()
     grupo = (case((Leitura.politica_sugestao == vigente, 0), else_=1),) if vigente else ()
-    return (*grupo, nulls_last(Leitura.politica_sugestao.desc()), score)
+    # Numero da versao, nao a string: politica@v10 vem antes de politica@v9.
+    numero = cast(func.substring(Leitura.politica_sugestao, r"@v(\d+)$"), Integer)
+    return (*grupo, nulls_last(numero.desc()), Leitura.politica_sugestao, score)
 
 
 # O motivo mais provavel da maquina (top-1 de `motivo_sugerido`). A mesma expressao do
@@ -112,7 +129,7 @@ def _na_fila(
     if politica:
         condicao = condicao & (Leitura.politica_sugestao == politica)
     if motivo:
-        condicao = condicao & (MOTIVO_TOP1 == motivo)
+        condicao = condicao & (MOTIVO_TOP1 == str(motivo))
     return condicao
 
 
@@ -120,7 +137,7 @@ Politica = Annotated[
     str | None, Query(description="so sugestoes desta politica (ex.: politica@v3)")
 ]
 MotivoTop1 = Annotated[
-    Literal["reflexo", "foco", "obstrucao", "distancia"] | None,
+    MotivoAnalista | None,
     Query(description="so leituras cujo motivo sugerido mais provavel (top-1) e este"),
 ]
 SemSugestao = Annotated[
@@ -182,26 +199,47 @@ def resumo(
     db: DB, usuario: Auditor, lote: str | None = None, politica: Politica = None
 ) -> ResumoFilaHumanaOut:
     """Contagem da fila humana por fila sugerida: `total` pendente e `livres` para este
-    usuario (sem reserva ativa de outro). As 4 filas vem sempre, mesmo vazias."""
+    usuario (sem reserva ativa de outro). As 4 filas vem sempre, mesmo vazias; cada uma
+    com a contagem por motivo top-1 sugerido (`motivos`, so os presentes). Traz tambem a
+    politica vigente (a do detector configurado)."""
     livre = case((_livre_para(usuario.id), 1), else_=0)
+    contar = (func.count(), func.coalesce(func.sum(livre), 0))
     consulta = (
-        select(Leitura.fila_sugerida, func.count(), func.coalesce(func.sum(livre), 0))
+        select(Leitura.fila_sugerida, *contar)
         .where(_na_fila(None, politica))
         .group_by(Leitura.fila_sugerida)
     )
+    # Mesma expressao do indice ix_leituras_motivo_top1.
+    por_motivo = (
+        select(Leitura.fila_sugerida, MOTIVO_TOP1, *contar)
+        .where(_na_fila(None, politica), MOTIVO_TOP1.is_not(None))
+        .group_by(Leitura.fila_sugerida, MOTIVO_TOP1)
+    )
     if lote:
         consulta = consulta.join(Lote).where(Lote.nome == lote)
+        por_motivo = por_motivo.join(Lote).where(Lote.nome == lote)
     contagem = {f: (int(t), int(n)) for f, t, n in db.execute(consulta).all()}
-    filas = [
-        ResumoFilaOut(
-            fila=f, total=contagem.get(f.value, (0, 0))[0], livres=contagem.get(f.value, (0, 0))[1]
-        )
-        for f in FilaSugerida
-    ]
+    motivos: dict[str | None, list[ResumoMotivoOut]] = {}
+    for f, motivo, t, n in db.execute(por_motivo).all():
+        motivos.setdefault(f, []).append(ResumoMotivoOut(motivo=motivo, total=t, livres=n))
+    for lista in motivos.values():
+        lista.sort(key=lambda m: (-m.total, m.motivo.value))
+
+    def fila_out(f: str | None) -> ResumoFilaOut:
+        total, livres = contagem.get(f, (0, 0))
+        return ResumoFilaOut(fila=f, total=total, livres=livres, motivos=motivos.get(f, []))
+
+    filas = [fila_out(f.value) for f in FilaSugerida]
     if None in contagem:  # leitura sem sugestao: so dado anterior a solucao v2
-        filas.append(ResumoFilaOut(fila=None, total=contagem[None][0], livres=contagem[None][1]))
+        filas.append(fila_out(None))
+    ativa = _politica_ativa_ou_nada()
     return ResumoFilaHumanaOut(
-        total=sum(f.total for f in filas), livres=sum(f.livres for f in filas), filas=filas
+        total=sum(f.total for f in filas),
+        livres=sum(f.livres for f in filas),
+        filas=filas,
+        politica_vigente=(
+            PoliticaVigenteOut(versao=ativa.versao, rodada=ativa.rodada) if ativa else None
+        ),
     )
 
 
@@ -403,28 +441,43 @@ def decidir_em_lote(dados: DecisaoLoteIn, db: DB, usuario: Auditor) -> DecisaoLo
     (o proprio analista ja decidiu o item: reenvio); `indisponivel` (texto constante da
     unitaria, para decidida por outro, reservada por outro ou fora da fila). Com
     `chave_idempotencia`, o item que este analista ja decidiu com a mesma chave volta
-    `ok=true` com a revisao gravada."""
+    `ok=true` com a revisao gravada, se a decisao e o motivo forem os mesmos; senao,
+    `chave_com_outra_decisao`. Reenvio CONCORRENTE com a mesma chave: a segunda requisicao
+    nao ve as revisoes da primeira antes do commit dela; espera o lock da leitura e responde
+    `ja_decidida_por_voce` para esses itens. Nunca ha dupla decisao (o lock da leitura e a
+    checagem de status garantem)."""
     _validar_motivo(dados.decisao, dados.motivo)
     chave = dados.chave_idempotencia
-    ja_gravadas: dict[int, int] = {}
+    ja_gravadas: dict[int, tuple[int, str, str | None]] = {}
     if chave is not None:
-        ja_gravadas = dict(
-            db.execute(
-                select(RevisaoHumana.leitura_id, RevisaoHumana.id).where(
+        ja_gravadas = {
+            lid: (rid, decisao, motivo)
+            for lid, rid, decisao, motivo in db.execute(
+                select(
+                    RevisaoHumana.leitura_id,
+                    RevisaoHumana.id,
+                    RevisaoHumana.decisao,
+                    RevisaoHumana.motivo,
+                ).where(
                     RevisaoHumana.usuario_id == usuario.id,
                     RevisaoHumana.chave_lote == chave,
                     RevisaoHumana.leitura_id.in_(dados.ids),
                 )
             )
-            .tuples()
-            .all()
-        )
+        }
+    pedida = (dados.decisao.value, dados.motivo.value if dados.motivo else None)
     resultado: dict[int, DecisaoLoteItemOut] = {}
     for leitura_id in sorted(dados.ids):
         if leitura_id in ja_gravadas:
-            resultado[leitura_id] = DecisaoLoteItemOut(
-                id=leitura_id, ok=True, revisao_id=ja_gravadas[leitura_id]
-            )
+            revisao_id, *gravada = ja_gravadas[leitura_id]
+            if tuple(gravada) != pedida:
+                resultado[leitura_id] = _recusa(
+                    leitura_id, "chave_com_outra_decisao", CHAVE_COM_OUTRA_DECISAO
+                )
+            else:
+                resultado[leitura_id] = DecisaoLoteItemOut(
+                    id=leitura_id, ok=True, revisao_id=revisao_id
+                )
             continue
         leitura = db.scalar(select(Leitura).where(Leitura.id == leitura_id).with_for_update())
         if leitura is None:

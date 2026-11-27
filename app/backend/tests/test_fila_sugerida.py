@@ -52,6 +52,18 @@ def na_fila(
     return lei
 
 
+@pytest.fixture
+def v3_vigente(monkeypatch):
+    """A API resolve a politica vigente pelo detector configurado; aqui, a v3."""
+    from types import SimpleNamespace
+
+    from inspecao.routers import metricas
+
+    monkeypatch.setattr(
+        metricas.sinais, "politica_ativa", lambda: SimpleNamespace(versao="politica@v3")
+    )
+
+
 def reservar(db, lei, usuario_id, minutos=10):
     lei.reservado_por = usuario_id
     lei.reservado_ate = datetime.now(UTC) + timedelta(minutes=minutos)
@@ -183,7 +195,7 @@ def test_resumo_por_fila(client, db_session, reais, lote_fila):
 def test_resumo_mostra_leitura_sem_sugestao(client, db_session, reais, lote_fila):
     na_fila(db_session, lote_fila, None, 0.5)
     corpo = client.get("/fila-humana/resumo", headers=login(client, reais["auditor"])).json()
-    assert {"fila": None, "total": 1, "livres": 1} in corpo["filas"]
+    assert {"fila": None, "total": 1, "livres": 1, "motivos": []} in corpo["filas"]
 
 
 # ------------------------------------------------------------------ decisao em lote
@@ -326,7 +338,9 @@ def test_permissao_da_fila_e_da_metrica(client, reais):
 # ------------------------------------------------------- sugestao x decisao
 
 
-def test_concordancia_sugestao_x_decisao_por_fila(client, db_session, reais, contas, lote_fila):
+def test_concordancia_sugestao_x_decisao_por_fila(
+    client, db_session, reais, contas, lote_fila, v3_vigente
+):
     m = [{"motivo": "reflexo", "p": 0.6}, {"motivo": "foco", "p": 0.3}]
     casos = [
         # (fila sugerida, decisao, motivo v2.2)
@@ -340,12 +354,12 @@ def test_concordancia_sugestao_x_decisao_por_fila(client, db_session, reais, con
     ]
     cab = login(client, reais["auditor"])
     for fila, decisao, motivo in casos:
-        lei = na_fila(db_session, lote_fila, fila, 0.5, m)
+        lei = na_fila(db_session, lote_fila, fila, 0.5, m, politica="politica@v3")
         db_session.commit()
         corpo = {"decisao": decisao} | ({"motivo_analista": motivo} if motivo else {})
         assert client.post(f"/fila-humana/{lei.id}/decisao", json=corpo, headers=cab).is_success
     # decisao de conta de teste (E2E) nao conta
-    lei = na_fila(db_session, lote_fila, "sugere_reprovar", 0.9, m)
+    lei = na_fila(db_session, lote_fila, "sugere_reprovar", 0.9, m, politica="politica@v3")
     db_session.commit()
     client.post(
         f"/fila-humana/{lei.id}/decisao",
@@ -493,7 +507,7 @@ def test_reenvio_do_lote_diferencia_ja_decidido_por_voce_e_aceita_chave(
     assert r["itens"][0]["ok"] is False
 
 
-def test_metrica_separa_unitaria_lote_e_politica(client, db_session, reais, lote_fila):
+def test_metrica_separa_unitaria_lote_e_politica(client, db_session, reais, lote_fila, v3_vigente):
     cab = login(client, reais["auditor"])
     m = [{"motivo": "reflexo", "p": 0.6}, {"motivo": "foco", "p": 0.3}]
     # v3: 2 unitarias em sugere_reprovar (1 concorda), 3 confirmar_leitura aprovadas em lote
@@ -520,7 +534,9 @@ def test_metrica_separa_unitaria_lote_e_politica(client, db_session, reais, lote
 
     sup = login(client, reais["supervisor"])
     corpo = client.get("/metricas/sugestao", headers=sup).json()
-    assert (corpo["decididas"], corpo["decididas_em_lote"]) == (3, 3)
+    # topo: so a politica vigente (v3); a v1 so aparece em por_politica
+    assert corpo["politica"] == "politica@v3"
+    assert (corpo["decididas"], corpo["decididas_em_lote"]) == (2, 3)
     conf = next(f for f in corpo["filas"] if f["fila"] == "confirmar_leitura")
     assert (conf["decididas"], conf["concordancia"], conf["em_lote"]) == (0, None, 0)
     conf_lote = next(f for f in corpo["filas_lote"] if f["fila"] == "confirmar_leitura")
@@ -533,13 +549,22 @@ def test_metrica_separa_unitaria_lote_e_politica(client, db_session, reais, lote
     assert (rep_v1["decididas"], rep_v1["concordancia"]) == (1, 1.0)
     # top-k: amplo conta o `outro` da v1; o do modelo nao
     rep = next(f for f in corpo["filas"] if f["fila"] == "sugere_reprovar")
-    assert (rep["reprovadas_com_motivo_sugerido"], rep["motivo_top1"]) == (2, 0.5)
+    assert (rep["reprovadas_com_motivo_sugerido"], rep["motivo_top1"]) == (1, 1.0)
     assert (rep["reprovadas_com_motivo_do_modelo"], rep["motivo_top1_modelo"]) == (1, 1.0)
+    # v1: o top-k amplo conta o `outro`; o do modelo nao se aplica (sem cabeca de motivo)
+    assert (rep_v1["reprovadas_com_motivo_sugerido"], rep_v1["motivo_top1"]) == (1, 0.0)
+    assert (rep_v1["reprovadas_com_motivo_do_modelo"], rep_v1["motivo_top1_modelo"]) == (
+        None,
+        None,
+    )
+    so_v1 = client.get("/metricas/sugestao", params={"politica": "politica@v1"}, headers=sup)
+    assert so_v1.json()["politica"] == "politica@v1" and so_v1.json()["decididas"] == 1
+    assert len(so_v1.json()["por_politica"]) == 2  # por_politica traz todas
     so_v3 = client.get("/metricas/sugestao", params={"politica": "politica@v3"}, headers=sup)
     assert so_v3.json()["politica"] == "politica@v3" and so_v3.json()["decididas"] == 2
 
 
-def test_topk_do_modelo_exclui_sem_display(client, db_session, reais, lote_fila):
+def test_topk_do_modelo_exclui_sem_display(client, db_session, reais, lote_fila, v3_vigente):
     m = [{"motivo": "foco", "p": 0.9}, {"motivo": "reflexo", "p": 0.05}]
     cab = login(client, reais["auditor"])
     for cena in ("sem_display", "digital"):
@@ -557,29 +582,43 @@ def test_topk_do_modelo_exclui_sem_display(client, db_session, reais, lote_fila)
     assert (rep["reprovadas_com_motivo_sugerido"], rep["reprovadas_com_motivo_do_modelo"]) == (2, 1)
 
 
-def test_aprovacao_em_lote_de_confirmar_fica_fora_do_active_learning(
-    client, db_session, reais, lote_fila
-):
+def test_toda_decisao_em_lote_fica_fora_do_active_learning(client, db_session, reais, lote_fila):
+    """Aprovar `confirmar_leitura` e reprovar `sugere_reprovar` em lote concordam com a
+    maquina por construcao: nenhum rotulo de lote entra no veredito de producao (que alimenta
+    a concordancia maquina x humano, o drift e o contador da auto-aprovacao)."""
     from inspecao.monitoramento import sinais
 
     cab = login(client, reais["auditor"])
-    lote_conf = na_fila(db_session, lote_fila, "confirmar_leitura", 0.1)
-    lote_atencao = na_fila(db_session, lote_fila, "atencao", 0.75)
+    aprovada_lote = na_fila(db_session, lote_fila, "confirmar_leitura", 0.1)
+    reprovada_lote = na_fila(db_session, lote_fila, "sugere_reprovar", 0.95)
     unitaria = na_fila(db_session, lote_fila, "confirmar_leitura", 0.1)
+    reprovada_unitaria = na_fila(db_session, lote_fila, "sugere_reprovar", 0.95)
     db_session.commit()
-    for ids in ([lote_conf.id], [lote_atencao.id]):
-        client.post(
-            "/fila-humana/decisao-lote", json={"ids": ids, "decisao": "aprovada"}, headers=cab
-        )
+    client.post(
+        "/fila-humana/decisao-lote",
+        json={"ids": [aprovada_lote.id], "decisao": "aprovada"},
+        headers=cab,
+    )
+    client.post(
+        "/fila-humana/decisao-lote",
+        json={"ids": [reprovada_lote.id], "decisao": "reprovada", "motivo": "fora_de_foco"},
+        headers=cab,
+    )
     client.post(f"/fila-humana/{unitaria.id}/decisao", json={"decisao": "aprovada"}, headers=cab)
+    client.post(
+        f"/fila-humana/{reprovada_unitaria.id}/decisao",
+        json={"decisao": "reprovada", "motivo": "fora_de_foco"},
+        headers=cab,
+    )
 
     def foto(lei):
         return db_session.scalar(select(Foto.id).where(Foto.leitura_id == lei.id))
 
     padrao = sinais.veredito_producao(db_session)
-    assert foto(lote_conf) not in padrao
-    assert foto(lote_atencao) in padrao and foto(unitaria) in padrao
-    assert foto(lote_conf) in sinais.veredito_producao(db_session, incluir_lote_confirmado=True)
+    assert foto(aprovada_lote) not in padrao and foto(reprovada_lote) not in padrao
+    assert padrao[foto(unitaria)] is True and padrao[foto(reprovada_unitaria)] is False
+    todos = sinais.veredito_producao(db_session, incluir_lote=True)
+    assert todos[foto(aprovada_lote)] is True and todos[foto(reprovada_lote)] is False
 
 
 def test_dois_lotes_concorrentes_sem_deadlock_nem_dupla_decisao():
@@ -670,10 +709,103 @@ def test_filtro_pelo_motivo_top1_e_sem_sugestao(client, db_session, reais, lote_
     assert ids(fila="sugere_reprovar", motivo="foco") == [a.id, b.id]
     assert len(ids(motivo="reflexo")) == 1
     assert ids(sem_sugestao=True) == [legado.id]
-    assert client.get("/fila-humana", params={"motivo": "outro"}, headers=cab).status_code == 422
+    assert (
+        client.get("/fila-humana", params={"motivo": "inventado"}, headers=cab).status_code == 422
+    )
+    assert ids(motivo="display_apagado") == []  # aceito: vocabulario das politicas legadas
     r = client.get("/fila-humana", params={"fila": "atencao", "sem_sugestao": True}, headers=cab)
     assert r.status_code == 422
     r = client.post("/fila-humana/proxima", params={"motivo": "foco"}, headers=cab)
     assert r.json()["id"] in (a.id, b.id)
     r = client.post("/fila-humana/proxima", params={"sem_sugestao": True}, headers=cab)
     assert r.json()["id"] == legado.id
+
+
+def test_metrica_sem_politica_vigente_resolvida_e_503(client, reais, monkeypatch):
+    from inspecao.inference.detector import DetectorMalConfigurado
+    from inspecao.routers import metricas
+
+    def falha():
+        raise DetectorMalConfigurado("detector de qualidade mal configurado: teste")
+
+    monkeypatch.setattr(metricas.sinais, "politica_ativa", falha)
+    r = client.get("/metricas/sugestao", headers=login(client, reais["supervisor"]))
+    assert r.status_code == 503 and "mal configurado" in r.json()["detail"]
+
+
+def test_grupos_de_politica_pelo_numero_da_versao(
+    client, db_session, reais, lote_fila, monkeypatch
+):
+    from inspecao.inference.politica import numero_da_versao, ordem_da_versao
+    from inspecao.routers import fila_humana
+
+    assert numero_da_versao("politica@v10") == 10 and numero_da_versao("x") is None
+    assert sorted(["politica@v9", None, "politica@v10"], key=ordem_da_versao) == [
+        "politica@v10",
+        "politica@v9",
+        None,
+    ]
+    monkeypatch.setattr(fila_humana, "_politica_vigente", lambda: None)
+    v9 = na_fila(db_session, lote_fila, "sugere_reprovar", 0.99, politica="politica@v9")
+    v10 = na_fila(db_session, lote_fila, "sugere_reprovar", 0.5, politica="politica@v10")
+    r = client.get(
+        "/fila-humana", params={"fila": "sugere_reprovar"}, headers=login(client, reais["auditor"])
+    )
+    assert [i["id"] for i in r.json()["itens"]] == [v10.id, v9.id]
+
+
+def test_chave_reusada_com_outra_decisao_e_recusada(client, db_session, reais, lote_fila):
+    a = na_fila(db_session, lote_fila, "sugere_reprovar", 0.9)
+    db_session.commit()
+    cab = login(client, reais["auditor"])
+    corpo = {"ids": [a.id], "decisao": "reprovada", "motivo": "glare", "chave_idempotencia": "k"}
+    assert client.post("/fila-humana/decisao-lote", json=corpo, headers=cab).json()["aceitas"] == 1
+    outro_motivo = corpo | {"motivo": "fora_de_foco"}
+    r = client.post("/fila-humana/decisao-lote", json=outro_motivo, headers=cab).json()
+    assert (r["itens"][0]["ok"], r["itens"][0]["recusa"]) == (False, "chave_com_outra_decisao")
+    outra_decisao = {"ids": [a.id], "decisao": "aprovada", "chave_idempotencia": "k"}
+    r = client.post("/fila-humana/decisao-lote", json=outra_decisao, headers=cab).json()
+    assert r["itens"][0]["recusa"] == "chave_com_outra_decisao"
+
+
+def test_resumo_traz_politica_vigente_e_motivos_top1(
+    client, db_session, reais, lote_fila, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from inspecao.routers import fila_humana
+
+    monkeypatch.setattr(
+        fila_humana.sinais,
+        "politica_ativa",
+        lambda: SimpleNamespace(versao="politica@v3", rodada="rodada-ficticia"),
+    )
+    foco = [{"motivo": "foco", "p": 0.7}, {"motivo": "reflexo", "p": 0.2}]
+    reflexo = [{"motivo": "reflexo", "p": 0.6}, {"motivo": "foco", "p": 0.3}]
+    a = na_fila(db_session, lote_fila, "sugere_reprovar", 0.95, foco)
+    na_fila(db_session, lote_fila, "sugere_reprovar", 0.9, foco)
+    na_fila(db_session, lote_fila, "sugere_reprovar", 0.99, reflexo)
+    na_fila(db_session, lote_fila, "atencao", 0.75, reflexo)
+    na_fila(db_session, lote_fila, "confirmar_leitura", 0.1)  # sem motivo
+    reservar(db_session, a, reais["auditor2"].id)
+    corpo = client.get("/fila-humana/resumo", headers=login(client, reais["auditor"])).json()
+    assert corpo["politica_vigente"] == {"versao": "politica@v3", "rodada": "rodada-ficticia"}
+    filas = {f["fila"]: f["motivos"] for f in corpo["filas"]}
+    assert filas["sugere_reprovar"] == [
+        {"motivo": "foco", "total": 2, "livres": 1},
+        {"motivo": "reflexo", "total": 1, "livres": 1},
+    ]
+    assert filas["atencao"] == [{"motivo": "reflexo", "total": 1, "livres": 1}]
+    assert filas["confirmar_leitura"] == [] and filas["sem_foto"] == []
+
+
+def test_resumo_sem_politica_vigente_resolvida(client, db_session, reais, monkeypatch):
+    from inspecao.inference.detector import DetectorMalConfigurado
+    from inspecao.routers import fila_humana
+
+    def falha():
+        raise DetectorMalConfigurado("teste")
+
+    monkeypatch.setattr(fila_humana.sinais, "politica_ativa", falha)
+    r = client.get("/fila-humana/resumo", headers=login(client, reais["auditor"]))
+    assert r.status_code == 200 and r.json()["politica_vigente"] is None

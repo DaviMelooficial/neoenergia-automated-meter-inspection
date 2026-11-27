@@ -258,7 +258,13 @@ class DecisaoLoteIn(_MotivoIn):
         return self
 
 
-RecusaLote = Literal["nao_encontrada", "indisponivel", "fila_mudou", "ja_decidida_por_voce"]
+RecusaLote = Literal[
+    "nao_encontrada",
+    "indisponivel",
+    "fila_mudou",
+    "ja_decidida_por_voce",
+    "chave_com_outra_decisao",
+]
 
 
 class DecisaoLoteItemOut(BaseModel):
@@ -276,18 +282,40 @@ class DecisaoLoteOut(BaseModel):
     itens: list[DecisaoLoteItemOut]
 
 
+class ResumoMotivoOut(BaseModel):
+    """Leituras da fila cujo motivo sugerido mais provavel (top-1) e `motivo`."""
+
+    motivo: MotivoAnalista
+    total: int
+    livres: int
+
+
 class ResumoFilaOut(BaseModel):
     """`fila` nula: leitura na fila humana sem sugestao (so dado anterior a solucao v2)."""
 
     fila: FilaSugerida | None
     total: int
     livres: int = Field(description="sem reserva ativa de outro analista")
+    motivos: list[ResumoMotivoOut] | None = Field(
+        default=None,
+        description="contagem por motivo top-1 sugerido, so os motivos presentes na fila",
+    )
+
+
+class PoliticaVigenteOut(BaseModel):
+    versao: str
+    rodada: str | None = None
 
 
 class ResumoFilaHumanaOut(BaseModel):
     total: int
     livres: int
     filas: list[ResumoFilaOut]
+    politica_vigente: PoliticaVigenteOut | None = Field(
+        default=None,
+        description="politica do detector configurado (a que sugere agora); nula se a API "
+        "nao consegue resolve-la",
+    )
 
 
 class ResolverQuarentenaIn(BaseModel):
@@ -748,7 +776,8 @@ class ConcordanciaFilaOut(BaseModel):
     reprovadas_com_motivo_do_modelo: int | None = Field(
         default=None,
         description="reprovadas por reflexo, foco, obstrucao ou distancia, com motivo sugerido "
-        "e cena prevista diferente de sem_display: o denominador do top-k do modelo",
+        "e cena prevista diferente de sem_display: o denominador do top-k do modelo. Nulo (e "
+        "os top-k do modelo tambem) em politica sem cabeca de motivo (so a v3 tem)",
     )
     motivo_top1_modelo: float | None = None
     motivo_top2_modelo: float | None = None
@@ -763,13 +792,17 @@ class ConcordanciaPoliticaOut(BaseModel):
 
 
 class ConcordanciaSugestaoOut(BaseModel):
-    """`decididas`/`filas`: so decisoes UNITARIAS (o numero principal; aprovar em lote a fila
-    `confirmar_leitura` concorda por construcao). Lote a parte em `filas_lote`. Com
-    `politica`, tudo restrito a ela; sem, `por_politica` separa as politicas."""
+    """`decididas`/`filas`: so decisoes UNITARIAS (o numero principal; decidir em lote
+    concorda com a sugestao por construcao) e de UMA politica, a de `politica` (a pedida ou,
+    sem filtro, a vigente). Lote a parte em `filas_lote`. `por_politica` traz todas as
+    politicas, cada uma com os seus blocos."""
 
     decididas: int
     filas: list[ConcordanciaFilaOut]
-    politica: str | None = None
+    politica: str | None = Field(
+        default=None,
+        description="a politica que o topo representa: a pedida em `politica` ou a vigente",
+    )
     decididas_em_lote: int | None = None
     filas_lote: list[ConcordanciaFilaOut] | None = None
     por_politica: list[ConcordanciaPoliticaOut] | None = None

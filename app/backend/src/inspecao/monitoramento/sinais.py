@@ -23,6 +23,7 @@ Definicoes (as mesmas em todos os endpoints):
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any
 
 from sqlalchemy import func, select
@@ -43,14 +44,39 @@ LIMIAR_EXPLORATORIO = 0.05
 
 def politica_ativa() -> Politica:
     """A politica que o worker aplica hoje: a do detector configurado (`politica_para`,
-    a mesma resolucao do worker), e nao `POLITICA_ATUAL`."""
-    from inspecao.config import get_settings
-    from inspecao.inference.detector import DetectorMalConfigurado, nome_do_detector
+    a mesma resolucao do worker), e nao `POLITICA_ATUAL`.
 
+    Cache por processo, pela configuracao do detector e pelo `stat` (mtime e tamanho) do
+    `<versao>.json`: o json nao e relido nem revalidado a cada request, so quando o arquivo
+    muda (um `stat` por chamada). Erro nao entra no cache."""
+    from inspecao.config import get_settings
+    from inspecao.inference.detector import DetectorMalConfigurado
+
+    s = get_settings()
+    contrato = s.caminho_absoluto(s.modelo_qualidade_path).with_suffix(".json")
     try:
-        return politica_mod.politica_para(nome_do_detector(get_settings()))
+        st = contrato.stat()
+        versao_do_arquivo = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        versao_do_arquivo = None
+    chave = (
+        s.detector_qualidade,
+        s.modelo_qualidade_ativo,
+        str(contrato),
+        versao_do_arquivo,
+    )
+    try:
+        return _politica_do_detector(chave)
     except (RuntimeError, LookupError) as erro:
         raise DetectorMalConfigurado(f"detector de qualidade mal configurado: {erro}") from erro
+
+
+@lru_cache(maxsize=8)
+def _politica_do_detector(chave: tuple) -> Politica:
+    from inspecao.config import get_settings
+    from inspecao.inference.detector import nome_do_detector
+
+    return politica_mod.politica_para(nome_do_detector(get_settings()))
 
 
 def obter_politica(versao: str | None) -> Politica:
@@ -104,11 +130,11 @@ def ultimos_resultados(db: Session, modelo: str | None) -> list[Resultado]:
     return [Resultado(lote, foto, saida) for lote, foto, saida in db.execute(consulta)]
 
 
-def veredito_producao(db: Session, incluir_lote_confirmado: bool = False) -> dict[int, bool]:
+def veredito_producao(db: Session, incluir_lote: bool = False) -> dict[int, bool]:
     """foto_id -> legivel segundo os rotulos `producao` (ver docstring do modulo). Por
-    padrao sem as aprovacoes em lote da fila `confirmar_leitura`
-    (`rotulagem.producao.aprovacao_em_lote_confirmada`)."""
-    from inspecao.rotulagem.producao import aprovacao_em_lote_confirmada
+    padrao sem os rotulos de decisao em lote, que concordam com a sugestao por construcao
+    (`rotulagem.producao.decisao_em_lote`)."""
+    from inspecao.rotulagem.producao import decisao_em_lote
 
     consulta = (
         select(Rotulo.foto_id, func.bool_and(Rotulo.legivel))
@@ -119,8 +145,8 @@ def veredito_producao(db: Session, incluir_lote_confirmado: bool = False) -> dic
         )
         .group_by(Rotulo.foto_id)
     )
-    if not incluir_lote_confirmado:
-        consulta = consulta.where(~aprovacao_em_lote_confirmada())
+    if not incluir_lote:
+        consulta = consulta.where(~decisao_em_lote())
     return dict(db.execute(consulta).tuples().all())
 
 

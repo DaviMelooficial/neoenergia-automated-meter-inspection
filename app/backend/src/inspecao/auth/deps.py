@@ -20,6 +20,16 @@ _bearer = HTTPBearer(auto_error=False)
 ROTAS_COM_SENHA_EXPIRADA = {"/auth/senha", "/auth/me", "/auth/logout"}
 
 
+def _rota_sem_prefixo(request: Request) -> str:
+    """Caminho sem o root_path ("/api"): atras do nginx ou do proxy do vite a requisicao
+    chega como /api/auth/senha, e a lista acima e relativa a raiz da API."""
+    caminho = request.url.path
+    raiz = request.scope.get("root_path", "")
+    if raiz and caminho.startswith(raiz + "/"):
+        return caminho[len(raiz) :]
+    return caminho
+
+
 def origem_da_requisicao(request: Request) -> Origem:
     """IP de origem. X-Forwarded-For so conta atras de proxy confiavel, e ai vale a
     entrada mais a direita: e a que o proxy acrescentou, as demais sao do cliente."""
@@ -52,7 +62,8 @@ def get_current_user(
 
     # Senha inicial ainda em uso: so pode trocar a senha, ver o proprio perfil ou sair.
     # Aplicado no servidor; o frontend esconder telas nao e controle de acesso.
-    if usuario.senha_alterada_em is None and request.url.path not in ROTAS_COM_SENHA_EXPIRADA:
+    rota = _rota_sem_prefixo(request)
+    if usuario.senha_alterada_em is None and rota not in ROTAS_COM_SENHA_EXPIRADA:
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
             {"codigo": "senha_expirada", "mensagem": "troque a senha inicial antes de continuar"},

@@ -273,6 +273,24 @@ def test_senha_inicial_bloqueia_tudo_menos_troca_perfil_e_logout(client, db_sess
     assert client.get("/lotes", headers=cab).status_code == 200
 
 
+def test_senha_inicial_troca_pelo_caminho_com_prefixo_api(client, db_session):
+    """O front chama /api/auth/senha (nginx e proxy do vite mantem o prefixo): a troca da
+    senha inicial precisa passar tambem por esse caminho, e o resto continua bloqueado."""
+    conta = criar_usuario(db_session, "novato.api@teste.com.br", Papel.AUDITOR)
+    db_session.get(Usuario, conta.id).senha_alterada_em = None
+    db_session.flush()
+    cab = login(client, conta)
+
+    assert client.get("/api/lotes", headers=cab).status_code == 403
+    assert client.get("/api/auth/me", headers=cab).status_code == 200
+    r = client.post(
+        "/api/auth/senha",
+        headers=cab,
+        json={"senha_atual": SENHA, "senha_nova": "nova-senha-forte-2"},
+    )
+    assert r.status_code == 204
+
+
 def test_token_de_usuario_desativado_deixa_de_valer(client, contas, db_session):
     cab = login(client, contas["auditor"])
     assert client.get("/lotes", headers=cab).status_code == 200

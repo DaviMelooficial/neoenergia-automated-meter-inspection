@@ -273,6 +273,18 @@ class DecisaoLoteItemOut(BaseModel):
     revisao_id: int | None = None
     erro: str | None = None
     recusa: RecusaLote | None = Field(default=None, description="codigo da recusa")
+    # Aditivos: em `ja_decidida_por_voce` e `chave_com_outra_decisao`, o que este analista
+    # gravou no item, e se difere do pedido neste lote (decisao ou motivo).
+    decisao_gravada: DecisaoHumana | None = Field(
+        default=None, description="a decisao que voce ja gravou no item (so nessas recusas)"
+    )
+    motivo_gravado: MotivoAnalista | None = Field(
+        default=None, description="o motivo dessa decisao, no vocabulario v2.2"
+    )
+    difere_do_pedido: bool | None = Field(
+        default=None,
+        description="true se a decisao ou o motivo gravados diferem dos pedidos neste lote",
+    )
 
 
 class DecisaoLoteOut(BaseModel):

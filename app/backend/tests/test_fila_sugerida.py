@@ -262,7 +262,12 @@ def test_decisao_em_lote_recusa_por_id_sem_derrubar_os_outros(client, db_session
         "revisao_id": None,
         "erro": ITEM_INDISPONIVEL,
         "recusa": "indisponivel",
+        # so a decisao do proprio analista volta; a de outro nao (sem oraculo)
+        "decisao_gravada": None,
+        "motivo_gravado": None,
+        "difere_do_pedido": None,
     }
+    assert itens[decidida.id]["decisao_gravada"] is None
     assert itens[inexistente]["erro"] == LEITURA_NAO_ENCONTRADA
     assert itens[decidida.id]["erro"] == ITEM_INDISPONIVEL  # mesmo texto: sem oraculo
     assert itens[inexistente]["recusa"] == "nao_encontrada"
@@ -731,6 +736,38 @@ def test_metrica_sem_politica_vigente_resolvida_e_503(client, reais, monkeypatch
     monkeypatch.setattr(metricas.sinais, "politica_ativa", falha)
     r = client.get("/metricas/sugestao", headers=login(client, reais["supervisor"]))
     assert r.status_code == 503 and "mal configurado" in r.json()["detail"]
+    assert r.json()["politicas"] == []
+
+
+def test_sem_politica_vigente_o_503_lista_as_historicas(
+    client, db_session, reais, lote_fila, monkeypatch
+):
+    """Sem a vigente o topo nao existe (503), mas a consulta por uma politica historica
+    continua: o 503 traz (aditivo) as politicas com decisao, e `politica=` responde 200."""
+    from inspecao.inference.detector import DetectorMalConfigurado
+    from inspecao.routers import metricas
+
+    cab = login(client, reais["auditor"])
+    for politica in ("politica@v1", "politica@v3"):
+        lei = na_fila(db_session, lote_fila, "sugere_reprovar", 0.9, politica=politica)
+        db_session.commit()
+        r = client.post(
+            f"/fila-humana/{lei.id}/decisao",
+            json={"decisao": "reprovada", "motivo_analista": "foco"},
+            headers=cab,
+        )
+        assert r.status_code == 201, r.text
+
+    def falha():
+        raise DetectorMalConfigurado("detector de qualidade mal configurado: teste")
+
+    monkeypatch.setattr(metricas.sinais, "politica_ativa", falha)
+    sup = login(client, reais["supervisor"])
+    r = client.get("/metricas/sugestao", headers=sup)
+    assert r.status_code == 503 and "mal configurado" in r.json()["detail"]
+    assert r.json()["politicas"] == ["politica@v3", "politica@v1"]
+    r = client.get("/metricas/sugestao", params={"politica": "politica@v1"}, headers=sup)
+    assert r.status_code == 200 and r.json()["decididas"] == 1
 
 
 def test_grupos_de_politica_pelo_numero_da_versao(
@@ -766,6 +803,47 @@ def test_chave_reusada_com_outra_decisao_e_recusada(client, db_session, reais, l
     outra_decisao = {"ids": [a.id], "decisao": "aprovada", "chave_idempotencia": "k"}
     r = client.post("/fila-humana/decisao-lote", json=outra_decisao, headers=cab).json()
     assert r["itens"][0]["recusa"] == "chave_com_outra_decisao"
+    item = r["itens"][0]
+    assert (item["decisao_gravada"], item["motivo_gravado"], item["difere_do_pedido"]) == (
+        "reprovada",
+        "reflexo",
+        True,
+    )
+
+
+def test_ja_decidida_por_voce_diz_a_decisao_gravada(client, db_session, reais, lote_fila):
+    """Lote que pede outra decisao para item que o analista ja decidiu (outra chave ou
+    sem chave): a recusa continua `ja_decidida_por_voce`, e os campos aditivos dizem o
+    que foi gravado e se difere do pedido."""
+    a = na_fila(db_session, lote_fila, "sugere_reprovar", 0.9)
+    b = na_fila(db_session, lote_fila, "sugere_reprovar", 0.8)
+    db_session.commit()
+    cab = login(client, reais["auditor"])
+    r = client.post(
+        f"/fila-humana/{a.id}/decisao",
+        json={"decisao": "reprovada", "motivo_analista": "foco"},
+        headers=cab,
+    )
+    assert r.status_code == 201
+    corpo = {"ids": [b.id], "decisao": "aprovada", "fila": "sugere_reprovar"}
+    assert client.post("/fila-humana/decisao-lote", json=corpo, headers=cab).json()["aceitas"] == 1
+
+    pedido = {"ids": [a.id, b.id], "decisao": "aprovada", "fila": "sugere_reprovar"}
+    r = client.post("/fila-humana/decisao-lote", json=pedido, headers=cab).json()
+    resumo = [
+        (i["recusa"], i["decisao_gravada"], i["motivo_gravado"], i["difere_do_pedido"])
+        for i in r["itens"]
+    ]
+    assert resumo == [
+        ("ja_decidida_por_voce", "reprovada", "foco", True),
+        ("ja_decidida_por_voce", "aprovada", None, False),
+    ]
+    # outras recusas nao ganham os campos
+    c = na_fila(db_session, lote_fila, "atencao", 0.5)
+    db_session.commit()
+    r = client.post("/fila-humana/decisao-lote", json=pedido | {"ids": [c.id]}, headers=cab)
+    item = r.json()["itens"][0]
+    assert item["recusa"] == "fila_mudou" and item["decisao_gravada"] is None
 
 
 def test_resumo_traz_politica_vigente_e_motivos_top1(

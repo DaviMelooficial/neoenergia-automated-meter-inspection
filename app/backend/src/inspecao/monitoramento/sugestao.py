@@ -118,6 +118,21 @@ def _blocos(linhas: Sequence, politica: str | None) -> dict[str, Any]:
     }
 
 
+def politicas_com_decisao(db: Session) -> list[str]:
+    """As politicas com decisao de conta real sobre fila sugerida (as de `por_politica`), da
+    mais nova para a mais antiga. Sem politica vigente, e a lista da consulta historica."""
+    versoes = db.scalars(
+        select(RevisaoHumana.politica_sugestao)
+        .where(
+            RevisaoHumana.fila_sugerida.is_not(None),
+            RevisaoHumana.politica_sugestao.is_not(None),
+            usuario_real(RevisaoHumana.usuario_id),
+        )
+        .distinct()
+    ).all()
+    return sorted(versoes, key=politica_mod.ordem_da_versao)
+
+
 def concordancia_por_fila(db: Session, politica: str) -> dict[str, Any]:
     """Topo: so a `politica` (quem chama passa a pedida ou a vigente). `por_politica`:
     todas, inclusive a do topo."""

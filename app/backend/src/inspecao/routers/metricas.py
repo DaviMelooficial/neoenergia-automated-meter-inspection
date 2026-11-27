@@ -12,6 +12,7 @@ e esta passa a ser a medida dela). Definicoes em `inspecao.monitoramento`.
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import JSONResponse
 from sqlalchemy import case, extract, func, select
 from sqlalchemy.orm import Session, aliased
 
@@ -21,6 +22,7 @@ from inspecao.config import get_settings
 from inspecao.contas_teste import decidida_por_teste, usuario_real
 from inspecao.db import get_db
 from inspecao.enums import DecisaoHumana, StatusLeitura
+from inspecao.inference.detector import DetectorMalConfigurado
 from inspecao.jobs import fila
 from inspecao.models import (
     Foto,
@@ -249,11 +251,23 @@ def concordancia_sugestao(
     politica: Annotated[
         str | None, Query(description="so as sugestoes desta politica (ex.: politica@v3)")
     ] = None,
-) -> ConcordanciaSugestaoOut:
+) -> ConcordanciaSugestaoOut | JSONResponse:
     """Por fila sugerida: decisoes do analista, concordancia com o lado sugerido e acerto
     do motivo sugerido (top-1 e top-2, amplo e no vocabulario do modelo). Unitarias no
     principal, lote a parte, e por politica. O topo e de uma politica so: a pedida ou, sem
-    `politica`, a vigente (detector configurado; sem ele, 503). Definicao em
+    `politica`, a vigente (detector configurado; sem ele, 503 com `politicas`, as que tem
+    decisao, para a consulta historica). Definicao em
     `monitoramento.sugestao`."""
-    alvo = politica or sinais.politica_ativa().versao
+    if politica:
+        alvo = politica
+    else:
+        try:
+            alvo = sinais.politica_ativa().versao
+        except DetectorMalConfigurado as erro:
+            # O 503 do handler global, mais (aditivo) as politicas com decisao: sem a vigente
+            # o supervisor ainda consulta uma politica historica pelo `politica`.
+            return JSONResponse(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                content={"detail": str(erro), "politicas": sugestao.politicas_com_decisao(db)},
+            )
     return ConcordanciaSugestaoOut.model_validate(sugestao.concordancia_por_fila(db, alvo))

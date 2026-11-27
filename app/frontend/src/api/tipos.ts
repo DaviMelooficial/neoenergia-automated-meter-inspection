@@ -564,7 +564,8 @@ export interface paths {
          * @description Por fila sugerida: decisoes do analista, concordancia com o lado sugerido e acerto
          *     do motivo sugerido (top-1 e top-2, amplo e no vocabulario do modelo). Unitarias no
          *     principal, lote a parte, e por politica. O topo e de uma politica so: a pedida ou, sem
-         *     `politica`, a vigente (detector configurado; sem ele, 503). Definicao em
+         *     `politica`, a vigente (detector configurado; sem ele, 503 com `politicas`, as que tem
+         *     decisao, para a consulta historica). Definicao em
          *     `monitoramento.sugestao`.
          */
         get: operations["concordancia_sugestao_metricas_sugestao_get"];
@@ -1132,6 +1133,15 @@ export interface components {
              * @description codigo da recusa
              */
             recusa?: ("nao_encontrada" | "indisponivel" | "fila_mudou" | "ja_decidida_por_voce" | "chave_com_outra_decisao") | null;
+            /** @description a decisao que voce ja gravou no item (so nessas recusas) */
+            decisao_gravada?: components["schemas"]["DecisaoHumana"] | null;
+            /** @description o motivo dessa decisao, no vocabulario v2.2 */
+            motivo_gravado?: components["schemas"]["MotivoAnalista"] | null;
+            /**
+             * Difere Do Pedido
+             * @description true se a decisao ou o motivo gravados diferem dos pedidos neste lote
+             */
+            difere_do_pedido?: boolean | null;
         };
         /** DecisaoLoteOut */
         DecisaoLoteOut: {

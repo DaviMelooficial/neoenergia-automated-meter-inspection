@@ -380,6 +380,25 @@ describe("Metricas", () => {
     expect(linha("Sem foto")).toHaveTextContent("—");
   });
 
+  it("fila com lado sugerido e sem decisao: traco, nao 'sem lado sugerido'", async () => {
+    m.sugestao.mockResolvedValue({
+      ...sugestao,
+      decididas: 1,
+      filas: [
+        fila("sugere_reprovar", 0, 0, 0, null),
+        fila("atencao", 0, 0, 0, null),
+        fila("confirmar_leitura", 1, 0, 1, 0),
+      ],
+    });
+    renderizar();
+    const tabela = await screen.findByTestId("tabela-sugestao");
+    const linha = (rotulo: string) => within(tabela).getByText(rotulo).closest("tr")!;
+    expect(linha("Sugere reprovar")).not.toHaveTextContent("sem lado sugerido");
+    expect(linha("Sugere reprovar").children[4]).toHaveTextContent("—");
+    expect(linha("Atenção")).toHaveTextContent("sem lado sugerido");
+    expect(linha("Confirmar leitura")).toHaveTextContent(/0,0\s*%.*aprovadas/);
+  });
+
   it("lote a parte e rotulado, fora do numero principal", async () => {
     renderizar();
     const lote = await screen.findByTestId("sugestao-lote");
@@ -436,6 +455,27 @@ describe("Metricas", () => {
       "Sem política vigente da sugestão: nenhuma politica vigente: detector nao configurado",
     );
     expect(screen.queryByText(/Não foi possível carregar parte das métricas/)).not.toBeInTheDocument();
+    // sem politicas com decisao no 503: nada para consultar
+    expect(screen.queryByTestId("seletor-politica")).not.toBeInTheDocument();
+  });
+
+  it("503 sem politica vigente: o seletor de politica historica continua disponivel", async () => {
+    m.sugestao.mockImplementation(async (p?: string) => {
+      if (p === "politica@v1") return { ...sugestao, politica: "politica@v1", decididas: 20 };
+      throw new AxiosError("503", "503", undefined, null, {
+        status: 503,
+        data: { detail: "detector mal configurado", politicas: ["politica@v3", "politica@v1"] },
+      } as AxiosResponse);
+    });
+    renderizar();
+    const card = await screen.findByTestId("sugestao-sem-vigente");
+    expect(card).toHaveTextContent("Escolha uma política histórica");
+    fireEvent.click(within(card).getByRole("textbox", { name: "política da sugestão" }));
+    fireEvent.click(await screen.findByRole("option", { name: "politica@v1" }));
+    await waitFor(() => expect(m.sugestao).toHaveBeenCalledWith("politica@v1"));
+    expect(await screen.findByText("20 decisões unitárias")).toBeInTheDocument();
+    expect(screen.getByTestId("sugestao-politica")).toHaveTextContent("Política: politica@v1");
+    expect(screen.queryByTestId("sugestao-sem-vigente")).not.toBeInTheDocument();
   });
 
   it("sem decisao com fila sugerida: mensagem de vazio", async () => {

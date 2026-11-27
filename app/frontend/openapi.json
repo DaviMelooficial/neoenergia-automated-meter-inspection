@@ -1508,7 +1508,7 @@
      "metricas"
     ],
     "summary": "Concordancia Sugestao",
-    "description": "Por fila sugerida: decisoes do analista, concordancia com o lado sugerido e acerto\ndo motivo sugerido (top-1 e top-2, amplo e no vocabulario do modelo). Unitarias no\nprincipal, lote a parte, e por politica. O topo e de uma politica so: a pedida ou, sem\n`politica`, a vigente (detector configurado; sem ele, 503). Definicao em\n`monitoramento.sugestao`.",
+    "description": "Por fila sugerida: decisoes do analista, concordancia com o lado sugerido e acerto\ndo motivo sugerido (top-1 e top-2, amplo e no vocabulario do modelo). Unitarias no\nprincipal, lote a parte, e por politica. O topo e de uma politica so: a pedida ou, sem\n`politica`, a vigente (detector configurado; sem ele, 503 com `politicas`, as que tem\ndecisao, para a consulta historica). Definicao em\n`monitoramento.sugestao`.",
     "operationId": "concordancia_sugestao_metricas_sugestao_get",
     "security": [
      {
@@ -3288,6 +3288,40 @@
       ],
       "title": "Recusa",
       "description": "codigo da recusa"
+     },
+     "decisao_gravada": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/DecisaoHumana"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "a decisao que voce ja gravou no item (so nessas recusas)"
+     },
+     "motivo_gravado": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/MotivoAnalista"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "o motivo dessa decisao, no vocabulario v2.2"
+     },
+     "difere_do_pedido": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Difere Do Pedido",
+      "description": "true se a decisao ou o motivo gravados diferem dos pedidos neste lote"
      }
     },
     "type": "object",

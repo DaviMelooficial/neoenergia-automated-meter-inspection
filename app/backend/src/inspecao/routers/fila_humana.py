@@ -22,6 +22,7 @@ from inspecao import auditoria
 from inspecao.auth.deps import Auditor
 from inspecao.db import get_db
 from inspecao.enums import (
+    MOTIVO_REPROVACAO_PARA_ANALISTA,
     DecisaoHumana,
     FilaSugerida,
     MotivoAnalista,
@@ -421,8 +422,25 @@ def decidir(leitura_id: int, dados: DecisaoIn, db: DB, usuario: Auditor) -> Revi
 DECIDIDA_HUMANO = (StatusLeitura.APROVADA_HUMANO.value, StatusLeitura.REPROVADA_HUMANO.value)
 
 
-def _recusa(leitura_id: int, recusa: str, erro: str) -> DecisaoLoteItemOut:
-    return DecisaoLoteItemOut(id=leitura_id, ok=False, erro=erro, recusa=recusa)
+def _recusa(
+    leitura_id: int,
+    recusa: str,
+    erro: str,
+    gravada: tuple[str, str | None] | None = None,
+    pedida: tuple[str, str | None] | None = None,
+) -> DecisaoLoteItemOut:
+    """`gravada`/`pedida`: (decisao, motivo gravado) do analista no item e do lote."""
+    extra = {}
+    if gravada is not None:
+        decisao, motivo = gravada
+        extra = {
+            "decisao_gravada": decisao,
+            "motivo_gravado": (
+                MOTIVO_REPROVACAO_PARA_ANALISTA[MotivoReprovacao(motivo)] if motivo else None
+            ),
+            "difere_do_pedido": gravada != pedida,
+        }
+    return DecisaoLoteItemOut(id=leitura_id, ok=False, erro=erro, recusa=recusa, **extra)
 
 
 @router.post("/decisao-lote", response_model=DecisaoLoteOut)
@@ -472,7 +490,11 @@ def decidir_em_lote(dados: DecisaoLoteIn, db: DB, usuario: Auditor) -> DecisaoLo
             revisao_id, *gravada = ja_gravadas[leitura_id]
             if tuple(gravada) != pedida:
                 resultado[leitura_id] = _recusa(
-                    leitura_id, "chave_com_outra_decisao", CHAVE_COM_OUTRA_DECISAO
+                    leitura_id,
+                    "chave_com_outra_decisao",
+                    CHAVE_COM_OUTRA_DECISAO,
+                    tuple(gravada),
+                    pedida,
                 )
             else:
                 resultado[leitura_id] = DecisaoLoteItemOut(
@@ -483,13 +505,22 @@ def decidir_em_lote(dados: DecisaoLoteIn, db: DB, usuario: Auditor) -> DecisaoLo
         if leitura is None:
             resultado[leitura_id] = _recusa(leitura_id, "nao_encontrada", LEITURA_NAO_ENCONTRADA)
             continue
-        if leitura.status_atual in DECIDIDA_HUMANO and db.scalar(
-            select(RevisaoHumana.id).where(
-                RevisaoHumana.leitura_id == leitura.id, RevisaoHumana.usuario_id == usuario.id
-            )
-        ):
+        minha = (
+            db.execute(
+                select(RevisaoHumana.decisao, RevisaoHumana.motivo)
+                .where(
+                    RevisaoHumana.leitura_id == leitura.id,
+                    RevisaoHumana.usuario_id == usuario.id,
+                )
+                .order_by(RevisaoHumana.id.desc())
+                .limit(1)
+            ).first()
+            if leitura.status_atual in DECIDIDA_HUMANO
+            else None
+        )
+        if minha is not None:
             resultado[leitura_id] = _recusa(
-                leitura_id, "ja_decidida_por_voce", JA_DECIDIDA_POR_VOCE
+                leitura_id, "ja_decidida_por_voce", JA_DECIDIDA_POR_VOCE, tuple(minha), pedida
             )
             continue
         if not _disponivel(leitura, usuario.id):

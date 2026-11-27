@@ -81,6 +81,14 @@ const LADO_SUGERIDO: Partial<Record<string, string>> = {
 };
 
 function celulaConcordancia(f: ConcordanciaFila) {
+  if (f.concordancia == null && f.fila && LADO_SUGERIDO[f.fila]) {
+    // fila com lado sugerido, mas sem decisao ainda: nada a medir
+    return (
+      <Text span size="xs" c="dimmed">
+        —
+      </Text>
+    );
+  }
   return f.concordancia == null ? (
     <Text span size="xs" c="dimmed">
       sem lado sugerido
@@ -743,6 +751,11 @@ export function Metricas() {
   const politicas = ((sg.data ?? sgGeral.data)?.por_politica ?? [])
     .map((pp) => pp.politica)
     .filter((x): x is string => x != null);
+  // No 503 a API lista (aditivo) as politicas com decisao: a consulta historica continua.
+  const historicas =
+    axios.isAxiosError(sgGeral.error) && sgGeral.error.response?.status === 503
+      ? ((sgGeral.error.response.data as { politicas?: string[] } | undefined)?.politicas ?? [])
+      : [];
   const m = q.data;
 
   return (
@@ -757,9 +770,24 @@ export function Metricas() {
         <PainelSugestao s={sg.data} politicas={politicas} politica={politica} onPolitica={setPolitica} />
       ) : semVigente ? (
         <Card withBorder data-testid="sugestao-sem-vigente">
-          <Title order={5}>Concordância com a sugestão</Title>
+          <Group justify="space-between" wrap="wrap">
+            <Title order={5}>Concordância com a sugestão</Title>
+            {historicas.length > 0 && (
+              <Select
+                aria-label="política da sugestão"
+                data={historicas}
+                value={null}
+                placeholder="consultar política histórica"
+                onChange={(v) => v && setPolitica(v)}
+                size="xs"
+                w={240}
+                data-testid="seletor-politica"
+              />
+            )}
+          </Group>
           <Text size="sm" c="dimmed" mt={4}>
             Sem política vigente da sugestão: {mensagemDeErro(sgGeral.error, "detector não configurado")}.
+            {historicas.length > 0 && " Escolha uma política histórica para ver a concordância dela."}
           </Text>
         </Card>
       ) : (

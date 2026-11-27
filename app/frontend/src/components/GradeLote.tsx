@@ -152,31 +152,46 @@ type ItemLote = DecisaoLoteOut["itens"][number];
 const textoRecusa = (i: ItemLote) => (i.recusa ? ROTULO_RECUSA[i.recusa] : (i.erro ?? "recusada"));
 const plural = (n: number, s: string, pl = `${s}s`) => `${n} ${n === 1 ? s : pl}`;
 
+/** "reprovada (Foco)" ou "aprovada": a decisao que o analista ja tinha gravado no item. */
+const comoGravada = (i: ItemLote) =>
+  i.decisao_gravada === "reprovada"
+    ? `reprovada${i.motivo_gravado ? ` (${rotuloMotivo(i.motivo_gravado)})` : ""}`
+    : "aprovada";
+
 /** Resultado de um lote: aceitas, ja decididas por voce (sucesso de reenvio) e recusadas,
- * cada recusa com o motivo em texto claro. */
+ * cada recusa com o motivo em texto claro. Ja decidida por voce com OUTRA decisao (ou
+ * motivo) que a deste lote aparece com a decisao gravada: nada mudou nesse item. */
 function ResultadoLote({ r, onFechar }: { r: DecisaoLoteOut; onFechar: () => void }) {
   const jaMinhas = r.itens.filter((i) => !i.ok && i.recusa === "ja_decidida_por_voce");
+  const divergentes = jaMinhas.filter((i) => i.difere_do_pedido);
   const recusadas = r.itens.filter((i) => !i.ok && i.recusa !== "ja_decidida_por_voce");
   const partes = [plural(r.aceitas, "aceita")];
   if (jaMinhas.length) partes.push(`${jaMinhas.length} já decidida${jaMinhas.length === 1 ? "" : "s"} por você`);
   partes.push(plural(recusadas.length, "recusada"));
   return (
     <Alert
-      color={recusadas.length > 0 ? "yellow" : "green"}
+      color={recusadas.length > 0 || divergentes.length > 0 ? "yellow" : "green"}
       title={`Lote registrado: ${partes.join(", ")}`}
       withCloseButton
       onClose={onFechar}
       role="status"
       data-testid="resultado-lote"
     >
-      {recusadas.length > 0 ? (
+      {recusadas.length > 0 || divergentes.length > 0 ? (
         <Stack gap={2}>
-          <Text size="sm">
-            As recusadas continuam na grade, marcadas, até você clicar em “Atualizar lista”.
-          </Text>
+          {recusadas.length > 0 && (
+            <Text size="sm">
+              As recusadas continuam na grade, marcadas, até você clicar em “Atualizar lista”.
+            </Text>
+          )}
           {recusadas.map((i) => (
             <Text key={i.id} size="sm" ff="monospace">
               leitura #{i.id}: {textoRecusa(i)}
+            </Text>
+          ))}
+          {divergentes.map((i) => (
+            <Text key={i.id} size="sm" ff="monospace" data-testid={`ja-decidida-${i.id}`}>
+              leitura #{i.id}: você já decidiu este item como {comoGravada(i)}; nada mudou nele
             </Text>
           ))}
         </Stack>

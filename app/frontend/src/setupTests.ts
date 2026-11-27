@@ -40,3 +40,9 @@ if (typeof URL.createObjectURL !== "function") {
 if (typeof URL.revokeObjectURL !== "function") {
   URL.revokeObjectURL = () => undefined;
 }
+
+// jsdom nao implementa scrollIntoView; o Combobox do Mantine (Select) o chama num timeout
+// ao abrir a lista, e o erro sem captura derrubava o vitest (exit 1) com os testes verdes.
+if (typeof Element.prototype.scrollIntoView !== "function") {
+  Element.prototype.scrollIntoView = () => undefined;
+}

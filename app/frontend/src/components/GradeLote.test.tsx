@@ -288,6 +288,49 @@ describe("GradeLote", () => {
     await waitFor(() => expect(screen.queryByTestId("recusada-3")).not.toBeInTheDocument());
   });
 
+  it("ja decidida por voce com outra decisao: mostra a decisao gravada", async () => {
+    f.decidirLote.mockResolvedValue({
+      decisao: "aprovada",
+      aceitas: 0,
+      recusadas: 2,
+      itens: [
+        {
+          id: 1,
+          ok: false,
+          revisao_id: null,
+          erro: "x",
+          recusa: "ja_decidida_por_voce",
+          decisao_gravada: "reprovada",
+          motivo_gravado: "foco",
+          difere_do_pedido: true,
+        },
+        {
+          id: 2,
+          ok: false,
+          revisao_id: null,
+          erro: "x",
+          recusa: "ja_decidida_por_voce",
+          decisao_gravada: "aprovada",
+          motivo_gravado: null,
+          difere_do_pedido: false,
+        },
+      ],
+    });
+    renderizar();
+    await screen.findByTestId("grade-lote");
+    fireEvent.click(sel(1));
+    fireEvent.click(sel(2), { shiftKey: true });
+    fireEvent.click(screen.getByTestId("btn-aprovar-lote"));
+    fireEvent.click(await screen.findByTestId("confirmar-lote"));
+    const resultado = await screen.findByTestId("resultado-lote");
+    expect(resultado).toHaveTextContent("Lote registrado: 0 aceitas, 2 já decididas por você, 0 recusadas");
+    expect(screen.getByTestId("ja-decidida-1")).toHaveTextContent(
+      "leitura #1: você já decidiu este item como reprovada (Foco); nada mudou nele",
+    );
+    // mesma decisao que a pedida: reenvio comum, sem aviso
+    expect(screen.queryByTestId("ja-decidida-2")).not.toBeInTheDocument();
+  });
+
   it("5xx no lote: resultado incerto, pede atualizar a lista; nada sai da grade", async () => {
     f.decidirLote.mockRejectedValue(
       new AxiosError("falha", "500", undefined, null, { status: 500, data: {} } as AxiosResponse),

@@ -13,8 +13,10 @@ import {
   Title,
 } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
+import axios from "axios";
 import { useState } from "react";
 
+import { mensagemDeErro } from "../api/client";
 import {
   FILAS,
   metricas,
@@ -85,10 +87,10 @@ function celulaConcordancia(f: ConcordanciaFila) {
     </Text>
   ) : (
     <>
-      {pct(f.concordancia)}{" "}
-      <Text span size="xs" c="dimmed">
-        {f.fila ? LADO_SUGERIDO[f.fila] : ""}
-      </Text>
+        {pct(f.concordancia)}{" "}
+        <Text span size="xs" c="dimmed">
+          {f.fila ? LADO_SUGERIDO[f.fila] : ""}
+        </Text>
     </>
   );
 }
@@ -109,7 +111,9 @@ function topK(t1: number | null | undefined, t2: number | null | undefined, n: n
 
 /** Decisoes UNITARIAS por fila: o numero principal da maquina. */
 function TabelaUnitaria({ filas }: { filas: ConcordanciaFila[] }) {
+  const semModelo = filas.every((f) => f.reprovadas_com_motivo_do_modelo == null);
   return (
+    <>
     <Table striped data-testid="tabela-sugestao">
       <Table.Thead>
         <Table.Tr>
@@ -133,13 +137,25 @@ function TabelaUnitaria({ filas }: { filas: ConcordanciaFila[] }) {
             <Table.Td>{num(f.reprovadas)}</Table.Td>
             <Table.Td>{celulaConcordancia(f)}</Table.Td>
             <Table.Td>{topK(f.motivo_top1, f.motivo_top2, f.reprovadas_com_motivo_sugerido)}</Table.Td>
-            <Table.Td>
+            <Table.Td
+              title={
+                f.reprovadas_com_motivo_do_modelo == null
+                  ? "política sem cabeça de motivo: só a v3 sugere motivo no vocabulário do modelo"
+                  : undefined
+              }
+            >
               {topK(f.motivo_top1_modelo, f.motivo_top2_modelo, f.reprovadas_com_motivo_do_modelo)}
             </Table.Td>
           </Table.Tr>
         ))}
       </Table.Tbody>
     </Table>
+    {semModelo && (
+      <Text size="xs" c="dimmed" mt={4} data-testid="sem-motivo-modelo">
+        Motivo no vocabulário do modelo: “—” nesta política, que não tem cabeça de motivo (só a v3 tem).
+      </Text>
+    )}
+    </>
   );
 }
 
@@ -159,7 +175,8 @@ export function PainelSugestao({
   onPolitica: (p: string | null) => void;
 }) {
   const filasLote = (s.filas_lote ?? []).filter((f) => f.decididas > 0);
-  const porPolitica = politica ? [] : (s.por_politica ?? []);
+  // por_politica vem sempre completo, com ou sem filtro
+  const porPolitica = s.por_politica ?? [];
   return (
     <Card withBorder data-testid="painel-sugestao">
       <Group justify="space-between" mb="xs" wrap="wrap">
@@ -167,7 +184,7 @@ export function PainelSugestao({
         <Group gap="sm">
           <Select
             aria-label="política da sugestão"
-            data={[{ value: "", label: "Todas as políticas" }, ...politicas.map((p) => ({ value: p, label: p }))]}
+            data={[{ value: "", label: "Vigente" }, ...politicas.map((p) => ({ value: p, label: p }))]}
             value={politica ?? ""}
             onChange={(v) => onPolitica(v ? v : null)}
             allowDeselect={false}
@@ -180,8 +197,19 @@ export function PainelSugestao({
           </Text>
         </Group>
       </Group>
+      <Text size="sm" mb={4} data-testid="sugestao-politica">
+        Política:{" "}
+        <Text span ff="monospace" fw={600}>
+          {s.politica ?? "—"}
+        </Text>{" "}
+        {politica === null && (
+          <Badge size="sm" variant="light" color="green">
+            vigente
+          </Badge>
+        )}
+      </Text>
       <Text size="xs" c="dimmed" mb="sm">
-        A máquina só sugere a fila; quem decide é o analista. Número principal: só decisões uma a uma.
+        Tudo abaixo, exceto a tabela por política, é só desta política. A máquina só sugere a fila; quem decide é o analista. Número principal: só decisões uma a uma.
         Concordância: em “Sugere reprovar”, a fração reprovada; em “Confirmar leitura”, a aprovada. Motivo
         top-1/top-2: entre as reprovadas com motivo sugerido, a fração em que o motivo do analista é o 1º da
         máquina, ou um dos 2 primeiros; “vocabulário do modelo” conta só reflexo, foco, obstrução e distância
@@ -257,7 +285,7 @@ export function PainelSugestao({
               {porPolitica.map((pp) => {
                 const fila = (f: string) => pp.filas.find((x) => x.fila === f);
                 return (
-                  <Table.Tr key={pp.politica ?? "sem"}>
+                  <Table.Tr key={pp.politica ?? "sem"} fw={pp.politica === s.politica ? 700 : undefined}>
                     <Table.Td ff="monospace">{pp.politica ?? "sem política"}</Table.Td>
                     <Table.Td>{num(pp.decididas)}</Table.Td>
                     <Table.Td>{num(pp.decididas_em_lote)}</Table.Td>
@@ -709,7 +737,10 @@ export function Metricas() {
     enabled: politica !== null,
   });
   const sg = politica ? sgPolitica : sgGeral;
-  const politicas = (sgGeral.data?.por_politica ?? [])
+  // Sem politica (503) a API nao tem topo: a mensagem dela vai no lugar do painel.
+  const semVigente =
+    politica === null && axios.isAxiosError(sgGeral.error) && sgGeral.error.response?.status === 503;
+  const politicas = ((sg.data ?? sgGeral.data)?.por_politica ?? [])
     .map((pp) => pp.politica)
     .filter((x): x is string => x != null);
   const m = q.data;
@@ -717,13 +748,20 @@ export function Metricas() {
   return (
     <Stack>
       <Title order={3}>Métricas de operação</Title>
-      {(q.isError || d.isError || e.isError || a.isError || sg.isError) && (
+      {(q.isError || d.isError || e.isError || a.isError || (sg.isError && !semVigente)) && (
         <Alert color="red" role="alert">
           Não foi possível carregar parte das métricas.
         </Alert>
       )}
       {sg.data ? (
         <PainelSugestao s={sg.data} politicas={politicas} politica={politica} onPolitica={setPolitica} />
+      ) : semVigente ? (
+        <Card withBorder data-testid="sugestao-sem-vigente">
+          <Title order={5}>Concordância com a sugestão</Title>
+          <Text size="sm" c="dimmed" mt={4}>
+            Sem política vigente da sugestão: {mensagemDeErro(sgGeral.error, "detector não configurado")}.
+          </Text>
+        </Card>
       ) : (
         !sg.isError && (
           <Card withBorder>

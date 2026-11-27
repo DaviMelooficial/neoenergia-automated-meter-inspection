@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import type { LeituraOut } from "../api/servicos";
 import { PainelLeitura } from "./PainelLeitura";
+import { PoliticaVigenteContext } from "./politicaVigente";
 
 type Historico = LeituraOut["historico"][number];
 
@@ -154,7 +155,9 @@ describe("PainelLeitura", () => {
     const base = { ...leitura([]), fila_sugerida: "sugere_reprovar" as const, p_reprovar: 0.9 };
     const { unmount } = render(
       <MantineProvider>
-        <PainelLeitura leitura={{ ...base, politica_sugestao: "politica@v3", rodada_sugestao: "r9", cena_prevista: "sem_display" }} />
+        <PoliticaVigenteContext.Provider value="politica@v3">
+          <PainelLeitura leitura={{ ...base, politica_sugestao: "politica@v3", rodada_sugestao: "r9", cena_prevista: "sem_display" }} />
+        </PoliticaVigenteContext.Provider>
       </MantineProvider>,
     );
     expect(screen.getByTestId("politica-sugestao")).toHaveTextContent("politica@v3 · r9");
@@ -162,13 +165,26 @@ describe("PainelLeitura", () => {
     expect(screen.getByTestId("sugestao-modelo")).toHaveTextContent("Cena prevista: sem display");
     unmount();
 
-    render(
+    const v1 = { ...base, politica_sugestao: "politica@v1", cena_prevista: "nao_medidor" };
+    const segundo = render(
       <MantineProvider>
-        <PainelLeitura leitura={{ ...base, politica_sugestao: "politica@v1", cena_prevista: "nao_medidor" }} />
+        <PoliticaVigenteContext.Provider value="politica@v3">
+          <PainelLeitura leitura={v1} />
+        </PoliticaVigenteContext.Provider>
       </MantineProvider>,
     );
     expect(screen.getByTestId("sugestao-legada")).toHaveTextContent("legado");
     expect(screen.getByTestId("politica-sugestao")).toHaveTextContent("política anterior à vigente");
     expect(screen.getByTestId("sugestao-modelo")).toHaveTextContent("Cena prevista: não é medidor");
+    segundo.unmount();
+
+    // vigente desconhecida (resumo sem politica_vigente): nada e marcado como legado
+    render(
+      <MantineProvider>
+        <PainelLeitura leitura={v1} />
+      </MantineProvider>,
+    );
+    expect(screen.queryByTestId("sugestao-legada")).not.toBeInTheDocument();
+    expect(screen.getByTestId("politica-sugestao")).toHaveTextContent("politica@v1");
   });
 });

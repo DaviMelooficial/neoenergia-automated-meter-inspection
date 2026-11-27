@@ -27,6 +27,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { mensagemDeErro, SessaoExpirada } from "../api/client";
 import {
   fila,
+  MOTIVOS,
   ROTULO_RECUSA,
   rotuloMotivo,
   type DecisaoLoteOut,
@@ -34,17 +35,18 @@ import {
   type LeituraResumoOut,
   type MotivoAnalista,
   type MotivoFiltro,
+  type ResumoMotivo,
 } from "../api/servicos";
 import { DialogoLote, type PedidoLote } from "./DialogoLote";
 import { chaveFoto, useFoto } from "./fotos";
-import { MotivosSugeridos, sugestaoLegada, SugestaoModelo } from "./PainelLeitura";
+import { MotivosSugeridos, SugestaoModelo } from "./PainelLeitura";
+import { sugestaoLegada, usePoliticaVigente } from "./politicaVigente";
 import { aplicarClique } from "./selecao";
 import { VisualizadorFoto } from "./VisualizadorFoto";
 
 /** Filtro pelo 1o motivo sugerido, aplicado pela API (`motivo=`): paginacao e total valem
  * para o motivo escolhido. Leitura sem motivo sugerido so aparece em "Todos". */
 type FiltroMotivo = MotivoFiltro | null;
-const MOTIVOS_FILTRO: MotivoFiltro[] = ["foco", "reflexo", "obstrucao", "distancia"];
 
 /** Uma tentativa de lote: o reenvio (resultado incerto) usa a MESMA chave de idempotencia. */
 interface Tentativa {
@@ -70,6 +72,9 @@ interface Props {
   /** Motivo e observacao ja preenchidos ao abrir o dialogo de reprovar (sem foto: "outro"). */
   motivoPadrao?: MotivoAnalista;
   observacaoPadrao?: string;
+  /** Contagem da fila inteira por 1o motivo sugerido (`resumo.filas[].motivos`, so os
+   * presentes). Ausente (resumo falhou): chips de todos os motivos, sem contagem. */
+  motivos?: ResumoMotivo[] | null;
   onDecidiu?: () => void;
 }
 
@@ -192,6 +197,7 @@ function nadaDecidido(err: unknown): boolean {
 
 export function GradeLote(p: Props) {
   const qc = useQueryClient();
+  const vigente = usePoliticaVigente();
   const [pagina, setPagina] = useState(1);
   const [porPagina, setPorPagina] = useState(TAMANHOS[0]);
   const [filtro, setFiltro] = useState<FiltroMotivo>(null);
@@ -359,6 +365,15 @@ export function GradeLote(p: Props) {
     void consulta.refetch();
   };
 
+  // Chips: os motivos presentes na fila, na ordem do vocabulario, com a contagem livre da
+  // fila inteira; sem resumo, todos os motivos sem contagem. O filtro ativo fica sempre.
+  const chipsMotivo = MOTIVOS.filter(
+    (m) => !p.motivos || p.motivos.some((x) => x.motivo === m.valor) || m.valor === filtro,
+  ).map((m) => ({
+    valor: m.valor,
+    rotulo: rotuloMotivo(m.valor),
+    livres: p.motivos ? (p.motivos.find((x) => x.motivo === m.valor)?.livres ?? 0) : null,
+  }));
   const total = consulta.data?.total ?? 0;
   const paginas = Math.max(1, Math.ceil(total / Number(porPagina)));
   const nSel = selecionadosVisiveis.length;
@@ -437,9 +452,10 @@ export function GradeLote(p: Props) {
               <Chip value="todos" size="xs">
                 Todos
               </Chip>
-              {MOTIVOS_FILTRO.map((m) => (
-                <Chip key={m} value={m} size="xs">
-                  {rotuloMotivo(m)}
+              {chipsMotivo.map((m) => (
+                <Chip key={m.valor} value={m.valor} size="xs">
+                  {m.rotulo}
+                  {m.livres != null && ` (${m.livres})`}
                 </Chip>
               ))}
             </Group>
@@ -447,8 +463,8 @@ export function GradeLote(p: Props) {
           <Text size="xs" c="dimmed" data-testid="total-filtro">
             {consulta.data
               ? `${total} na fila${filtro ? ` com 1º motivo ${rotuloMotivo(filtro)}` : ""}`
-              : ""}{" "}
-            (a API não dá a contagem por motivo; escolha um para ver o total)
+              : ""}
+            {p.motivos ? " · contagens: itens livres da fila inteira" : " · sem contagem por motivo (resumo indisponível)"}
           </Text>
         </Group>
       )}
@@ -520,7 +536,7 @@ export function GradeLote(p: Props) {
                 <Group justify="space-between" gap={4}>
                   {caixaSelecao(l)}
                   <Group gap={4}>
-                    {sugestaoLegada(l) && (
+                    {sugestaoLegada(l, vigente) && (
                       <Badge size="xs" color="gray" variant="outline" title={l.politica_sugestao ?? ""}>
                         legado
                       </Badge>

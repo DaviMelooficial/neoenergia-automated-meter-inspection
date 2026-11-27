@@ -2,7 +2,6 @@ import { Badge, Group, Progress, Stack, Table, Text, Title } from "@mantine/core
 
 import {
   FILAS,
-  POLITICA_VIGENTE,
   ROTULO_CENA,
   rotuloFila,
   rotuloMotivo,
@@ -10,6 +9,7 @@ import {
   type LeituraResumoOut,
   type MotivoSugerido,
 } from "../api/servicos";
+import { sugestaoLegada, usePoliticaVigente } from "./politicaVigente";
 
 const CLASSES = ["fora_de_foco", "glare", "tampa_suja", "enquadramento_incorreto", "display_apagado"];
 
@@ -49,15 +49,12 @@ export function MotivosSugeridos({ motivos, size = "sm" }: { motivos: MotivoSuge
   );
 }
 
-/** Sugestao de politica diferente da vigente: p_reprovar e cena nao se comparam com a atual. */
-export const sugestaoLegada = (l: LeituraResumoOut) =>
-  l.politica_sugestao != null && l.politica_sugestao !== POLITICA_VIGENTE;
 
 /** Sugestao da maquina na solucao v2: fila, chance de reprovar, cena e motivo provavel. */
 export function SugestaoModelo({ leitura }: { leitura: LeituraResumoOut }) {
   const cor = FILAS.find((f) => f.valor === leitura.fila_sugerida)?.cor ?? "gray";
   const motivos = leitura.motivo_sugerido ?? [];
-  const legada = sugestaoLegada(leitura);
+  const legada = sugestaoLegada(leitura, usePoliticaVigente());
   return (
     <Stack gap={6} data-testid="sugestao-modelo">
       <Group gap={6}>

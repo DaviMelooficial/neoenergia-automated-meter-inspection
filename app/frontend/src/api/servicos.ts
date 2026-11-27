@@ -32,8 +32,10 @@ export type ResumoFilaHumana = S["ResumoFilaHumanaOut"];
 export type DecisaoLoteIn = S["DecisaoLoteIn"];
 export type DecisaoLoteOut = S["DecisaoLoteOut"];
 export type RecusaLote = NonNullable<S["DecisaoLoteItemOut"]["recusa"]>;
-/** Motivos que a API filtra pelo top-1 sugerido (`motivo=` em /fila-humana e /proxima). */
-export type MotivoFiltro = "reflexo" | "foco" | "obstrucao" | "distancia";
+/** Motivo do filtro pelo top-1 sugerido (`motivo=` em /fila-humana e /proxima): todo o v2.2. */
+export type MotivoFiltro = MotivoAnalista;
+export type PoliticaVigente = S["PoliticaVigenteOut"];
+export type ResumoMotivo = S["ResumoMotivoOut"];
 
 export const ORDEM_PAPEL: Record<Papel, number> = { auditor: 1, supervisor: 2, admin: 3 };
 
@@ -87,13 +89,6 @@ export const FILAS: { valor: FilaSugerida; rotulo: string; cor: string; descrica
 export const rotuloFila = (f: FilaSugerida | null | undefined) =>
   f ? (FILAS.find((x) => x.valor === f)?.rotulo ?? f) : "sem sugestão";
 
-/**
- * Politica da sugestao vigente. A API nao expoe a politica ativa para o papel auditor
- * (so /metricas, supervisor+), entao o front fixa a versao: sugestao de outra politica e
- * mostrada como legado (p_reprovar e cena so se comparam dentro da mesma politica).
- */
-export const POLITICA_VIGENTE = "politica@v3";
-
 /** Cenas do detector: v1 tem 4 (digital, eletromecanico, ocorrencia, nao_medidor); v3 tem 3
  * (digital, eletromecanico, sem_display). Leia sempre junto com `politica_sugestao`. */
 export const ROTULO_CENA: Record<string, string> = {
@@ -110,6 +105,8 @@ export const ROTULO_RECUSA: Record<RecusaLote, string> = {
   indisponivel: "decidida ou reservada por outro analista, ou já fora da fila",
   fila_mudou: "a sugestão do modelo mudou de fila depois da listagem; confira na outra aba",
   ja_decidida_por_voce: "já decidida por você",
+  chave_com_outra_decisao:
+    "este reenvio pede decisão ou motivo diferente do lote original com a mesma chave; nada mudou neste item",
 };
 
 // ------------------------------------------------------------------ auth

@@ -148,11 +148,12 @@ describe("GradeLote", () => {
     renderizar();
     await screen.findByTestId("grade-lote");
     const filtro = screen.getByTestId("filtro-motivo");
-    // sem contagem por motivo inventada: a API nao a fornece
+    // sem resumo: todos os motivos do vocabulario, sem contagem
     expect(within(filtro).getByText("Todos")).toBeInTheDocument();
     expect(within(filtro).getByText("Reflexo")).toBeInTheDocument();
+    expect(within(filtro).getByText("Display apagado")).toBeInTheDocument();
     expect(screen.getByTestId("total-filtro")).toHaveTextContent("6 na fila");
-    expect(screen.getByTestId("total-filtro")).toHaveTextContent("a API não dá a contagem por motivo");
+    expect(screen.getByTestId("total-filtro")).toHaveTextContent("sem contagem por motivo");
 
     fireEvent.click(within(filtro).getByText("Foco"));
     await waitFor(() =>
@@ -170,6 +171,42 @@ describe("GradeLote", () => {
     );
     expect(screen.queryByTestId("aviso-divergentes")).not.toBeInTheDocument();
     expect(f.decidirLote).not.toHaveBeenCalled(); // abrir o dialogo nao decide nada
+  });
+
+  it("chips com a contagem da fila inteira (resumo), so dos motivos presentes", async () => {
+    renderizar({
+      motivos: [
+        { motivo: "foco", total: 130, livres: 120 },
+        { motivo: "display_apagado", total: 9, livres: 7 },
+      ],
+    });
+    await screen.findByTestId("grade-lote");
+    const filtro = screen.getByTestId("filtro-motivo");
+    expect(within(filtro).getByText("Foco (120)")).toBeInTheDocument();
+    expect(within(filtro).getByText("Display apagado (7)")).toBeInTheDocument();
+    expect(within(filtro).queryByText(/Reflexo/)).not.toBeInTheDocument();
+    expect(screen.getByTestId("total-filtro")).toHaveTextContent("contagens: itens livres da fila inteira");
+    fireEvent.click(within(filtro).getByText("Display apagado (7)"));
+    await waitFor(() =>
+      expect(f.listar).toHaveBeenLastCalledWith(expect.objectContaining({ motivo: "display_apagado" })),
+    );
+  });
+
+  it("recusa chave_com_outra_decisao tem mensagem propria", async () => {
+    f.decidirLote.mockResolvedValue({
+      decisao: "aprovada",
+      aceitas: 0,
+      recusadas: 1,
+      itens: [{ id: 2, ok: false, revisao_id: null, erro: "x", recusa: "chave_com_outra_decisao" }],
+    });
+    renderizar();
+    await screen.findByTestId("grade-lote");
+    fireEvent.click(sel(2));
+    fireEvent.click(screen.getByTestId("btn-aprovar-lote"));
+    fireEvent.click(await screen.findByTestId("confirmar-lote"));
+    expect(await screen.findByTestId("resultado-lote")).toHaveTextContent(
+      "leitura #2: este reenvio pede decisão ou motivo diferente do lote original com a mesma chave",
+    );
   });
 
   it("cancelar o dialogo nao chama a API", async () => {

@@ -5,6 +5,7 @@
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { AxiosError, type AxiosResponse } from "axios";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
@@ -318,7 +319,7 @@ const sugestao: ConcordanciaSugestao = {
     fila("confirmar_leitura", 50, 40, 10, 0.8),
     fila("sem_foto", 0, 0, 0, null),
   ],
-  politica: null,
+  politica: "politica@v3",
   decididas_em_lote: 300,
   filas_lote: [
     fila("sugere_reprovar", 200, 5, 195, 0.975, { em_lote: 200 }),
@@ -395,16 +396,46 @@ describe("Metricas", () => {
     expect(within(tabela).getByText("politica@v3").closest("tr")).toHaveTextContent("120");
     expect(within(tabela).getByText("politica@v1")).toBeInTheDocument();
 
+    // sem filtro o topo e da vigente, rotulado
+    expect(screen.getByTestId("sugestao-politica")).toHaveTextContent("Política: politica@v3 vigente");
+
     m.sugestao.mockImplementation(async (p?: string) =>
       p === "politica@v1"
-        ? { ...sugestao, politica: "politica@v1", decididas: 20, por_politica: [] }
+        ? {
+            ...sugestao,
+            politica: "politica@v1",
+            decididas: 20,
+            filas: [fila("sugere_reprovar", 20, 2, 18, 0.9, { reprovadas_com_motivo_sugerido: 10, motivo_top1: 0.5, motivo_top2: 0.7 })],
+          }
         : sugestao,
     );
     fireEvent.click(screen.getByRole("textbox", { name: "política da sugestão" }));
     fireEvent.click(await screen.findByRole("option", { name: "politica@v1" }));
     await waitFor(() => expect(m.sugestao).toHaveBeenCalledWith("politica@v1"));
     expect(await screen.findByText("20 decisões unitárias")).toBeInTheDocument();
-    expect(screen.queryByTestId("tabela-por-politica")).not.toBeInTheDocument();
+    expect(screen.getByTestId("sugestao-politica")).toHaveTextContent("Política: politica@v1");
+    expect(screen.getByTestId("sugestao-politica")).not.toHaveTextContent("vigente");
+    // por_politica vem completo mesmo com filtro
+    expect(within(screen.getByTestId("tabela-por-politica")).getByText("politica@v3")).toBeInTheDocument();
+    // v1 nao tem cabeca de motivo: top-k do modelo nulo vira traco com explicacao
+    const linha = within(screen.getByTestId("tabela-sugestao")).getByText("Sugere reprovar").closest("tr")!;
+    expect(linha).toHaveTextContent("50,0% · 70,0% (n 10)");
+    expect(linha.lastElementChild).toHaveTextContent("—");
+    expect(screen.getByTestId("sem-motivo-modelo")).toHaveTextContent("só a v3 tem");
+  });
+
+  it("503 sem politica vigente: mostra a mensagem da API no lugar do painel", async () => {
+    m.sugestao.mockRejectedValue(
+      new AxiosError("503", "503", undefined, null, {
+        status: 503,
+        data: { detail: "nenhuma politica vigente: detector nao configurado" },
+      } as AxiosResponse),
+    );
+    renderizar();
+    expect(await screen.findByTestId("sugestao-sem-vigente")).toHaveTextContent(
+      "Sem política vigente da sugestão: nenhuma politica vigente: detector nao configurado",
+    );
+    expect(screen.queryByText(/Não foi possível carregar parte das métricas/)).not.toBeInTheDocument();
   });
 
   it("sem decisao com fila sugerida: mensagem de vazio", async () => {

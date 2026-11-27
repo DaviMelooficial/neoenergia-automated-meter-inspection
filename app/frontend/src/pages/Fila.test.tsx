@@ -41,7 +41,7 @@ function resumo(livres: [number, number, number, number], legado = 0): ResumoFil
   }));
   if (legado) filas.push({ fila: null, total: legado, livres: legado });
   const soma = filas.reduce((a, x) => a + x.livres, 0);
-  return { total: soma + 4, livres: soma, filas };
+  return { total: soma + 4, livres: soma, filas, politica_vigente: { versao: "politica@v3", rodada: "r1" } };
 }
 
 function leitura(id: number): LeituraOut {
@@ -99,6 +99,7 @@ describe("Fila (abas v2)", () => {
     expect(screen.getByTestId("contagem-sem_foto")).toHaveTextContent("3");
     expect(screen.getByTestId("aba-sugere_reprovar")).toHaveTextContent("Sugere reprovar");
     expect(screen.getByTestId("resumo-total")).toHaveTextContent("105 livres de 109 pendentes");
+    expect(screen.getByTestId("politica-vigente")).toHaveTextContent("sugestão: politica@v3 · r1");
     expect(screen.queryByTestId("aba-legado")).not.toBeInTheDocument();
     // sugere reprovar abre na grade em lote, pedindo so essa fila
     await screen.findByTestId("sel-todas");
@@ -167,5 +168,29 @@ describe("Fila (abas v2)", () => {
     await waitFor(() => expect(screen.getByTestId("contagem-sugere_reprovar")).toHaveTextContent("9"));
     expect(screen.getByTestId("aba-atencao")).toHaveAttribute("aria-selected", "true");
     expect(f.liberar).not.toHaveBeenCalled();
+  });
+
+  it("sem politica vigente: aviso discreto e nenhuma sugestao marcada como legado", async () => {
+    f.resumo.mockResolvedValue({ ...resumo([0, 1, 0, 0]), politica_vigente: null });
+    f.proxima.mockImplementation(async () => ({ ...leitura(7), politica_sugestao: "politica@v1" }));
+    renderizar();
+    expect(await screen.findByTestId("politica-vigente")).toHaveTextContent(
+      "política vigente da sugestão desconhecida",
+    );
+    await screen.findByText("leitura #7");
+    expect(screen.queryByTestId("sugestao-legada")).not.toBeInTheDocument();
+  });
+
+  it("com vigente v3, sugestao da v1 aparece como legado; motivos do resumo vao para a grade", async () => {
+    const r = resumo([3, 1, 0, 0]);
+    r.filas[0].motivos = [{ motivo: "reflexo", total: 3, livres: 3 }];
+    f.resumo.mockResolvedValue(r);
+    f.listar.mockResolvedValue({ itens: [], total: 0, pagina: 1, por_pagina: 48 });
+    renderizar();
+    expect(await screen.findByText("Reflexo (3)")).toBeInTheDocument();
+    f.proxima.mockImplementation(async () => ({ ...leitura(9), politica_sugestao: "politica@v1" }));
+    fireEvent.click(screen.getByTestId("aba-atencao"));
+    await screen.findByText("leitura #9");
+    expect(screen.getByTestId("sugestao-legada")).toBeInTheDocument();
   });
 });

@@ -11,6 +11,7 @@ from inspecao.db import get_db
 from inspecao.enums import StatusLeitura, TipoJob
 from inspecao.jobs import fila
 from inspecao.models import Foto, Leitura, Lote, NotaOcorrencia, Quarentena, Usuario
+from inspecao.motivo_sugerido import motivo_tem_significado
 from inspecao.rotulagem.servico import eh_admin
 from inspecao.schemas import (
     FotoOut,
@@ -60,6 +61,13 @@ def leitura_resumo(leitura: Leitura) -> LeituraResumoOut:
         cena_prevista=leitura.cena_prevista,
         politica_sugestao=leitura.politica_sugestao,
         rodada_sugestao=leitura.rodada_sugestao,
+        motivo_com_significado=(
+            motivo_tem_significado(
+                leitura.politica_sugestao, leitura.cena_prevista, leitura.fila_sugerida
+            )
+            if leitura.fila_sugerida
+            else None
+        ),
     )
 
 
@@ -163,6 +171,7 @@ def ocultar_decisao(saida: LeituraOut, leitura: Leitura, usuario: Usuario) -> Le
         "cena_prevista": None,
         "politica_sugestao": None,
         "rodada_sugestao": None,
+        "motivo_com_significado": None,
     }
     return saida.model_copy(
         update=oculto | sugestao | {"revisoes": [], "historico": [], "inferencias": []}

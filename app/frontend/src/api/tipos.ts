@@ -917,15 +917,23 @@ export interface components {
             em_lote: number;
             /** Concordancia */
             concordancia: number | null;
-            /** Reprovadas Com Motivo Sugerido */
+            /**
+             * Reprovadas Com Motivo Sugerido
+             * @description reprovadas com motivo sugerido COM significado (inspecao.motivo_sugerido: na v3, foto com display em sugere_reprovar ou atencao): o denominador do top-k amplo
+             */
             reprovadas_com_motivo_sugerido: number;
+            /**
+             * Reprovadas Motivo Sem Significado
+             * @description reprovadas com motivo sugerido que a regra tira do top-k (na v3: foto prevista sem display, ou fila confirmar_leitura). Nulo nas politicas legadas
+             */
+            reprovadas_motivo_sem_significado?: number | null;
             /** Motivo Top1 */
             motivo_top1: number | null;
             /** Motivo Top2 */
             motivo_top2: number | null;
             /**
              * Reprovadas Com Motivo Do Modelo
-             * @description reprovadas por reflexo, foco, obstrucao ou distancia, com motivo sugerido e cena prevista diferente de sem_display: o denominador do top-k do modelo. Nulo (e os top-k do modelo tambem) em politica sem cabeca de motivo (so a v3 tem)
+             * @description reprovadas por reflexo, foco, obstrucao ou distancia, com motivo sugerido com significado: o denominador do top-k do modelo. Nulo (e os top-k do modelo tambem) em politica sem cabeca de motivo (so a v3 tem)
              */
             reprovadas_com_motivo_do_modelo?: number | null;
             /** Motivo Top1 Modelo */
@@ -1468,6 +1476,11 @@ export interface components {
             politica_sugestao?: string | null;
             /** Rodada Sugestao */
             rodada_sugestao?: string | null;
+            /**
+             * Motivo Com Significado
+             * @description se `motivo_sugerido` tem significado (inspecao.motivo_sugerido): na v3, so foto com display em sugere_reprovar ou atencao; nas legadas, sempre. Nulo sem sugestao ou com a sugestao oculta
+             */
+            motivo_com_significado?: boolean | null;
             nota: components["schemas"]["NotaOut"] | null;
             /** Fotos */
             fotos: components["schemas"]["FotoOut"][];
@@ -1523,6 +1536,11 @@ export interface components {
             politica_sugestao?: string | null;
             /** Rodada Sugestao */
             rodada_sugestao?: string | null;
+            /**
+             * Motivo Com Significado
+             * @description se `motivo_sugerido` tem significado (inspecao.motivo_sugerido): na v3, so foto com display em sugere_reprovar ou atencao; nas legadas, sempre. Nulo sem sugestao ou com a sugestao oculta
+             */
+            motivo_com_significado?: boolean | null;
         };
         /** LoginIn */
         LoginIn: {
@@ -1792,8 +1810,8 @@ export interface components {
         };
         /**
          * ResumoCenaOut
-         * @description Leituras da fila com esta cena prevista, no vocabulario da v3 (digital,
-         *     eletromecanico, sem_display). `sem_display` so existe na v3.
+         * @description Leituras da fila com esta cena prevista, so de politica com cena (a v3: digital,
+         *     eletromecanico, sem_display). A v1 grava cena em outro vocabulario e fica de fora.
          */
         ResumoCenaOut: {
             cena: components["schemas"]["CenaPrevista"];
@@ -1828,12 +1846,12 @@ export interface components {
             livres: number;
             /**
              * Motivos
-             * @description contagem por motivo top-1 sugerido, so os motivos presentes na fila. Na v3, so fotos com display: com cena prevista `sem_display` o motivo nao tem significado e a foto fica de fora (conta em `cenas`); nas politicas legadas, todas
+             * @description contagem por motivo top-1 sugerido, so os motivos presentes na fila e so onde o motivo tem significado: na v3, foto com display em sugere_reprovar ou atencao (confirmar_leitura fica vazia; sem_display conta em `cenas`); nas legadas, todas
              */
             motivos?: components["schemas"]["ResumoMotivoOut"][] | null;
             /**
              * Cenas
-             * @description contagem por cena prevista, so as cenas presentes (leituras sem cena prevista, das politicas legadas, nao entram)
+             * @description contagem por cena prevista, so as cenas presentes e so de politica com cena (a v3); as politicas legadas nao entram
              */
             cenas?: components["schemas"]["ResumoCenaOut"][] | null;
         };
@@ -2396,11 +2414,11 @@ export interface operations {
                 fila?: components["schemas"]["FilaSugerida"] | null;
                 /** @description so sugestoes desta politica (ex.: politica@v3) */
                 politica?: string | null;
-                /** @description so leituras cujo motivo sugerido mais provavel (top-1) e este. Na v3, so fotos com display (cena prevista sem_display fica de fora: use `cena`); nas politicas legadas, todas */
+                /** @description so leituras cujo motivo sugerido mais provavel (top-1) e este, e so onde o motivo tem significado: na v3, foto com display em sugere_reprovar ou atencao (sem_display: use `cena`); nas politicas legadas, todas */
                 motivo?: components["schemas"]["MotivoAnalista"] | null;
                 /** @description so leituras sem fila sugerida (dado anterior a solucao v2) */
                 sem_sugestao?: boolean;
-                /** @description so leituras com esta cena prevista (politicas que preveem cena: v3) */
+                /** @description so leituras com esta cena prevista, de politica com cena (a v3; a v1 grava cena em outro vocabulario e fica de fora) */
                 cena?: components["schemas"]["CenaPrevista"] | null;
                 ordenar?: "antigas" | "recentes";
                 pagina?: number;
@@ -2473,11 +2491,11 @@ export interface operations {
                 fila?: components["schemas"]["FilaSugerida"] | null;
                 /** @description so sugestoes desta politica (ex.: politica@v3) */
                 politica?: string | null;
-                /** @description so leituras cujo motivo sugerido mais provavel (top-1) e este. Na v3, so fotos com display (cena prevista sem_display fica de fora: use `cena`); nas politicas legadas, todas */
+                /** @description so leituras cujo motivo sugerido mais provavel (top-1) e este, e so onde o motivo tem significado: na v3, foto com display em sugere_reprovar ou atencao (sem_display: use `cena`); nas politicas legadas, todas */
                 motivo?: components["schemas"]["MotivoAnalista"] | null;
                 /** @description so leituras sem fila sugerida (dado anterior a solucao v2) */
                 sem_sugestao?: boolean;
-                /** @description so leituras com esta cena prevista (politicas que preveem cena: v3) */
+                /** @description so leituras com esta cena prevista, de politica com cena (a v3; a v1 grava cena em outro vocabulario e fica de fora) */
                 cena?: components["schemas"]["CenaPrevista"] | null;
             };
             header?: never;

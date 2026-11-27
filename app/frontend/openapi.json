@@ -524,10 +524,10 @@
          "type": "null"
         }
        ],
-       "description": "so leituras cujo motivo sugerido mais provavel (top-1) e este. Na v3, so fotos com display (cena prevista sem_display fica de fora: use `cena`); nas politicas legadas, todas",
+       "description": "so leituras cujo motivo sugerido mais provavel (top-1) e este, e so onde o motivo tem significado: na v3, foto com display em sugere_reprovar ou atencao (sem_display: use `cena`); nas politicas legadas, todas",
        "title": "Motivo"
       },
-      "description": "so leituras cujo motivo sugerido mais provavel (top-1) e este. Na v3, so fotos com display (cena prevista sem_display fica de fora: use `cena`); nas politicas legadas, todas"
+      "description": "so leituras cujo motivo sugerido mais provavel (top-1) e este, e so onde o motivo tem significado: na v3, foto com display em sugere_reprovar ou atencao (sem_display: use `cena`); nas politicas legadas, todas"
      },
      {
       "name": "sem_sugestao",
@@ -554,10 +554,10 @@
          "type": "null"
         }
        ],
-       "description": "so leituras com esta cena prevista (politicas que preveem cena: v3)",
+       "description": "so leituras com esta cena prevista, de politica com cena (a v3; a v1 grava cena em outro vocabulario e fica de fora)",
        "title": "Cena"
       },
-      "description": "so leituras com esta cena prevista (politicas que preveem cena: v3)"
+      "description": "so leituras com esta cena prevista, de politica com cena (a v3; a v1 grava cena em outro vocabulario e fica de fora)"
      },
      {
       "name": "ordenar",
@@ -791,10 +791,10 @@
          "type": "null"
         }
        ],
-       "description": "so leituras cujo motivo sugerido mais provavel (top-1) e este. Na v3, so fotos com display (cena prevista sem_display fica de fora: use `cena`); nas politicas legadas, todas",
+       "description": "so leituras cujo motivo sugerido mais provavel (top-1) e este, e so onde o motivo tem significado: na v3, foto com display em sugere_reprovar ou atencao (sem_display: use `cena`); nas politicas legadas, todas",
        "title": "Motivo"
       },
-      "description": "so leituras cujo motivo sugerido mais provavel (top-1) e este. Na v3, so fotos com display (cena prevista sem_display fica de fora: use `cena`); nas politicas legadas, todas"
+      "description": "so leituras cujo motivo sugerido mais provavel (top-1) e este, e so onde o motivo tem significado: na v3, foto com display em sugere_reprovar ou atencao (sem_display: use `cena`); nas politicas legadas, todas"
      },
      {
       "name": "sem_sugestao",
@@ -821,10 +821,10 @@
          "type": "null"
         }
        ],
-       "description": "so leituras com esta cena prevista (politicas que preveem cena: v3)",
+       "description": "so leituras com esta cena prevista, de politica com cena (a v3; a v1 grava cena em outro vocabulario e fica de fora)",
        "title": "Cena"
       },
-      "description": "so leituras com esta cena prevista (politicas que preveem cena: v3)"
+      "description": "so leituras com esta cena prevista, de politica com cena (a v3; a v1 grava cena em outro vocabulario e fica de fora)"
      }
     ],
     "responses": {
@@ -2579,7 +2579,20 @@
      },
      "reprovadas_com_motivo_sugerido": {
       "type": "integer",
-      "title": "Reprovadas Com Motivo Sugerido"
+      "title": "Reprovadas Com Motivo Sugerido",
+      "description": "reprovadas com motivo sugerido COM significado (inspecao.motivo_sugerido: na v3, foto com display em sugere_reprovar ou atencao): o denominador do top-k amplo"
+     },
+     "reprovadas_motivo_sem_significado": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reprovadas Motivo Sem Significado",
+      "description": "reprovadas com motivo sugerido que a regra tira do top-k (na v3: foto prevista sem display, ou fila confirmar_leitura). Nulo nas politicas legadas"
      },
      "motivo_top1": {
       "anyOf": [
@@ -2613,7 +2626,7 @@
        }
       ],
       "title": "Reprovadas Com Motivo Do Modelo",
-      "description": "reprovadas por reflexo, foco, obstrucao ou distancia, com motivo sugerido e cena prevista diferente de sem_display: o denominador do top-k do modelo. Nulo (e os top-k do modelo tambem) em politica sem cabeca de motivo (so a v3 tem)"
+      "description": "reprovadas por reflexo, foco, obstrucao ou distancia, com motivo sugerido com significado: o denominador do top-k do modelo. Nulo (e os top-k do modelo tambem) em politica sem cabeca de motivo (so a v3 tem)"
      },
      "motivo_top1_modelo": {
       "anyOf": [
@@ -4327,6 +4340,18 @@
       ],
       "title": "Rodada Sugestao"
      },
+     "motivo_com_significado": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Motivo Com Significado",
+      "description": "se `motivo_sugerido` tem significado (inspecao.motivo_sugerido): na v3, so foto com display em sugere_reprovar ou atencao; nas legadas, sempre. Nulo sem sugestao ou com a sugestao oculta"
+     },
      "nota": {
       "anyOf": [
        {
@@ -4549,6 +4574,18 @@
        }
       ],
       "title": "Rodada Sugestao"
+     },
+     "motivo_com_significado": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Motivo Com Significado",
+      "description": "se `motivo_sugerido` tem significado (inspecao.motivo_sugerido): na v3, so foto com display em sugere_reprovar ou atencao; nas legadas, sempre. Nulo sem sugestao ou com a sugestao oculta"
      }
     },
     "type": "object",
@@ -5324,7 +5361,7 @@
      "livres"
     ],
     "title": "ResumoCenaOut",
-    "description": "Leituras da fila com esta cena prevista, no vocabulario da v3 (digital,\neletromecanico, sem_display). `sem_display` so existe na v3."
+    "description": "Leituras da fila com esta cena prevista, so de politica com cena (a v3: digital,\neletromecanico, sem_display). A v1 grava cena em outro vocabulario e fica de fora."
    },
    "ResumoFilaHumanaOut": {
     "properties": {
@@ -5397,7 +5434,7 @@
        }
       ],
       "title": "Motivos",
-      "description": "contagem por motivo top-1 sugerido, so os motivos presentes na fila. Na v3, so fotos com display: com cena prevista `sem_display` o motivo nao tem significado e a foto fica de fora (conta em `cenas`); nas politicas legadas, todas"
+      "description": "contagem por motivo top-1 sugerido, so os motivos presentes na fila e so onde o motivo tem significado: na v3, foto com display em sugere_reprovar ou atencao (confirmar_leitura fica vazia; sem_display conta em `cenas`); nas legadas, todas"
      },
      "cenas": {
       "anyOf": [
@@ -5412,7 +5449,7 @@
        }
       ],
       "title": "Cenas",
-      "description": "contagem por cena prevista, so as cenas presentes (leituras sem cena prevista, das politicas legadas, nao entram)"
+      "description": "contagem por cena prevista, so as cenas presentes e so de politica com cena (a v3); as politicas legadas nao entram"
      }
     },
     "type": "object",

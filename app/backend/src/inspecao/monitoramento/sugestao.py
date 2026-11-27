@@ -14,14 +14,17 @@ Separacoes, para o numero nao se medir sozinho:
 Por fila:
 - `concordancia`: em `sugere_reprovar`, a fracao reprovada; em `confirmar_leitura`, a
   aprovada; `atencao` e `sem_foto` nao sugerem lado (nula);
-- `motivo_top1` / `motivo_top2` (amplo): entre as reprovadas com motivo sugerido, a fracao
-  em que o motivo do analista (traduzido para o v2.2) e o 1o, ou um dos 2 primeiros, da
-  maquina. Conta no denominador reprovacoes que o modelo nao sabe nomear;
-- `motivo_top1_modelo` / `motivo_top2_modelo`: o mesmo, so com o vocabulario do modelo
-  (reflexo, foco, obstrucao, distancia). Saem do denominador as reprovacoes por `outro` e
-  `display_apagado` e as leituras com cena prevista `sem_display` (sem display, o motivo do
-  modelo e so informativo). So existe para politica com cabeca de motivo (`do_contrato`, a
-  v3): nas outras o motivo sugerido vem das classes de defeito e o campo fica nulo.
+- `motivo_top1` / `motivo_top2` (amplo): entre as reprovadas com motivo sugerido COM
+  SIGNIFICADO (`inspecao.motivo_sugerido`: na v3, foto com display em `sugere_reprovar` ou
+  `atencao`; nas legadas, todas), a fracao em que o motivo do analista (traduzido para o
+  v2.2) e o 1o, ou um dos 2 primeiros, da maquina. Conta no denominador reprovacoes que o
+  modelo nao sabe nomear (`outro`, `display_apagado`);
+- `reprovadas_motivo_sem_significado`: as reprovadas com motivo sugerido que a regra tira
+  do denominador (na v3; nulo nas legadas), para o numero nao sumir em silencio;
+- `motivo_top1_modelo` / `motivo_top2_modelo`: o mesmo do amplo, so com o vocabulario do
+  modelo (reflexo, foco, obstrucao, distancia): saem tambem as reprovacoes por `outro` e
+  `display_apagado`. So existe para politica com cabeca de motivo (`do_contrato`, a v3):
+  nas outras o motivo sugerido vem das classes de defeito e o campo fica nulo.
 O motivo e a cena sugeridos ficam na leitura e nao mudam depois da decisao (decisao humana
 nunca e reaberta). So decisoes de contas reais (`contas_teste`). Decisao sem fila gravada
 (anterior a solucao v2) fica de fora.
@@ -43,28 +46,45 @@ from inspecao.enums import (
 from inspecao.inference import politica as politica_mod
 from inspecao.inference.politica import MOTIVOS_V2
 from inspecao.models import Leitura, RevisaoHumana
+from inspecao.motivo_sugerido import motivo_tem_significado
 
 LADO_SUGERIDO: dict[FilaSugerida, DecisaoHumana] = {
     FilaSugerida.SUGERE_REPROVAR: DecisaoHumana.REPROVADA,
     FilaSugerida.CONFIRMAR_LEITURA: DecisaoHumana.APROVADA,
 }
-SEM_DISPLAY = "sem_display"
 
 
 def _fracao(n: int, d: int) -> float | None:
     return n / d if d else None
 
 
+def _reprovada_com_sugestao(linha) -> bool:
+    return (
+        linha.decisao == DecisaoHumana.REPROVADA.value
+        and bool(linha.sugerido)
+        and linha.motivo is not None
+    )
+
+
+def _sem_significado(linhas: Sequence) -> int:
+    """Reprovadas com motivo sugerido que a regra (`motivo_sugerido`) tira do top-k."""
+    return sum(
+        _reprovada_com_sugestao(x) and not motivo_tem_significado(x.politica, x.cena, x.fila)
+        for x in linhas
+    )
+
+
 def _topk(linhas: Sequence, so_do_modelo: bool) -> tuple[int, int, int]:
-    """(denominador, acertos no top-1, acertos no top-2) entre as reprovadas."""
+    """(denominador, acertos no top-1, acertos no top-2) entre as reprovadas cujo motivo
+    sugerido tem significado (`inspecao.motivo_sugerido`)."""
     n = top1 = top2 = 0
     for linha in linhas:
-        if linha.decisao != DecisaoHumana.REPROVADA.value or not linha.sugerido:
+        if not _reprovada_com_sugestao(linha):
             continue
-        if linha.motivo is None:
+        if not motivo_tem_significado(linha.politica, linha.cena, linha.fila):
             continue
         do_analista = MOTIVO_REPROVACAO_PARA_ANALISTA[MotivoReprovacao(linha.motivo)].value
-        if so_do_modelo and (do_analista not in MOTIVOS_V2 or linha.cena == SEM_DISPLAY):
+        if so_do_modelo and do_analista not in MOTIVOS_V2:
             continue
         n += 1
         ordem = [s.get("motivo") for s in linha.sugerido]
@@ -96,6 +116,9 @@ def _por_fila(linhas: Sequence, do_modelo: bool) -> list[dict[str, Any]]:
                 "em_lote": sum(bool(x.em_lote) for x in da_fila),
                 "concordancia": _fracao(concordam, len(da_fila)) if lado else None,
                 "reprovadas_com_motivo_sugerido": n,
+                "reprovadas_motivo_sem_significado": _sem_significado(da_fila)
+                if do_modelo
+                else None,
                 "motivo_top1": _fracao(t1, n),
                 "motivo_top2": _fracao(t2, n),
                 "reprovadas_com_motivo_do_modelo": nm,

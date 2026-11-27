@@ -188,6 +188,12 @@ class LeituraResumoOut(BaseModel):
         description="politica da sugestao vigente: p_reprovar so se compara dentro dela",
     )
     rodada_sugestao: str | None = None
+    motivo_com_significado: bool | None = Field(
+        default=None,
+        description="se `motivo_sugerido` tem significado (inspecao.motivo_sugerido): na v3, "
+        "so foto com display em sugere_reprovar ou atencao; nas legadas, sempre. Nulo sem "
+        "sugestao ou com a sugestao oculta",
+    )
 
 
 class LeituraOut(LeituraResumoOut):
@@ -304,8 +310,8 @@ class ResumoMotivoOut(BaseModel):
 
 
 class ResumoCenaOut(BaseModel):
-    """Leituras da fila com esta cena prevista, no vocabulario da v3 (digital,
-    eletromecanico, sem_display). `sem_display` so existe na v3."""
+    """Leituras da fila com esta cena prevista, so de politica com cena (a v3: digital,
+    eletromecanico, sem_display). A v1 grava cena em outro vocabulario e fica de fora."""
 
     cena: CenaPrevista
     total: int
@@ -320,14 +326,14 @@ class ResumoFilaOut(BaseModel):
     livres: int = Field(description="sem reserva ativa de outro analista")
     motivos: list[ResumoMotivoOut] | None = Field(
         default=None,
-        description="contagem por motivo top-1 sugerido, so os motivos presentes na fila. Na "
-        "v3, so fotos com display: com cena prevista `sem_display` o motivo nao tem "
-        "significado e a foto fica de fora (conta em `cenas`); nas politicas legadas, todas",
+        description="contagem por motivo top-1 sugerido, so os motivos presentes na fila e so "
+        "onde o motivo tem significado: na v3, foto com display em sugere_reprovar ou atencao "
+        "(confirmar_leitura fica vazia; sem_display conta em `cenas`); nas legadas, todas",
     )
     cenas: list[ResumoCenaOut] | None = Field(
         default=None,
-        description="contagem por cena prevista, so as cenas presentes (leituras sem cena "
-        "prevista, das politicas legadas, nao entram)",
+        description="contagem por cena prevista, so as cenas presentes e so de politica com "
+        "cena (a v3); as politicas legadas nao entram",
     )
 
 
@@ -799,13 +805,21 @@ class ConcordanciaFilaOut(BaseModel):
     reprovadas: int
     em_lote: int
     concordancia: float | None
-    reprovadas_com_motivo_sugerido: int
+    reprovadas_com_motivo_sugerido: int = Field(
+        description="reprovadas com motivo sugerido COM significado (inspecao.motivo_sugerido: "
+        "na v3, foto com display em sugere_reprovar ou atencao): o denominador do top-k amplo"
+    )
+    reprovadas_motivo_sem_significado: int | None = Field(
+        default=None,
+        description="reprovadas com motivo sugerido que a regra tira do top-k (na v3: foto "
+        "prevista sem display, ou fila confirmar_leitura). Nulo nas politicas legadas",
+    )
     motivo_top1: float | None
     motivo_top2: float | None
     reprovadas_com_motivo_do_modelo: int | None = Field(
         default=None,
         description="reprovadas por reflexo, foco, obstrucao ou distancia, com motivo sugerido "
-        "e cena prevista diferente de sem_display: o denominador do top-k do modelo. Nulo (e "
+        "com significado: o denominador do top-k do modelo. Nulo (e "
         "os top-k do modelo tambem) em politica sem cabeca de motivo (so a v3 tem)",
     )
     motivo_top1_modelo: float | None = None

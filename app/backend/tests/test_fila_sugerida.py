@@ -385,7 +385,11 @@ def test_concordancia_sugestao_x_decisao_por_fila(
     assert rep["motivo_top2"] == pytest.approx(2 / 3)
     conf = filas["confirmar_leitura"]
     assert (conf["decididas"], conf["concordancia"]) == (2, 0.5)
-    assert conf["motivo_top1"] == 0.0  # "outro" nunca e sugerido
+    # na v3, confirmar_leitura preve a foto legivel: o motivo sugerido nao tem significado,
+    # a reprovacao sai do top-k e e contada a parte
+    assert (conf["reprovadas_com_motivo_sugerido"], conf["motivo_top1"]) == (0, None)
+    assert conf["reprovadas_motivo_sem_significado"] == 1
+    assert rep["reprovadas_motivo_sem_significado"] == 0
     assert filas["atencao"]["concordancia"] is None and filas["atencao"]["decididas"] == 1
     assert filas["sem_foto"]["decididas"] == 0 and filas["sem_foto"]["concordancia"] is None
 
@@ -558,6 +562,7 @@ def test_metrica_separa_unitaria_lote_e_politica(client, db_session, reais, lote
     assert (rep["reprovadas_com_motivo_do_modelo"], rep["motivo_top1_modelo"]) == (1, 1.0)
     # v1: o top-k amplo conta o `outro`; o do modelo nao se aplica (sem cabeca de motivo)
     assert (rep_v1["reprovadas_com_motivo_sugerido"], rep_v1["motivo_top1"]) == (1, 0.0)
+    assert rep_v1["reprovadas_motivo_sem_significado"] is None  # legada: regra nao se aplica
     assert (rep_v1["reprovadas_com_motivo_do_modelo"], rep_v1["motivo_top1_modelo"]) == (
         None,
         None,
@@ -569,7 +574,11 @@ def test_metrica_separa_unitaria_lote_e_politica(client, db_session, reais, lote
     assert so_v3.json()["politica"] == "politica@v3" and so_v3.json()["decididas"] == 2
 
 
-def test_topk_do_modelo_exclui_sem_display(client, db_session, reais, lote_fila, v3_vigente):
+def test_topk_exclui_sem_display_no_amplo_e_no_do_modelo(
+    client, db_session, reais, lote_fila, v3_vigente
+):
+    """v3: reprovacao de foto prevista sem display sai dos dois top-k (amplo e do modelo) e
+    entra em `reprovadas_motivo_sem_significado`."""
     m = [{"motivo": "foco", "p": 0.9}, {"motivo": "reflexo", "p": 0.05}]
     cab = login(client, reais["auditor"])
     for cena in ("sem_display", "digital"):
@@ -584,7 +593,9 @@ def test_topk_do_modelo_exclui_sem_display(client, db_session, reais, lote_fila,
         )
     corpo = client.get("/metricas/sugestao", headers=login(client, reais["supervisor"])).json()
     rep = next(f for f in corpo["filas"] if f["fila"] == "sugere_reprovar")
-    assert (rep["reprovadas_com_motivo_sugerido"], rep["reprovadas_com_motivo_do_modelo"]) == (2, 1)
+    assert (rep["reprovadas_com_motivo_sugerido"], rep["reprovadas_com_motivo_do_modelo"]) == (1, 1)
+    assert rep["reprovadas_motivo_sem_significado"] == 1
+    assert rep["motivo_top1"] == 1.0  # so a digital, que acertou
 
 
 def test_toda_decisao_em_lote_fica_fora_do_active_learning(client, db_session, reais, lote_fila):
@@ -909,7 +920,7 @@ def test_resumo_motivos_so_com_display_na_v3_e_cenas(client, db_session, reais, 
     assert rep["cenas"] == [
         {"cena": "digital", "total": 1, "livres": 1},
         {"cena": "eletromecanico", "total": 1, "livres": 1},
-        {"cena": "sem_display", "total": 3, "livres": 3},
+        {"cena": "sem_display", "total": 2, "livres": 2},  # a legada nao entra
     ]
     assert all(f["cenas"] == [] for f in corpo["filas"] if f["fila"] != "sugere_reprovar")
 
@@ -926,7 +937,8 @@ def test_filtros_motivo_e_cena(client, db_session, reais, lote_fila):
     # motivo: so com display na v3; a legada continua entrando
     assert listar(motivo="reflexo") == [ids["digital"], ids["legada"]]
     assert listar(motivo="foco") == [ids["eletromecanico"]]
-    assert listar(cena="sem_display") == [ids["sem_display_1"], ids["sem_display_2"], ids["legada"]]
+    # cena= so vale para politica com cena: a legada fica de fora
+    assert listar(cena="sem_display") == [ids["sem_display_1"], ids["sem_display_2"]]
     assert listar(cena="sem_display", politica="politica@v3") == [
         ids["sem_display_1"],
         ids["sem_display_2"],
@@ -943,6 +955,55 @@ def test_filtros_motivo_e_cena(client, db_session, reais, lote_fila):
         "/fila-humana/proxima", params={"fila": "sugere_reprovar", "motivo": "foco"}, headers=cab
     )
     assert r.json()["id"] == ids["eletromecanico"]
+
+
+def test_motivo_so_em_sugere_reprovar_e_atencao_na_v3_e_nulos(client, db_session, reais, lote_fila):
+    """Regra unica (`inspecao.motivo_sugerido`): na v3 o motivo so vale com display em
+    sugere_reprovar ou atencao. Nulos: v3 com cena NULL conta como com display; politica
+    NULL (mesmo com cena sem_display) conta como legada, com motivo."""
+    reflexo = [{"motivo": "reflexo", "p": 0.6}, {"motivo": "foco", "p": 0.3}]
+    v3 = {"politica": "politica@v3"}
+    ids = {
+        "atencao": na_fila(db_session, lote_fila, "atencao", 0.7, reflexo, "digital", **v3),
+        "confirmar": na_fila(
+            db_session, lote_fila, "confirmar_leitura", 0.1, reflexo, "digital", **v3
+        ),
+        "v3_cena_nula": na_fila(db_session, lote_fila, "sugere_reprovar", 0.9, reflexo, **v3),
+        "politica_nula": na_fila(
+            db_session, lote_fila, "sugere_reprovar", 0.8, reflexo, "sem_display"
+        ),
+    }
+    db_session.commit()
+    cab = login(client, reais["auditor"])
+    corpo = client.get("/fila-humana/resumo", headers=cab).json()
+    motivos = {f["fila"]: f["motivos"] for f in corpo["filas"]}
+    assert motivos["atencao"] == [{"motivo": "reflexo", "total": 1, "livres": 1}]
+    assert motivos["confirmar_leitura"] == []  # a v3 preve a foto legivel
+    assert motivos["sugere_reprovar"] == [{"motivo": "reflexo", "total": 2, "livres": 2}]
+    cenas = {f["fila"]: f["cenas"] for f in corpo["filas"]}
+    assert cenas["sugere_reprovar"] == []  # cena nula e politica nula nao entram em cenas
+    assert cenas["confirmar_leitura"] == [{"cena": "digital", "total": 1, "livres": 1}]
+
+    def listar(**params):
+        r = client.get("/fila-humana", params=params, headers=cab)
+        return sorted(i["id"] for i in r.json()["itens"])
+
+    assert listar(motivo="reflexo") == sorted(
+        ids[k].id for k in ("atencao", "v3_cena_nula", "politica_nula")
+    )
+    assert listar(fila="confirmar_leitura", motivo="reflexo") == []
+    assert listar(cena="sem_display") == []
+    # o campo da leitura diz o mesmo
+    sig = {
+        k: client.get(f"/leituras/{v.id}", headers=cab).json()["motivo_com_significado"]
+        for k, v in ids.items()
+    }
+    assert sig == {
+        "atencao": True,
+        "confirmar": False,
+        "v3_cena_nula": True,
+        "politica_nula": True,
+    }
 
 
 def test_resumo_sem_politica_vigente_resolvida(client, db_session, reais, monkeypatch):

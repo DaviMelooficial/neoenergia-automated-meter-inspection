@@ -9,9 +9,10 @@ politicas diferentes nao estao na mesma escala: a ordem agrupa pela politica da 
 (`leituras.politica_sugestao`), a vigente primeiro e depois as antigas, e ordena pelo score
 dentro de cada grupo; o filtro `politica` restringe a uma so.
 
-Cena prevista `sem_display` (v3): o motivo sugerido nao tem significado. Essas fotos ficam
-fora do filtro `motivo` e da contagem `filas[].motivos` (contam em `filas[].cenas` e no
-filtro `cena`). Nas politicas legadas o motivo conta como sempre.
+Motivo sugerido sem significado (`inspecao.motivo_sugerido`; na v3: foto prevista sem
+display, ou fila `confirmar_leitura`, em que o modelo preve a foto legivel) fica fora do
+filtro `motivo` e da contagem `filas[].motivos`. As fotos sem display contam em
+`filas[].cenas` e no filtro `cena`. Nas politicas legadas o motivo conta como sempre.
 """
 
 from datetime import UTC, datetime, timedelta
@@ -36,9 +37,9 @@ from inspecao.enums import (
 )
 from inspecao.estados import transicionar
 from inspecao.inference.detector import DetectorMalConfigurado
-from inspecao.inference.politica import POLITICAS
 from inspecao.models import Leitura, Lote, RevisaoHumana, Usuario
 from inspecao.monitoramento import sinais
+from inspecao.motivo_sugerido import motivo_tem_significado_sql, politica_tem_cena_sql
 from inspecao.rotulagem import producao
 from inspecao.routers.operacao import carregar_leitura, leitura_completa, leitura_resumo
 from inspecao.schemas import (
@@ -118,17 +119,10 @@ def _ordem_do_score(fila: FilaSugerida | None) -> tuple:
 # indice no plano generico.
 MOTIVO_TOP1 = literal_column("(leituras.motivo_sugerido -> 0 ->> 'motivo')")
 
-# Politicas que preveem cena (as `do_contrato`: a v3). Nelas, cena prevista `sem_display`
-# tira o significado do motivo sugerido: sem display nao ha reflexo, foco etc. para julgar.
-POLITICAS_COM_CENA = tuple(v for v, p in POLITICAS.items() if p.do_contrato)
-# Motivo sugerido com significado: tudo, menos foto prevista sem display numa politica que
-# preve cena. Nas legadas nada muda (cena nula ou de outro vocabulario). Escrito com OR de
-# termos null-safe: cena ou politica nulas contam como "com significado".
-MOTIVO_COM_SIGNIFICADO = or_(
-    Leitura.cena_prevista.is_(None),
-    Leitura.cena_prevista != CenaPrevista.SEM_DISPLAY.value,
-    Leitura.politica_sugestao.is_(None),
-    Leitura.politica_sugestao.not_in(POLITICAS_COM_CENA),
+# Motivo sugerido com significado (regra unica em `inspecao.motivo_sugerido`): na v3, so
+# foto com display em `sugere_reprovar` ou `atencao`; nas legadas, sempre.
+MOTIVO_COM_SIGNIFICADO = motivo_tem_significado_sql(
+    Leitura.politica_sugestao, Leitura.cena_prevista, Leitura.fila_sugerida
 )
 
 
@@ -151,10 +145,15 @@ def _na_fila(
     if politica:
         condicao = condicao & (Leitura.politica_sugestao == politica)
     if motivo:
-        # v3: foto prevista sem display nao entra no filtro por motivo (motivo sem significado)
+        # so onde o motivo tem significado (v3: com display, sugere_reprovar ou atencao)
         condicao = condicao & (MOTIVO_TOP1 == str(motivo)) & MOTIVO_COM_SIGNIFICADO
     if cena:
-        condicao = condicao & (Leitura.cena_prevista == cena.value)
+        # so politica com cena (v3): a v1 grava cena em outro vocabulario
+        condicao = (
+            condicao
+            & (Leitura.cena_prevista == cena.value)
+            & politica_tem_cena_sql(Leitura.politica_sugestao)
+        )
     return condicao
 
 
@@ -164,14 +163,17 @@ Politica = Annotated[
 MotivoTop1 = Annotated[
     MotivoAnalista | None,
     Query(
-        description="so leituras cujo motivo sugerido mais provavel (top-1) e este. Na v3, "
-        "so fotos com display (cena prevista sem_display fica de fora: use `cena`); nas "
-        "politicas legadas, todas"
+        description="so leituras cujo motivo sugerido mais provavel (top-1) e este, e so onde "
+        "o motivo tem significado: na v3, foto com display em sugere_reprovar ou atencao "
+        "(sem_display: use `cena`); nas politicas legadas, todas"
     ),
 ]
 CenaFiltro = Annotated[
     CenaPrevista | None,
-    Query(description="so leituras com esta cena prevista (politicas que preveem cena: v3)"),
+    Query(
+        description="so leituras com esta cena prevista, de politica com cena (a v3; a v1 "
+        "grava cena em outro vocabulario e fica de fora)"
+    ),
 ]
 SemSugestao = Annotated[
     bool,
@@ -255,6 +257,7 @@ def resumo(
         .where(
             _na_fila(None, politica),
             Leitura.cena_prevista.in_([c.value for c in CenaPrevista]),
+            politica_tem_cena_sql(Leitura.politica_sugestao),
         )
         .group_by(Leitura.fila_sugerida, Leitura.cena_prevista)
     )

@@ -8,6 +8,7 @@ import {
   type LeituraOut,
   type LeituraResumoOut,
   type MotivoSugerido,
+  previstaSemDisplay,
 } from "../api/servicos";
 import { sugestaoLegada, usePoliticaVigente } from "./politicaVigente";
 
@@ -86,13 +87,25 @@ export function SugestaoModelo({ leitura }: { leitura: LeituraResumoOut }) {
         </Text>
         {leitura.cena_prevista ? (ROTULO_CENA[leitura.cena_prevista] ?? leitura.cena_prevista) : "—"}
       </Text>
-      {motivos.length > 0 && (
+      {previstaSemDisplay(leitura) ? (
+        // sem display o motivo sugerido nao tem significado: nao e mostrado
         <div>
           <Text size="sm" c="dimmed" mb={2}>
             Motivo provável
           </Text>
-          <MotivosSugeridos motivos={motivos} />
+          <Badge color="gray" variant="light" tt="none" data-testid="motivo-sem-display">
+            Sem display
+          </Badge>
         </div>
+      ) : (
+        motivos.length > 0 && (
+          <div>
+            <Text size="sm" c="dimmed" mb={2}>
+              Motivo provável
+            </Text>
+            <MotivosSugeridos motivos={motivos} />
+          </div>
+        )
       )}
     </Stack>
   );

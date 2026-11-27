@@ -134,6 +134,30 @@ describe("PainelLeitura", () => {
     expect(screen.queryByText("Motivo provável")).not.toBeInTheDocument();
   });
 
+  it("v3 prevista sem display: 'Sem display' no lugar do motivo provavel", () => {
+    const l: LeituraOut = {
+      ...leitura([]),
+      fila_sugerida: "sugere_reprovar",
+      p_reprovar: 0.99,
+      politica_sugestao: "politica@v3",
+      cena_prevista: "sem_display",
+      motivo_sugerido: [
+        { motivo: "reflexo", p: 0.6 },
+        { motivo: "foco", p: 0.3 },
+      ],
+    };
+    render(
+      <MantineProvider>
+        <PainelLeitura leitura={l} />
+      </MantineProvider>,
+    );
+    const sugestao = screen.getByTestId("sugestao-modelo");
+    expect(sugestao).toHaveTextContent("Motivo provável");
+    expect(screen.getByTestId("motivo-sem-display")).toHaveTextContent("Sem display");
+    expect(sugestao).not.toHaveTextContent("Reflexo");
+    expect(sugestao).not.toHaveTextContent("Foco");
+  });
+
   it("legado (sem fila sugerida): mantem as classes do v1 e diz que e legado", () => {
     render(
       <MantineProvider>

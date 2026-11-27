@@ -39,6 +39,9 @@ export type ResumoMotivo = S["ResumoMotivoOut"];
 /** Cena prevista pela v3 (`cena=` em /fila-humana e /proxima; `resumo.filas[].cenas`). */
 export type CenaPrevista = S["CenaPrevista"];
 export type ResumoCena = S["ResumoCenaOut"];
+/** Foto prevista sem display. So a v3 (politica com cena) preve `sem_display`; nela o motivo
+ * sugerido nao tem significado: nao ha display para ter reflexo, foco etc. */
+export const previstaSemDisplay = (l: { cena_prevista?: string | null }) => l.cena_prevista === "sem_display";
 
 export const ORDEM_PAPEL: Record<Papel, number> = { auditor: 1, supervisor: 2, admin: 3 };
 

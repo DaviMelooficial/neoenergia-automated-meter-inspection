@@ -240,6 +240,21 @@ describe("FilaUmaAUma", () => {
     expect(filaMock.decidir).not.toHaveBeenCalled();
   });
 
+  it("prevista sem display: nenhum motivo marcado como sugerido, nada pre-selecionado", async () => {
+    filaMock.proxima.mockImplementation(async () =>
+      leitura(proximoId++, {
+        fila_sugerida: "sugere_reprovar",
+        politica_sugestao: "politica@v3",
+        cena_prevista: "sem_display",
+      }),
+    );
+    renderizar({ fila: "sugere_reprovar" });
+    await screen.findByText("leitura #1");
+    expect(screen.getByTestId("motivo-sem-display")).toHaveTextContent("Sem display");
+    expect(screen.queryByTestId(/^sugerido-/)).not.toBeInTheDocument();
+    expect(document.querySelectorAll('input[type="radio"]:checked')).toHaveLength(0);
+  });
+
   it("confirmar leitura: leitura declarada em destaque e A aprova", async () => {
     filaMock.proxima.mockImplementation(async () =>
       leitura(proximoId++, { fila_sugerida: "confirmar_leitura", p_reprovar: 0.05, motivo_sugerido: null }),
@@ -261,7 +276,10 @@ describe("FilaUmaAUma", () => {
     renderizar({ fila: null });
     await screen.findByText("leitura #1");
     expect(filaMock.proxima).toHaveBeenCalledWith([], { sem_sugestao: true });
-    expect(filaMock.listar).toHaveBeenCalledWith({ sem_sugestao: true, por_pagina: 4 });
+    // a lista ao lado vem por outra consulta: sob carga chega depois da leitura
+    await waitFor(() =>
+      expect(filaMock.listar).toHaveBeenCalledWith({ sem_sugestao: true, por_pagina: 4 }),
+    );
   });
 
   it("proxima em voo no unmount: a resposta que chega depois devolve a reserva", async () => {

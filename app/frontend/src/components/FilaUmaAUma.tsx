@@ -8,6 +8,7 @@ import { mensagemDeErro } from "../api/client";
 import {
   fila,
   MOTIVOS,
+  previstaSemDisplay,
   rotuloFila,
   type FilaSugerida,
   type LeituraOut,
@@ -273,7 +274,8 @@ export function FilaUmaAUma({ fila: filaSugerida, destacarLeitura = false, onDec
                 onAprovar={() => void decidir("aprovada")}
                 onReprovar={() => void decidir("reprovada")}
                 onPular={() => void pular()}
-                sugeridos={atual?.motivo_sugerido}
+                // sem display o motivo sugerido nao vale: nenhum motivo marcado como sugerido
+                sugeridos={atual && previstaSemDisplay(atual) ? null : atual?.motivo_sugerido}
               />
             </Card>
           </Stack>

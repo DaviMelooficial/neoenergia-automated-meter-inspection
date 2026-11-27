@@ -35,6 +35,7 @@ import {
   type LeituraResumoOut,
   type MotivoAnalista,
   type MotivoFiltro,
+  previstaSemDisplay,
   type ResumoCena,
   type ResumoMotivo,
 } from "../api/servicos";
@@ -85,8 +86,7 @@ interface Props {
   onDecidiu?: () => void;
 }
 
-/** Foto prevista sem display (so a v3 preve essa cena): o motivo sugerido nao vale. */
-const semDisplay = (l: LeituraResumoOut) => l.cena_prevista === SEM_DISPLAY;
+const semDisplay = previstaSemDisplay;
 
 const top1 = (l: LeituraResumoOut): MotivoAnalista | "sem_motivo" | typeof SEM_DISPLAY =>
   semDisplay(l) ? SEM_DISPLAY : (l.motivo_sugerido?.[0]?.motivo ?? "sem_motivo");

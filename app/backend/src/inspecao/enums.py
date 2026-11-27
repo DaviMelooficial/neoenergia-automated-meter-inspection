@@ -156,6 +156,15 @@ class RodadaRotulagem(StrEnum):
     INSPECAO_M7 = "inspecao_m7"
 
 
+class CenaPrevista(StrEnum):
+    """Cena prevista pelo detector da v3 (`inference.politica.CENAS_V2`). Em `sem_display`
+    o motivo sugerido nao tem significado: nao ha display para reflexo, foco etc."""
+
+    DIGITAL = "digital"
+    ELETROMECANICO = "eletromecanico"
+    SEM_DISPLAY = "sem_display"
+
+
 class Cena(StrEnum):
     """Exclusiva: uma cena por foto."""
 

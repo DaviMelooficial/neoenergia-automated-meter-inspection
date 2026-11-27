@@ -236,8 +236,9 @@ export interface paths {
          * Resumo
          * @description Contagem da fila humana por fila sugerida: `total` pendente e `livres` para este
          *     usuario (sem reserva ativa de outro). As 4 filas vem sempre, mesmo vazias; cada uma
-         *     com a contagem por motivo top-1 sugerido (`motivos`, so os presentes). Traz tambem a
-         *     politica vigente (a do detector configurado).
+         *     com a contagem por motivo top-1 sugerido (`motivos`, so os presentes; na v3 so fotos
+         *     com display) e por cena prevista (`cenas`, so as presentes). Traz tambem a politica
+         *     vigente (a do detector configurado).
          */
         get: operations["resumo_fila_humana_resumo_get"];
         put?: never;
@@ -813,6 +814,13 @@ export interface components {
          * @enum {string}
          */
         Cena: "digital" | "eletromecanico" | "ocorrencia" | "nao_medidor";
+        /**
+         * CenaPrevista
+         * @description Cena prevista pelo detector da v3 (`inference.politica.CENAS_V2`). Em `sem_display`
+         *     o motivo sugerido nao tem significado: nao ha display para reflexo, foco etc.
+         * @enum {string}
+         */
+        CenaPrevista: "digital" | "eletromecanico" | "sem_display";
         /**
          * ConcordanciaAuditoriaOut
          * @description `detalhe` = admin: contagens, por lote e serie. Supervisor: so totais >= min_pares.
@@ -1782,6 +1790,18 @@ export interface components {
             /** Observacao */
             observacao?: string | null;
         };
+        /**
+         * ResumoCenaOut
+         * @description Leituras da fila com esta cena prevista, no vocabulario da v3 (digital,
+         *     eletromecanico, sem_display). `sem_display` so existe na v3.
+         */
+        ResumoCenaOut: {
+            cena: components["schemas"]["CenaPrevista"];
+            /** Total */
+            total: number;
+            /** Livres */
+            livres: number;
+        };
         /** ResumoFilaHumanaOut */
         ResumoFilaHumanaOut: {
             /** Total */
@@ -1808,9 +1828,14 @@ export interface components {
             livres: number;
             /**
              * Motivos
-             * @description contagem por motivo top-1 sugerido, so os motivos presentes na fila
+             * @description contagem por motivo top-1 sugerido, so os motivos presentes na fila. Na v3, so fotos com display: com cena prevista `sem_display` o motivo nao tem significado e a foto fica de fora (conta em `cenas`); nas politicas legadas, todas
              */
             motivos?: components["schemas"]["ResumoMotivoOut"][] | null;
+            /**
+             * Cenas
+             * @description contagem por cena prevista, so as cenas presentes (leituras sem cena prevista, das politicas legadas, nao entram)
+             */
+            cenas?: components["schemas"]["ResumoCenaOut"][] | null;
         };
         /**
          * ResumoMotivoOut
@@ -2371,10 +2396,12 @@ export interface operations {
                 fila?: components["schemas"]["FilaSugerida"] | null;
                 /** @description so sugestoes desta politica (ex.: politica@v3) */
                 politica?: string | null;
-                /** @description so leituras cujo motivo sugerido mais provavel (top-1) e este */
+                /** @description so leituras cujo motivo sugerido mais provavel (top-1) e este. Na v3, so fotos com display (cena prevista sem_display fica de fora: use `cena`); nas politicas legadas, todas */
                 motivo?: components["schemas"]["MotivoAnalista"] | null;
                 /** @description so leituras sem fila sugerida (dado anterior a solucao v2) */
                 sem_sugestao?: boolean;
+                /** @description so leituras com esta cena prevista (politicas que preveem cena: v3) */
+                cena?: components["schemas"]["CenaPrevista"] | null;
                 ordenar?: "antigas" | "recentes";
                 pagina?: number;
                 por_pagina?: number;
@@ -2446,10 +2473,12 @@ export interface operations {
                 fila?: components["schemas"]["FilaSugerida"] | null;
                 /** @description so sugestoes desta politica (ex.: politica@v3) */
                 politica?: string | null;
-                /** @description so leituras cujo motivo sugerido mais provavel (top-1) e este */
+                /** @description so leituras cujo motivo sugerido mais provavel (top-1) e este. Na v3, so fotos com display (cena prevista sem_display fica de fora: use `cena`); nas politicas legadas, todas */
                 motivo?: components["schemas"]["MotivoAnalista"] | null;
                 /** @description so leituras sem fila sugerida (dado anterior a solucao v2) */
                 sem_sugestao?: boolean;
+                /** @description so leituras com esta cena prevista (politicas que preveem cena: v3) */
+                cena?: components["schemas"]["CenaPrevista"] | null;
             };
             header?: never;
             path?: never;

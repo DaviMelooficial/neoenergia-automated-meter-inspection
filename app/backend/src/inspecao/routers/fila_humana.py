@@ -8,6 +8,10 @@ o menor (o mais certo primeiro), `confirmar_leitura` do menor para o maior. Scor
 politicas diferentes nao estao na mesma escala: a ordem agrupa pela politica da sugestao
 (`leituras.politica_sugestao`), a vigente primeiro e depois as antigas, e ordena pelo score
 dentro de cada grupo; o filtro `politica` restringe a uma so.
+
+Cena prevista `sem_display` (v3): o motivo sugerido nao tem significado. Essas fotos ficam
+fora do filtro `motivo` e da contagem `filas[].motivos` (contam em `filas[].cenas` e no
+filtro `cena`). Nas politicas legadas o motivo conta como sempre.
 """
 
 from datetime import UTC, datetime, timedelta
@@ -23,6 +27,7 @@ from inspecao.auth.deps import Auditor
 from inspecao.db import get_db
 from inspecao.enums import (
     MOTIVO_REPROVACAO_PARA_ANALISTA,
+    CenaPrevista,
     DecisaoHumana,
     FilaSugerida,
     MotivoAnalista,
@@ -31,6 +36,7 @@ from inspecao.enums import (
 )
 from inspecao.estados import transicionar
 from inspecao.inference.detector import DetectorMalConfigurado
+from inspecao.inference.politica import POLITICAS
 from inspecao.models import Leitura, Lote, RevisaoHumana, Usuario
 from inspecao.monitoramento import sinais
 from inspecao.rotulagem import producao
@@ -44,6 +50,7 @@ from inspecao.schemas import (
     LeituraResumoOut,
     Pagina,
     PoliticaVigenteOut,
+    ResumoCenaOut,
     ResumoFilaHumanaOut,
     ResumoFilaOut,
     ResumoMotivoOut,
@@ -111,12 +118,26 @@ def _ordem_do_score(fila: FilaSugerida | None) -> tuple:
 # indice no plano generico.
 MOTIVO_TOP1 = literal_column("(leituras.motivo_sugerido -> 0 ->> 'motivo')")
 
+# Politicas que preveem cena (as `do_contrato`: a v3). Nelas, cena prevista `sem_display`
+# tira o significado do motivo sugerido: sem display nao ha reflexo, foco etc. para julgar.
+POLITICAS_COM_CENA = tuple(v for v, p in POLITICAS.items() if p.do_contrato)
+# Motivo sugerido com significado: tudo, menos foto prevista sem display numa politica que
+# preve cena. Nas legadas nada muda (cena nula ou de outro vocabulario). Escrito com OR de
+# termos null-safe: cena ou politica nulas contam como "com significado".
+MOTIVO_COM_SIGNIFICADO = or_(
+    Leitura.cena_prevista.is_(None),
+    Leitura.cena_prevista != CenaPrevista.SEM_DISPLAY.value,
+    Leitura.politica_sugestao.is_(None),
+    Leitura.politica_sugestao.not_in(POLITICAS_COM_CENA),
+)
+
 
 def _na_fila(
     fila: FilaSugerida | None,
     politica: str | None = None,
     motivo: str | None = None,
     sem_sugestao: bool = False,
+    cena: CenaPrevista | None = None,
 ):
     if fila is not None and sem_sugestao:
         raise HTTPException(
@@ -130,7 +151,10 @@ def _na_fila(
     if politica:
         condicao = condicao & (Leitura.politica_sugestao == politica)
     if motivo:
-        condicao = condicao & (MOTIVO_TOP1 == str(motivo))
+        # v3: foto prevista sem display nao entra no filtro por motivo (motivo sem significado)
+        condicao = condicao & (MOTIVO_TOP1 == str(motivo)) & MOTIVO_COM_SIGNIFICADO
+    if cena:
+        condicao = condicao & (Leitura.cena_prevista == cena.value)
     return condicao
 
 
@@ -139,7 +163,15 @@ Politica = Annotated[
 ]
 MotivoTop1 = Annotated[
     MotivoAnalista | None,
-    Query(description="so leituras cujo motivo sugerido mais provavel (top-1) e este"),
+    Query(
+        description="so leituras cujo motivo sugerido mais provavel (top-1) e este. Na v3, "
+        "so fotos com display (cena prevista sem_display fica de fora: use `cena`); nas "
+        "politicas legadas, todas"
+    ),
+]
+CenaFiltro = Annotated[
+    CenaPrevista | None,
+    Query(description="so leituras com esta cena prevista (politicas que preveem cena: v3)"),
 ]
 SemSugestao = Annotated[
     bool,
@@ -157,6 +189,7 @@ def listar(
     politica: Politica = None,
     motivo: MotivoTop1 = None,
     sem_sugestao: SemSugestao = False,
+    cena: CenaFiltro = None,
     ordenar: Literal["antigas", "recentes"] = "antigas",
     pagina: int = Query(1, ge=1),
     por_pagina: int = Query(50, ge=1, le=200),
@@ -169,7 +202,7 @@ def listar(
     base = (
         select(Leitura)
         .join(Lote)
-        .where(_na_fila(fila, politica, motivo, sem_sugestao), _livre_para(usuario.id))
+        .where(_na_fila(fila, politica, motivo, sem_sugestao, cena), _livre_para(usuario.id))
     )
     if lote:
         base = base.where(Lote.nome == lote)
@@ -201,8 +234,9 @@ def resumo(
 ) -> ResumoFilaHumanaOut:
     """Contagem da fila humana por fila sugerida: `total` pendente e `livres` para este
     usuario (sem reserva ativa de outro). As 4 filas vem sempre, mesmo vazias; cada uma
-    com a contagem por motivo top-1 sugerido (`motivos`, so os presentes). Traz tambem a
-    politica vigente (a do detector configurado)."""
+    com a contagem por motivo top-1 sugerido (`motivos`, so os presentes; na v3 so fotos
+    com display) e por cena prevista (`cenas`, so as presentes). Traz tambem a politica
+    vigente (a do detector configurado)."""
     livre = case((_livre_para(usuario.id), 1), else_=0)
     contar = (func.count(), func.coalesce(func.sum(livre), 0))
     consulta = (
@@ -213,22 +247,43 @@ def resumo(
     # Mesma expressao do indice ix_leituras_motivo_top1.
     por_motivo = (
         select(Leitura.fila_sugerida, MOTIVO_TOP1, *contar)
-        .where(_na_fila(None, politica), MOTIVO_TOP1.is_not(None))
+        .where(_na_fila(None, politica), MOTIVO_TOP1.is_not(None), MOTIVO_COM_SIGNIFICADO)
         .group_by(Leitura.fila_sugerida, MOTIVO_TOP1)
+    )
+    por_cena = (
+        select(Leitura.fila_sugerida, Leitura.cena_prevista, *contar)
+        .where(
+            _na_fila(None, politica),
+            Leitura.cena_prevista.in_([c.value for c in CenaPrevista]),
+        )
+        .group_by(Leitura.fila_sugerida, Leitura.cena_prevista)
     )
     if lote:
         consulta = consulta.join(Lote).where(Lote.nome == lote)
         por_motivo = por_motivo.join(Lote).where(Lote.nome == lote)
+        por_cena = por_cena.join(Lote).where(Lote.nome == lote)
     contagem = {f: (int(t), int(n)) for f, t, n in db.execute(consulta).all()}
     motivos: dict[str | None, list[ResumoMotivoOut]] = {}
     for f, motivo, t, n in db.execute(por_motivo).all():
         motivos.setdefault(f, []).append(ResumoMotivoOut(motivo=motivo, total=t, livres=n))
     for lista in motivos.values():
         lista.sort(key=lambda m: (-m.total, m.motivo.value))
+    cenas: dict[str | None, list[ResumoCenaOut]] = {}
+    for f, cena, t, n in db.execute(por_cena).all():
+        cenas.setdefault(f, []).append(ResumoCenaOut(cena=cena, total=t, livres=n))
+    ordem_cena = list(CenaPrevista)
+    for lista in cenas.values():
+        lista.sort(key=lambda c: ordem_cena.index(c.cena))
 
     def fila_out(f: str | None) -> ResumoFilaOut:
         total, livres = contagem.get(f, (0, 0))
-        return ResumoFilaOut(fila=f, total=total, livres=livres, motivos=motivos.get(f, []))
+        return ResumoFilaOut(
+            fila=f,
+            total=total,
+            livres=livres,
+            motivos=motivos.get(f, []),
+            cenas=cenas.get(f, []),
+        )
 
     filas = [fila_out(f.value) for f in FilaSugerida]
     if None in contagem:  # leitura sem sugestao: so dado anterior a solucao v2
@@ -252,6 +307,7 @@ def consulta_proxima(
     politica: str | None = None,
     motivo: str | None = None,
     sem_sugestao: bool = False,
+    cena: CenaPrevista | None = None,
 ):
     """SELECT ... FOR UPDATE OF leituras SKIP LOCKED do proximo item livre.
 
@@ -262,7 +318,7 @@ def consulta_proxima(
     consulta = (
         select(Leitura.id)
         .join(Lote)
-        .where(_na_fila(fila, politica, motivo, sem_sugestao), _livre_para(usuario_id))
+        .where(_na_fila(fila, politica, motivo, sem_sugestao, cena), _livre_para(usuario_id))
         # Reserva propria primeiro. case() em vez de boolean DESC: NULL DESC viria antes.
         # Depois o score da fila pedida (`_ordem_do_score`), depois a data do lote.
         .order_by(
@@ -292,6 +348,7 @@ def proxima(
     politica: Politica = None,
     motivo: MotivoTop1 = None,
     sem_sugestao: SemSugestao = False,
+    cena: CenaFiltro = None,
 ) -> LeituraOut:
     """Reserva o proximo item para este usuario por 10 minutos.
 
@@ -300,7 +357,7 @@ def proxima(
     a uma fila sugerida, na ordem do score dela.
     """
     leitura_id = db.scalar(
-        consulta_proxima(usuario.id, lote, excluir, fila, politica, motivo, sem_sugestao)
+        consulta_proxima(usuario.id, lote, excluir, fila, politica, motivo, sem_sugestao, cena)
     )
     if leitura_id is None:
         db.rollback()

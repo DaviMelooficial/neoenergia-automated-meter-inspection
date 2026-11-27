@@ -195,7 +195,7 @@ def test_resumo_por_fila(client, db_session, reais, lote_fila):
 def test_resumo_mostra_leitura_sem_sugestao(client, db_session, reais, lote_fila):
     na_fila(db_session, lote_fila, None, 0.5)
     corpo = client.get("/fila-humana/resumo", headers=login(client, reais["auditor"])).json()
-    assert {"fila": None, "total": 1, "livres": 1, "motivos": []} in corpo["filas"]
+    assert {"fila": None, "total": 1, "livres": 1, "motivos": [], "cenas": []} in corpo["filas"]
 
 
 # ------------------------------------------------------------------ decisao em lote
@@ -875,6 +875,74 @@ def test_resumo_traz_politica_vigente_e_motivos_top1(
     ]
     assert filas["atencao"] == [{"motivo": "reflexo", "total": 1, "livres": 1}]
     assert filas["confirmar_leitura"] == [] and filas["sem_foto"] == []
+
+
+def _fila_com_cenas(db, lote):
+    """sugere_reprovar na v3 com e sem display, mais uma legada (v2) com cena sem_display."""
+    reflexo = [{"motivo": "reflexo", "p": 0.6}, {"motivo": "foco", "p": 0.3}]
+    foco = [{"motivo": "foco", "p": 0.7}, {"motivo": "reflexo", "p": 0.2}]
+    v3 = {"politica": "politica@v3"}
+    ids = {
+        "sem_display_1": na_fila(db, lote, "sugere_reprovar", 0.99, reflexo, "sem_display", **v3),
+        "sem_display_2": na_fila(db, lote, "sugere_reprovar", 0.98, reflexo, "sem_display", **v3),
+        "digital": na_fila(db, lote, "sugere_reprovar", 0.97, reflexo, "digital", **v3),
+        "eletromecanico": na_fila(db, lote, "sugere_reprovar", 0.96, foco, "eletromecanico", **v3),
+        "legada": na_fila(
+            db, lote, "sugere_reprovar", 0.95, reflexo, "sem_display", politica="politica@v2"
+        ),
+    }
+    db.commit()
+    return {k: v.id for k, v in ids.items()}
+
+
+def test_resumo_motivos_so_com_display_na_v3_e_cenas(client, db_session, reais, lote_fila):
+    """v3: foto prevista sem display nao conta no motivo (motivo sem significado), conta em
+    `cenas`. Legada: o motivo conta como antes, mesmo com cena sem_display."""
+    _fila_com_cenas(db_session, lote_fila)
+    corpo = client.get("/fila-humana/resumo", headers=login(client, reais["auditor"])).json()
+    rep = next(f for f in corpo["filas"] if f["fila"] == "sugere_reprovar")
+    assert rep["total"] == 5
+    assert rep["motivos"] == [
+        {"motivo": "reflexo", "total": 2, "livres": 2},  # digital (v3) + legada
+        {"motivo": "foco", "total": 1, "livres": 1},
+    ]
+    assert rep["cenas"] == [
+        {"cena": "digital", "total": 1, "livres": 1},
+        {"cena": "eletromecanico", "total": 1, "livres": 1},
+        {"cena": "sem_display", "total": 3, "livres": 3},
+    ]
+    assert all(f["cenas"] == [] for f in corpo["filas"] if f["fila"] != "sugere_reprovar")
+
+
+def test_filtros_motivo_e_cena(client, db_session, reais, lote_fila):
+    ids = _fila_com_cenas(db_session, lote_fila)
+    cab = login(client, reais["auditor"])
+
+    def listar(**params):
+        r = client.get("/fila-humana", params={"fila": "sugere_reprovar", **params}, headers=cab)
+        assert r.status_code == 200, r.text
+        return [i["id"] for i in r.json()["itens"]]
+
+    # motivo: so com display na v3; a legada continua entrando
+    assert listar(motivo="reflexo") == [ids["digital"], ids["legada"]]
+    assert listar(motivo="foco") == [ids["eletromecanico"]]
+    assert listar(cena="sem_display") == [ids["sem_display_1"], ids["sem_display_2"], ids["legada"]]
+    assert listar(cena="sem_display", politica="politica@v3") == [
+        ids["sem_display_1"],
+        ids["sem_display_2"],
+    ]
+    assert listar(cena="digital", motivo="reflexo") == [ids["digital"]]
+    assert client.get("/fila-humana", params={"cena": "ocorrencia"}, headers=cab).status_code == 422
+    r = client.post(
+        "/fila-humana/proxima",
+        params={"fila": "sugere_reprovar", "cena": "sem_display", "politica": "politica@v3"},
+        headers=cab,
+    )
+    assert r.status_code == 200 and r.json()["id"] == ids["sem_display_1"]
+    r = client.post(
+        "/fila-humana/proxima", params={"fila": "sugere_reprovar", "motivo": "foco"}, headers=cab
+    )
+    assert r.json()["id"] == ids["eletromecanico"]
 
 
 def test_resumo_sem_politica_vigente_resolvida(client, db_session, reais, monkeypatch):

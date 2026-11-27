@@ -10,6 +10,7 @@ from inspecao.enums import (
     MOTIVO_ANALISTA_PARA_REPROVACAO,
     MOTIVO_REPROVACAO_PARA_ANALISTA,
     Cena,
+    CenaPrevista,
     DecisaoHumana,
     Defeito,
     FilaSugerida,
@@ -302,6 +303,15 @@ class ResumoMotivoOut(BaseModel):
     livres: int
 
 
+class ResumoCenaOut(BaseModel):
+    """Leituras da fila com esta cena prevista, no vocabulario da v3 (digital,
+    eletromecanico, sem_display). `sem_display` so existe na v3."""
+
+    cena: CenaPrevista
+    total: int
+    livres: int
+
+
 class ResumoFilaOut(BaseModel):
     """`fila` nula: leitura na fila humana sem sugestao (so dado anterior a solucao v2)."""
 
@@ -310,7 +320,14 @@ class ResumoFilaOut(BaseModel):
     livres: int = Field(description="sem reserva ativa de outro analista")
     motivos: list[ResumoMotivoOut] | None = Field(
         default=None,
-        description="contagem por motivo top-1 sugerido, so os motivos presentes na fila",
+        description="contagem por motivo top-1 sugerido, so os motivos presentes na fila. Na "
+        "v3, so fotos com display: com cena prevista `sem_display` o motivo nao tem "
+        "significado e a foto fica de fora (conta em `cenas`); nas politicas legadas, todas",
+    )
+    cenas: list[ResumoCenaOut] | None = Field(
+        default=None,
+        description="contagem por cena prevista, so as cenas presentes (leituras sem cena "
+        "prevista, das politicas legadas, nao entram)",
     )
 
 

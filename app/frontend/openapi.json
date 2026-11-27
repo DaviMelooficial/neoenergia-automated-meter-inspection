@@ -524,10 +524,10 @@
          "type": "null"
         }
        ],
-       "description": "so leituras cujo motivo sugerido mais provavel (top-1) e este",
+       "description": "so leituras cujo motivo sugerido mais provavel (top-1) e este. Na v3, so fotos com display (cena prevista sem_display fica de fora: use `cena`); nas politicas legadas, todas",
        "title": "Motivo"
       },
-      "description": "so leituras cujo motivo sugerido mais provavel (top-1) e este"
+      "description": "so leituras cujo motivo sugerido mais provavel (top-1) e este. Na v3, so fotos com display (cena prevista sem_display fica de fora: use `cena`); nas politicas legadas, todas"
      },
      {
       "name": "sem_sugestao",
@@ -540,6 +540,24 @@
        "title": "Sem Sugestao"
       },
       "description": "so leituras sem fila sugerida (dado anterior a solucao v2)"
+     },
+     {
+      "name": "cena",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "$ref": "#/components/schemas/CenaPrevista"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "so leituras com esta cena prevista (politicas que preveem cena: v3)",
+       "title": "Cena"
+      },
+      "description": "so leituras com esta cena prevista (politicas que preveem cena: v3)"
      },
      {
       "name": "ordenar",
@@ -609,7 +627,7 @@
      "fila-humana"
     ],
     "summary": "Resumo",
-    "description": "Contagem da fila humana por fila sugerida: `total` pendente e `livres` para este\nusuario (sem reserva ativa de outro). As 4 filas vem sempre, mesmo vazias; cada uma\ncom a contagem por motivo top-1 sugerido (`motivos`, so os presentes). Traz tambem a\npolitica vigente (a do detector configurado).",
+    "description": "Contagem da fila humana por fila sugerida: `total` pendente e `livres` para este\nusuario (sem reserva ativa de outro). As 4 filas vem sempre, mesmo vazias; cada uma\ncom a contagem por motivo top-1 sugerido (`motivos`, so os presentes; na v3 so fotos\ncom display) e por cena prevista (`cenas`, so as presentes). Traz tambem a politica\nvigente (a do detector configurado).",
     "operationId": "resumo_fila_humana_resumo_get",
     "security": [
      {
@@ -773,10 +791,10 @@
          "type": "null"
         }
        ],
-       "description": "so leituras cujo motivo sugerido mais provavel (top-1) e este",
+       "description": "so leituras cujo motivo sugerido mais provavel (top-1) e este. Na v3, so fotos com display (cena prevista sem_display fica de fora: use `cena`); nas politicas legadas, todas",
        "title": "Motivo"
       },
-      "description": "so leituras cujo motivo sugerido mais provavel (top-1) e este"
+      "description": "so leituras cujo motivo sugerido mais provavel (top-1) e este. Na v3, so fotos com display (cena prevista sem_display fica de fora: use `cena`); nas politicas legadas, todas"
      },
      {
       "name": "sem_sugestao",
@@ -789,6 +807,24 @@
        "title": "Sem Sugestao"
       },
       "description": "so leituras sem fila sugerida (dado anterior a solucao v2)"
+     },
+     {
+      "name": "cena",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "$ref": "#/components/schemas/CenaPrevista"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "so leituras com esta cena prevista (politicas que preveem cena: v3)",
+       "title": "Cena"
+      },
+      "description": "so leituras com esta cena prevista (politicas que preveem cena: v3)"
      }
     ],
     "responses": {
@@ -2250,6 +2286,16 @@
     ],
     "title": "Cena",
     "description": "Exclusiva: uma cena por foto."
+   },
+   "CenaPrevista": {
+    "type": "string",
+    "enum": [
+     "digital",
+     "eletromecanico",
+     "sem_display"
+    ],
+    "title": "CenaPrevista",
+    "description": "Cena prevista pelo detector da v3 (`inference.politica.CENAS_V2`). Em `sem_display`\no motivo sugerido nao tem significado: nao ha display para reflexo, foco etc."
    },
    "ConcordanciaAuditoriaOut": {
     "properties": {
@@ -5257,6 +5303,29 @@
     "type": "object",
     "title": "ResolverQuarentenaIn"
    },
+   "ResumoCenaOut": {
+    "properties": {
+     "cena": {
+      "$ref": "#/components/schemas/CenaPrevista"
+     },
+     "total": {
+      "type": "integer",
+      "title": "Total"
+     },
+     "livres": {
+      "type": "integer",
+      "title": "Livres"
+     }
+    },
+    "type": "object",
+    "required": [
+     "cena",
+     "total",
+     "livres"
+    ],
+    "title": "ResumoCenaOut",
+    "description": "Leituras da fila com esta cena prevista, no vocabulario da v3 (digital,\neletromecanico, sem_display). `sem_display` so existe na v3."
+   },
    "ResumoFilaHumanaOut": {
     "properties": {
      "total": {
@@ -5328,7 +5397,22 @@
        }
       ],
       "title": "Motivos",
-      "description": "contagem por motivo top-1 sugerido, so os motivos presentes na fila"
+      "description": "contagem por motivo top-1 sugerido, so os motivos presentes na fila. Na v3, so fotos com display: com cena prevista `sem_display` o motivo nao tem significado e a foto fica de fora (conta em `cenas`); nas politicas legadas, todas"
+     },
+     "cenas": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/ResumoCenaOut"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Cenas",
+      "description": "contagem por cena prevista, so as cenas presentes (leituras sem cena prevista, das politicas legadas, nao entram)"
      }
     },
     "type": "object",

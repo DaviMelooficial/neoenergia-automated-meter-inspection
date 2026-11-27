@@ -11,7 +11,7 @@ import {
   Title,
 } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
 import { mensagemDeErro } from "../api/client";
 import { fila, FILAS, type FilaSugerida, type ResumoFilaHumana } from "../api/servicos";
@@ -45,6 +45,10 @@ export function Fila() {
     refetchInterval: 60_000,
   });
   const [escolhida, setEscolhida] = useState<Aba | null>(null);
+  // Aba inicial fixada UMA vez, na primeira carga do resumo. Recalcular a cada refetch
+  // (intervalo ou depois de uma decisao) trocaria a aba sem clique e desmontaria o
+  // trabalho do analista (item reservado, resultado do lote, recusas).
+  const inicial = useRef<Aba | null>(null);
   const [modoReprovar, setModoReprovar] = useState("lote");
   const [modoConfirmar, setModoConfirmar] = useState("uma");
 
@@ -60,7 +64,8 @@ export function Fila() {
     );
   }
 
-  const aba: Aba = escolhida ?? primeiraComItens(resumo.data) ?? "sugere_reprovar";
+  if (inicial.current === null) inicial.current = primeiraComItens(resumo.data) ?? "sugere_reprovar";
+  const aba: Aba = escolhida ?? inicial.current;
   const contagem = (f: FilaSugerida | null) => resumo.data?.filas.find((x) => x.fila === f);
   const legado = contagem(null);
   const descricao = FILAS.find((f) => f.valor === aba)?.descricao;

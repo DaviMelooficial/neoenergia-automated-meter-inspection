@@ -28,7 +28,8 @@ export function preCarregarFoto(qc: ReturnType<typeof useQueryClient>, url: stri
 /**
  * Object URLs precisam ser revogados: o cache do React Query descarta a string,
  * mas o blob continuaria registrado no documento pelo turno inteiro do auditor.
- * Ao desmontar, revoga e remove todas as fotos do cache.
+ * Revoga quando a foto sai do cache e quando um refetch troca o blob de uma URL;
+ * ao desmontar, revoga e remove todas as fotos do cache.
  */
 export function useRevogarFotos() {
   const qc = useQueryClient();
@@ -37,10 +38,20 @@ export function useRevogarFotos() {
     const revogar = (dados: unknown) => {
       if (typeof dados === "string" && dados.startsWith("blob:")) URL.revokeObjectURL(dados);
     };
+    // O ultimo object URL visto por query: o evento de atualizacao nao traz o dado anterior.
+    const vistos = new Map<string, unknown>();
+    for (const q of cache.findAll({ queryKey: [CHAVE_FOTO] })) vistos.set(q.queryHash, q.state.data);
     const parar = cache.subscribe((evento) => {
-      if (evento.type === "removed" && evento.query.queryKey[0] === CHAVE_FOTO) {
-        revogar(evento.query.state.data);
+      const q = evento.query;
+      if (q.queryKey[0] !== CHAVE_FOTO) return;
+      if (evento.type === "removed") {
+        revogar(q.state.data);
+        vistos.delete(q.queryHash);
+        return;
       }
+      const anterior = vistos.get(q.queryHash);
+      if (anterior !== undefined && anterior !== q.state.data) revogar(anterior);
+      vistos.set(q.queryHash, q.state.data);
     });
     return () => {
       parar();

@@ -72,6 +72,23 @@ function erro404() {
   } as AxiosResponse);
 }
 
+function arvore(props: { fila?: FilaSugerida | null; destacarLeitura?: boolean }, client: QueryClient) {
+  return (
+    <MantineProvider>
+      <Notifications />
+      <QueryClientProvider client={client}>
+        <FilaUmaAUma fila={props.fila === undefined ? "atencao" : props.fila} destacarLeitura={props.destacarLeitura} />
+      </QueryClientProvider>
+    </MantineProvider>
+  );
+}
+
+function adiada<T>() {
+  let resolver!: (v: T) => void;
+  const promessa = new Promise<T>((r) => (resolver = r));
+  return { promessa, resolver };
+}
+
 function renderizar(props: { fila?: FilaSugerida | null; destacarLeitura?: boolean } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
@@ -244,5 +261,32 @@ describe("FilaUmaAUma", () => {
     renderizar({ fila: null });
     await screen.findByText("leitura #1");
     expect(filaMock.proxima).toHaveBeenCalledWith([], {});
+  });
+
+  it("proxima em voo no unmount: a resposta que chega depois devolve a reserva", async () => {
+    const pendente = adiada<LeituraOut>();
+    filaMock.proxima.mockReturnValueOnce(pendente.promessa);
+    const { unmount } = renderizar();
+    await waitFor(() => expect(filaMock.proxima).toHaveBeenCalledTimes(1));
+    unmount();
+    pendente.resolver(leitura(42));
+    await waitFor(() => expect(filaMock.liberar).toHaveBeenCalledWith(42));
+  });
+
+  it("voltar rapido para a fila espera o liberar anterior antes de pedir a proxima", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const primeira = render(arvore({}, client));
+    await screen.findByText("leitura #1");
+    const liberacao = adiada<never>();
+    filaMock.liberar.mockReturnValueOnce(liberacao.promessa);
+    primeira.unmount(); // libera a leitura 1, ainda em voo
+    expect(filaMock.liberar).toHaveBeenCalledWith(1);
+
+    render(arvore({}, client));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(filaMock.proxima).toHaveBeenCalledTimes(1); // segura ate o liberar voltar
+    liberacao.resolver(undefined as never);
+    await screen.findByText("leitura #2");
+    expect(filaMock.proxima).toHaveBeenCalledTimes(2);
   });
 });

@@ -6,7 +6,7 @@
 import { MantineProvider } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { LeituraOut, ResumoFilaHumana } from "../api/servicos";
@@ -153,5 +153,19 @@ describe("Fila (abas v2)", () => {
     expect(await screen.findByText(/Não foi possível carregar as contagens/)).toBeInTheDocument();
     expect(screen.getByTestId("aba-sugere_reprovar")).toHaveAttribute("aria-selected", "true");
     await screen.findByTestId("sel-todas");
+  });
+
+  it("resumo mudando depois da primeira carga nao troca a aba sozinho", async () => {
+    f.resumo.mockResolvedValueOnce(resumo([0, 2, 10, 0])).mockResolvedValue(resumo([9, 0, 10, 0]));
+    f.decidir.mockResolvedValue({} as never);
+    renderizar();
+    await screen.findByText("leitura #7");
+    expect(screen.getByTestId("aba-atencao")).toHaveAttribute("aria-selected", "true");
+    f.proxima.mockImplementation(async () => leitura(8));
+    fireEvent.keyDown(window, { key: "a" }); // decide: o resumo e consultado de novo
+    await screen.findByText("leitura #8");
+    await waitFor(() => expect(screen.getByTestId("contagem-sugere_reprovar")).toHaveTextContent("9"));
+    expect(screen.getByTestId("aba-atencao")).toHaveAttribute("aria-selected", "true");
+    expect(f.liberar).not.toHaveBeenCalled();
   });
 });

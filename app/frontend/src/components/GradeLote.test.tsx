@@ -20,7 +20,7 @@ vi.mock("../api/servicos", async (importar) => {
   };
 });
 
-import { fila } from "../api/servicos";
+import { fila, operacao } from "../api/servicos";
 import { GradeLote } from "./GradeLote";
 
 const f = vi.mocked(fila);
@@ -95,6 +95,7 @@ describe("GradeLote", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     f.listar.mockResolvedValue({ itens: ITENS, total: ITENS.length, pagina: 1, por_pagina: 48 });
+    vi.mocked(operacao.fotoBlob).mockImplementation(async () => "blob:mock");
   });
 
   it("checkbox, todas da pagina e Shift+clique para faixa", async () => {
@@ -190,6 +191,13 @@ describe("GradeLote", () => {
     });
     const { onDecidiu } = renderizar();
     await screen.findByTestId("grade-lote");
+    // a nova consulta da pagina ja nao traz as decididas nem a recusada (reservada por outro)
+    f.listar.mockResolvedValue({
+      itens: ITENS.filter((l) => ![1, 3, 4].includes(l.id)),
+      total: 3,
+      pagina: 1,
+      por_pagina: 48,
+    });
     fireEvent.click(within(screen.getByTestId("filtro-motivo")).getByText("Foco (3)"));
     fireEvent.click(screen.getByTestId("sel-todas"));
     fireEvent.click(screen.getByTestId("btn-reprovar-lote"));
@@ -206,8 +214,10 @@ describe("GradeLote", () => {
     expect(resultado).toHaveTextContent("leitura #3: item indisponivel para decisao");
     expect(screen.queryByTestId("item-1")).not.toBeInTheDocument();
     expect(screen.queryByTestId("item-4")).not.toBeInTheDocument();
+    await waitFor(() => expect(f.listar).toHaveBeenCalledTimes(2)); // pagina consultada de novo
     expect(screen.getByTestId("item-3")).toBeInTheDocument();
     expect(screen.getByTestId("recusada-3")).toHaveTextContent("recusada: item indisponivel para decisao");
+    expect(sel(3)).toBeDisabled(); // fora da consulta nova: so informativa
     expect(contagem()).toHaveTextContent("0 selecionadas");
     expect(onDecidiu).toHaveBeenCalledTimes(1);
     // a recusa fica ate o analista atualizar a lista
@@ -215,7 +225,7 @@ describe("GradeLote", () => {
     await waitFor(() => expect(screen.queryByTestId("recusada-3")).not.toBeInTheDocument());
   });
 
-  it("erro de rede no lote: nada sai da grade e a selecao continua", async () => {
+  it("5xx no lote: resultado incerto, pede atualizar a lista; nada sai da grade", async () => {
     f.decidirLote.mockRejectedValue(
       new AxiosError("falha", "500", undefined, null, { status: 500, data: {} } as AxiosResponse),
     );
@@ -224,8 +234,75 @@ describe("GradeLote", () => {
     fireEvent.click(sel(2));
     fireEvent.click(screen.getByTestId("btn-aprovar-lote"));
     fireEvent.click(await screen.findByTestId("confirmar-lote"));
-    expect(await screen.findByRole("alert")).toHaveTextContent(/nada foi decidido/);
+    const alerta = await screen.findByRole("alert");
+    expect(alerta).toHaveTextContent(/Resultado do lote incerto/);
+    expect(alerta).toHaveTextContent(/Atualizar lista/);
+    expect(alerta).not.toHaveTextContent(/nada foi decidido/);
     expect(screen.getByTestId("item-2")).toBeInTheDocument();
+    expect(contagem()).toHaveTextContent("1 selecionada");
+  });
+
+  it("4xx de validacao no lote: diz que nada foi decidido", async () => {
+    f.decidirLote.mockRejectedValue(
+      new AxiosError("422", "422", undefined, null, {
+        status: 422,
+        data: { detail: "ids repetidos no lote" },
+      } as AxiosResponse),
+    );
+    renderizar();
+    await screen.findByTestId("grade-lote");
+    fireEvent.click(sel(2));
+    fireEvent.click(screen.getByTestId("btn-aprovar-lote"));
+    fireEvent.click(await screen.findByTestId("confirmar-lote"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "A API recusou o lote; nada foi decidido: ids repetidos no lote",
+    );
+  });
+
+  it("duplo clique em confirmar envia um lote so", async () => {
+    let soltar!: () => void;
+    f.decidirLote.mockImplementation(
+      () =>
+        new Promise((r) => {
+          soltar = () => r({ decisao: "aprovada", aceitas: 1, recusadas: 0, itens: [{ id: 2, ok: true, revisao_id: 1, erro: null }] });
+        }),
+    );
+    renderizar();
+    await screen.findByTestId("grade-lote");
+    fireEvent.click(sel(2));
+    fireEvent.click(screen.getByTestId("btn-aprovar-lote"));
+    const botao = await screen.findByTestId("confirmar-lote");
+    fireEvent.click(botao);
+    fireEvent.click(botao);
+    // enviando: Esc nao fecha o dialogo
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(screen.getByTestId("pergunta-lote")).toBeInTheDocument();
+    soltar();
+    await screen.findByTestId("resultado-lote");
+    expect(f.decidirLote).toHaveBeenCalledTimes(1);
+  });
+
+  it("avisa no dialogo as selecionadas cuja miniatura nao carregou", async () => {
+    vi.mocked(operacao.fotoBlob).mockImplementation((url: string) =>
+      url.includes("/5/") || url.includes("/6/") ? new Promise(() => undefined) : Promise.resolve("blob:mock"),
+    );
+    renderizar();
+    await screen.findByTestId("grade-lote");
+    await waitFor(() => expect(screen.getAllByRole("img").length).toBe(4));
+    fireEvent.click(screen.getByTestId("sel-todas"));
+    fireEvent.click(screen.getByTestId("btn-aprovar-lote"));
+    expect(await screen.findByTestId("aviso-nao-carregadas")).toHaveTextContent(
+      "2 fotos da seleção ainda não tiveram a miniatura carregada",
+    );
+  });
+
+  it("ancora do Shift e o id: some depois de uma nova consulta da lista", async () => {
+    renderizar();
+    await screen.findByTestId("grade-lote");
+    fireEvent.click(sel(2));
+    fireEvent.click(screen.getAllByRole("button", { name: "Atualizar lista" })[0]);
+    await waitFor(() => expect(f.listar).toHaveBeenCalledTimes(2));
+    fireEvent.click(sel(5), { shiftKey: true }); // sem ancora: vira clique simples
     expect(contagem()).toHaveTextContent("1 selecionada");
   });
 
@@ -259,6 +336,27 @@ describe("GradeLote", () => {
       observacaoPadrao: "registro sem foto",
     });
     await screen.findByTestId("lista-lote");
+    // aprovar nao herda a observacao padrao da reprovacao
+    f.decidirLote.mockResolvedValueOnce({
+      decisao: "aprovada",
+      aceitas: 0,
+      recusadas: 1,
+      itens: [{ id: 41, ok: false, revisao_id: null, erro: "item indisponivel para decisao" }],
+    });
+    fireEvent.click(sel(41));
+    fireEvent.click(screen.getByTestId("btn-aprovar-lote"));
+    expect(await screen.findByTestId("pergunta-lote")).toHaveTextContent("Aprovar 1 foto?");
+    fireEvent.click(screen.getByTestId("confirmar-lote"));
+    await waitFor(() =>
+      expect(f.decidirLote).toHaveBeenCalledWith({
+        ids: [41],
+        decisao: "aprovada",
+        motivo_analista: null,
+        observacao: null,
+      }),
+    );
+    await screen.findByTestId("resultado-lote");
+    await waitFor(() => expect(screen.queryByTestId("pergunta-lote")).not.toBeInTheDocument());
     expect(screen.queryByTestId("filtro-motivo")).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId("sel-todas"));
     fireEvent.click(screen.getByTestId("btn-reprovar-lote"));

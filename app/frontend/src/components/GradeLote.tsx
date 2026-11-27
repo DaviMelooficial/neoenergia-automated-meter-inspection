@@ -20,10 +20,11 @@ import {
   Text,
   UnstyledButton,
 } from "@mantine/core";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import axios from "axios";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { mensagemDeErro } from "../api/client";
+import { mensagemDeErro, SessaoExpirada } from "../api/client";
 import {
   fila,
   MOTIVOS,
@@ -33,7 +34,7 @@ import {
   type MotivoAnalista,
 } from "../api/servicos";
 import { DialogoLote, type PedidoLote } from "./DialogoLote";
-import { useFoto } from "./fotos";
+import { chaveFoto, useFoto } from "./fotos";
 import { MotivosSugeridos, SugestaoModelo } from "./PainelLeitura";
 import { aplicarClique } from "./selecao";
 import { VisualizadorFoto } from "./VisualizadorFoto";
@@ -120,20 +121,37 @@ function FotoGrande({ leitura }: { leitura: LeituraResumoOut }) {
  * Decisao em lote de uma fila sugerida: grade de miniaturas (ou lista, sem foto) com
  * selecao por checkbox, "todas da pagina" e Shift+clique para faixa; filtro pelo motivo
  * sugerido para reprovar lotes homogeneos. Nada e decidido sem o clique de confirmacao no
- * dialogo. Depois do lote, as aceitas saem da grade e as recusadas ficam, com o motivo.
+ * dialogo. Depois do lote a pagina e consultada de novo (as aceitas saem e os proximos
+ * itens entram, sem pular ninguem) e as recusadas ficam visiveis, com o motivo, ate o
+ * analista clicar em "Atualizar lista".
  */
+/** Erro em que a API com certeza nao gravou nada: recusa de validacao (4xx) ou sessao
+ * perdida antes da requisicao. Timeout, rede ou 5xx deixam o resultado incerto. */
+function nadaDecidido(err: unknown): boolean {
+  if (err instanceof SessaoExpirada) return true;
+  const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+  return status !== undefined && status >= 400 && status < 500;
+}
+
 export function GradeLote(p: Props) {
+  const qc = useQueryClient();
   const [pagina, setPagina] = useState(1);
   const [porPagina, setPorPagina] = useState(TAMANHOS[0]);
   const [filtro, setFiltro] = useState<FiltroMotivo>(null);
   const [selecionados, setSelecionados] = useState<Set<number>>(new Set());
+  // Ancora do Shift+clique: o id do ultimo item clicado (o indice muda quando a lista muda).
   const [ancora, setAncora] = useState<number | null>(null);
   const [decididas, setDecididas] = useState<Set<number>>(new Set());
-  const [recusadas, setRecusadas] = useState<Map<number, string>>(new Map());
+  // Recusadas do ultimo lote, com o item: continuam na grade mesmo se a nova consulta nao
+  // as trouxer mais (decididas ou reservadas por outro analista).
+  const [recusadas, setRecusadas] = useState<Map<number, { item: LeituraResumoOut; erro: string }>>(
+    new Map(),
+  );
   const [resultado, setResultado] = useState<DecisaoLoteOut | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [dialogo, setDialogo] = useState<"aprovada" | "reprovada" | null>(null);
   const [enviando, setEnviando] = useState(false);
+  const enviandoRef = useRef(false);
   const [aberta, setAberta] = useState<LeituraResumoOut | null>(null);
 
   const consulta = useQuery({
@@ -141,10 +159,20 @@ export function GradeLote(p: Props) {
     queryFn: () => fila.listar({ fila: p.fila, pagina, por_pagina: Number(porPagina) }),
   });
 
-  const naPagina = useMemo(
+  // Lista nova (refetch, pagina, filtro de fila): a ancora antiga nao vale mais.
+  useEffect(() => setAncora(null), [consulta.data]);
+
+  const naConsulta = useMemo(
     () => (consulta.data?.itens ?? []).filter((l) => !decididas.has(l.id)),
     [consulta.data, decididas],
   );
+  // Recusadas que a consulta nao traz mais: so informativas, sem checkbox habilitado.
+  const ausentes = useMemo(() => {
+    const presentes = new Set(naConsulta.map((l) => l.id));
+    return [...recusadas.values()].map((r) => r.item).filter((l) => !presentes.has(l.id));
+  }, [naConsulta, recusadas]);
+  const idsAusentes = useMemo(() => new Set(ausentes.map((l) => l.id)), [ausentes]);
+  const naPagina = useMemo(() => [...naConsulta, ...ausentes], [naConsulta, ausentes]);
   const contagemMotivo = useMemo(() => {
     const c = new Map<MotivoAnalista | "sem_motivo", number>();
     for (const l of naPagina) c.set(top1(l), (c.get(top1(l)) ?? 0) + 1);
@@ -154,7 +182,10 @@ export function GradeLote(p: Props) {
     () => (filtro ? naPagina.filter((l) => top1(l) === filtro) : naPagina),
     [naPagina, filtro],
   );
-  const idsVisiveis = useMemo(() => visiveis.map((l) => l.id), [visiveis]);
+  const idsVisiveis = useMemo(
+    () => visiveis.filter((l) => !idsAusentes.has(l.id)).map((l) => l.id),
+    [visiveis, idsAusentes],
+  );
   const selecionadosVisiveis = idsVisiveis.filter((id) => selecionados.has(id));
   const todas = idsVisiveis.length > 0 && selecionadosVisiveis.length === idsVisiveis.length;
   const algumas = selecionadosVisiveis.length > 0 && !todas;
@@ -166,9 +197,14 @@ export function GradeLote(p: Props) {
     setAncora(null);
   };
 
-  const clicar = (indice: number, shift: boolean) => {
-    setSelecionados((s) => aplicarClique(s, idsVisiveis, indice, ancora, shift));
-    setAncora(indice);
+  const clicar = (id: number, shift: boolean) => {
+    const indice = idsVisiveis.indexOf(id);
+    if (indice < 0) return;
+    const indiceAncora = ancora === null ? -1 : idsVisiveis.indexOf(ancora);
+    setSelecionados((s) =>
+      aplicarClique(s, idsVisiveis, indice, indiceAncora < 0 ? null : indiceAncora, shift),
+    );
+    setAncora(id);
   };
 
   const selecionarTodas = () => {
@@ -187,8 +223,21 @@ export function GradeLote(p: Props) {
   };
   const divergentes = (m: MotivoAnalista) =>
     visiveis.filter((l) => selecionados.has(l.id) && top1(l) !== m && top1(l) !== "sem_motivo").length;
+  // Selecionadas com foto cuja miniatura ainda nao chegou ao cache: o analista nao as viu
+  // (com "todas da pagina", as que estao abaixo da dobra).
+  const naoCarregadas =
+    p.modo === "miniaturas"
+      ? visiveis.filter(
+          (l) =>
+            selecionados.has(l.id) &&
+            l.foto_principal &&
+            typeof qc.getQueryData(chaveFoto(l.foto_principal.url)) !== "string",
+        ).length
+      : 0;
 
   const confirmar = async (pedido: PedidoLote) => {
+    if (enviandoRef.current) return; // duplo clique: um lote so
+    enviandoRef.current = true;
     const ids = idsVisiveis.filter((id) => selecionados.has(id));
     setEnviando(true);
     setErro(null);
@@ -202,21 +251,32 @@ export function GradeLote(p: Props) {
       setResultado(r);
       const aceitas = r.itens.filter((i) => i.ok).map((i) => i.id);
       setDecididas((d) => new Set([...d, ...aceitas]));
+      const porId = new Map(naPagina.map((l) => [l.id, l]));
       setRecusadas((rec) => {
         const novo = new Map(rec);
         for (const i of r.itens) {
+          const item = porId.get(i.id);
           if (i.ok) novo.delete(i.id);
-          else novo.set(i.id, i.erro ?? "recusada");
+          else if (item) novo.set(i.id, { item, erro: i.erro ?? "recusada" });
         }
         return novo;
       });
       limparSelecao();
       setDialogo(null);
+      // Consulta a pagina de novo: as aceitas saem e os proximos itens entram no lugar,
+      // sem o deslocamento de offset que pularia itens na pagina seguinte.
+      void consulta.refetch();
       if (r.aceitas > 0) p.onDecidiu?.();
     } catch (err) {
-      setErro(mensagemDeErro(err, "não foi possível registrar o lote; nada foi decidido"));
+      setErro(
+        nadaDecidido(err)
+          ? `A API recusou o lote; nada foi decidido: ${mensagemDeErro(err, "erro de validação")}`
+          : "Resultado do lote incerto (sem resposta da API ou erro no servidor): parte das fotos pode " +
+              "ter sido decidida. Use “Atualizar lista” antes de tentar de novo.",
+      );
       setDialogo(null);
     } finally {
+      enviandoRef.current = false;
       setEnviando(false);
     }
   };
@@ -231,19 +291,20 @@ export function GradeLote(p: Props) {
   const total = consulta.data?.total ?? 0;
   const paginas = Math.max(1, Math.ceil(total / Number(porPagina)));
   const nSel = selecionadosVisiveis.length;
-  const caixaSelecao = (l: LeituraResumoOut, indice: number) => (
+  const caixaSelecao = (l: LeituraResumoOut) => (
     <Checkbox
       aria-label={`selecionar leitura ${l.id}`}
       checked={selecionados.has(l.id)}
+      disabled={idsAusentes.has(l.id)}
       onChange={() => undefined}
-      onClick={(e) => clicar(indice, e.shiftKey)}
+      onClick={(e) => clicar(l.id, e.shiftKey)}
       data-testid={`sel-${l.id}`}
     />
   );
   const marcaRecusa = (l: LeituraResumoOut) =>
     recusadas.has(l.id) && (
       <Badge color="red" variant="light" tt="none" data-testid={`recusada-${l.id}`}>
-        recusada: {recusadas.get(l.id)}
+        recusada: {recusadas.get(l.id)!.erro}
       </Badge>
     );
 
@@ -383,7 +444,7 @@ export function GradeLote(p: Props) {
         </Alert>
       ) : p.modo === "miniaturas" ? (
         <SimpleGrid cols={{ base: 2, sm: 3, md: 4, lg: 6 }} spacing="sm" data-testid="grade-lote">
-          {visiveis.map((l, indice) => (
+          {visiveis.map((l) => (
             <Card
               key={l.id}
               withBorder
@@ -397,7 +458,7 @@ export function GradeLote(p: Props) {
             >
               <Stack gap={4}>
                 <Group justify="space-between" gap={4}>
-                  {caixaSelecao(l, indice)}
+                  {caixaSelecao(l)}
                   <Text size="xs" c="dimmed" ff="monospace">
                     #{l.id}
                   </Text>
@@ -442,9 +503,9 @@ export function GradeLote(p: Props) {
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody>
-            {visiveis.map((l, indice) => (
+            {visiveis.map((l) => (
               <Table.Tr key={l.id} data-testid={`item-${l.id}`}>
-                <Table.Td>{caixaSelecao(l, indice)}</Table.Td>
+                <Table.Td>{caixaSelecao(l)}</Table.Td>
                 <Table.Td ff="monospace">#{l.id}</Table.Td>
                 <Table.Td ff="monospace">{l.medidores.join(" / ")}</Table.Td>
                 <Table.Td ff="monospace">{l.posicao_lida ?? "—"}</Table.Td>
@@ -500,7 +561,9 @@ export function GradeLote(p: Props) {
         decisao={dialogo ?? "reprovada"}
         quantidade={nSel}
         motivoInicial={dialogo === "reprovada" ? motivoInicial() : null}
-        observacaoInicial={p.observacaoPadrao}
+        // a observacao padrao (sem foto) acompanha so a reprovacao
+        observacaoInicial={dialogo === "reprovada" ? p.observacaoPadrao : undefined}
+        naoCarregadas={naoCarregadas}
         divergentes={divergentes}
         enviando={enviando}
         onCancelar={() => setDialogo(null)}
@@ -530,10 +593,8 @@ export function GradeLote(p: Props) {
                 <Checkbox
                   label="Selecionada para o lote"
                   checked={selecionados.has(aberta.id)}
-                  onChange={() => {
-                    const i = idsVisiveis.indexOf(aberta.id);
-                    if (i >= 0) clicar(i, false);
-                  }}
+                  disabled={!idsVisiveis.includes(aberta.id)}
+                  onChange={() => clicar(aberta.id, false)}
                 />
               </Stack>
             </Grid.Col>

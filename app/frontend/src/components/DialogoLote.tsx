@@ -18,6 +18,8 @@ interface Props {
   observacaoInicial?: string;
   /** Quantas selecionadas tem como 1o motivo sugerido um diferente do escolhido. */
   divergentes: (motivo: MotivoAnalista) => number;
+  /** Selecionadas cuja miniatura nao foi carregada: o analista nao as viu. */
+  naoCarregadas?: number;
   enviando: boolean;
   onCancelar: () => void;
   onConfirmar: (pedido: PedidoLote) => void;
@@ -52,6 +54,10 @@ export function DialogoLote(p: Props) {
     <Modal
       opened={p.aberto}
       onClose={p.onCancelar}
+      // enviando: sem Esc, clique fora ou X; o resultado do lote precisa chegar na tela
+      closeOnEscape={!p.enviando}
+      closeOnClickOutside={!p.enviando}
+      withCloseButton={!p.enviando}
       title={<Text fw={700}>{reprovar ? "Reprovar em lote" : "Aprovar em lote"}</Text>}
       centered
     >
@@ -89,6 +95,12 @@ export function DialogoLote(p: Props) {
           <Text size="sm" c="dimmed">
             As fotos saem da fila como aprovadas pelo analista.
           </Text>
+        )}
+        {(p.naoCarregadas ?? 0) > 0 && (
+          <Alert color="orange" data-testid="aviso-nao-carregadas">
+            {fotos(p.naoCarregadas!)} da seleção ainda não tiveram a miniatura carregada: você não as
+            viu. Role a grade até elas antes de confirmar.
+          </Alert>
         )}
         <Text fw={600} data-testid="pergunta-lote">
           {pergunta}

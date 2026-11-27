@@ -19,6 +19,26 @@ import { PainelLeitura } from "./PainelLeitura";
 import { useAtalhos } from "./useAtalhos";
 import { VisualizadorFoto } from "./VisualizadorFoto";
 
+/**
+ * Liberacoes de reserva em voo, de qualquer instancia. Ao voltar rapido para a mesma aba,
+ * o `liberar(X)` da instancia anterior pode chegar depois do `proxima` da nova, que
+ * receberia X ja reservado e o veria solto logo em seguida. O `proxima` espera estas.
+ */
+const liberacoesEmVoo = new Set<Promise<void>>();
+
+function liberarEmSegundoPlano(id: number): void {
+  const promessa: Promise<void> = fila
+    .liberar(id)
+    .then(
+      () => undefined,
+      () => undefined,
+    )
+    .finally(() => {
+      liberacoesEmVoo.delete(promessa);
+    });
+  liberacoesEmVoo.add(promessa);
+}
+
 interface Props {
   /** Fila sugerida a trabalhar; nula = sem filtro (inclui leitura sem sugestao, legado). */
   fila: FilaSugerida | null;
@@ -45,6 +65,7 @@ export function FilaUmaAUma({ fila: filaSugerida, destacarLeitura = false, onDec
   const pulados = useRef<number[]>([]);
   const atualRef = useRef<LeituraOut | null>(null);
   atualRef.current = atual;
+  const montado = useRef(true);
   const filtro = useMemo(() => (filaSugerida ? { fila: filaSugerida } : {}), [filaSugerida]);
 
   const urlFoto = atual?.foto_principal?.url ?? null;
@@ -52,9 +73,11 @@ export function FilaUmaAUma({ fila: filaSugerida, destacarLeitura = false, onDec
 
   // Ao sair da tela (ou trocar de fila), devolve a reserva em vez de prende-la por 10 minutos.
   useEffect(() => {
+    montado.current = true;
     return () => {
+      montado.current = false;
       const id = atualRef.current?.id;
-      if (id) fila.liberar(id).catch(() => undefined);
+      if (id) liberarEmSegundoPlano(id);
     };
   }, []);
 
@@ -63,10 +86,18 @@ export function FilaUmaAUma({ fila: filaSugerida, destacarLeitura = false, onDec
     setMotivo(null);
     setObservacao("");
     try {
+      if (liberacoesEmVoo.size > 0) await Promise.all([...liberacoesEmVoo]);
+      if (!montado.current) return;
       const proxima = await fila.proxima(pulados.current, filtro);
+      // Resposta chegou depois do unmount: a reserva e de ninguem na tela, devolve.
+      if (!montado.current) {
+        liberarEmSegundoPlano(proxima.id);
+        return;
+      }
       setAtual(proxima);
       setFilaVazia(false);
     } catch (err) {
+      if (!montado.current) return;
       setAtual(null);
       if (axios.isAxiosError(err) && err.response?.status === 404) {
         setFilaVazia(true);

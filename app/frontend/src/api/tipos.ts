@@ -332,8 +332,14 @@ export interface paths {
          *     outros. Cada aceito ganha a sua `RevisaoHumana` (`em_lote = true`), a transicao, o
          *     rotulo de producao e o sorteio de auditoria, como na unitaria; tudo num commit so.
          *     As leituras sao travadas em ordem de id (dois lotes concorrentes nao se travam em
-         *     ciclo); a resposta volta na ordem pedida. Recusa: `leitura nao encontrada` ou o texto
-         *     constante da unitaria (`item indisponivel para decisao`).
+         *     ciclo); a resposta volta na ordem pedida.
+         *
+         *     Recusas (`recusa`): `nao_encontrada`; `fila_mudou` (com `fila`, a fila sugerida atual
+         *     do item e outra: o recalculo mudou a sugestao depois da listagem); `ja_decidida_por_voce`
+         *     (o proprio analista ja decidiu o item: reenvio); `indisponivel` (texto constante da
+         *     unitaria, para decidida por outro, reservada por outro ou fora da fila). Com
+         *     `chave_idempotencia`, o item que este analista ja decidiu com a mesma chave volta
+         *     `ok=true` com a revisao gravada.
          */
         post: operations["decidir_em_lote_fila_humana_decisao_lote_post"];
         delete?: never;
@@ -550,7 +556,8 @@ export interface paths {
         /**
          * Concordancia Sugestao
          * @description Por fila sugerida: decisoes do analista, concordancia com o lado sugerido e acerto
-         *     do motivo sugerido (top-1 e top-2). Definicao em `monitoramento.sugestao`.
+         *     do motivo sugerido (top-1 e top-2, amplo e no vocabulario do modelo). Unitarias no
+         *     principal, lote a parte, e por politica. Definicao em `monitoramento.sugestao`.
          */
         get: operations["concordancia_sugestao_metricas_sugestao_get"];
         put?: never;
@@ -899,6 +906,15 @@ export interface components {
             motivo_top1: number | null;
             /** Motivo Top2 */
             motivo_top2: number | null;
+            /**
+             * Reprovadas Com Motivo Do Modelo
+             * @description reprovadas por reflexo, foco, obstrucao ou distancia, com motivo sugerido e cena prevista diferente de sem_display: o denominador do top-k do modelo
+             */
+            reprovadas_com_motivo_do_modelo?: number | null;
+            /** Motivo Top1 Modelo */
+            motivo_top1_modelo?: number | null;
+            /** Motivo Top2 Modelo */
+            motivo_top2_modelo?: number | null;
         };
         /** ConcordanciaLoteOut */
         ConcordanciaLoteOut: {
@@ -934,12 +950,38 @@ export interface components {
             /** Kappa */
             kappa: number | null;
         };
-        /** ConcordanciaSugestaoOut */
+        /** ConcordanciaPoliticaOut */
+        ConcordanciaPoliticaOut: {
+            /** Politica */
+            politica: string | null;
+            /** Decididas */
+            decididas: number;
+            /** Filas */
+            filas: components["schemas"]["ConcordanciaFilaOut"][];
+            /** Decididas Em Lote */
+            decididas_em_lote: number;
+            /** Filas Lote */
+            filas_lote: components["schemas"]["ConcordanciaFilaOut"][];
+        };
+        /**
+         * ConcordanciaSugestaoOut
+         * @description `decididas`/`filas`: so decisoes UNITARIAS (o numero principal; aprovar em lote a fila
+         *     `confirmar_leitura` concorda por construcao). Lote a parte em `filas_lote`. Com
+         *     `politica`, tudo restrito a ela; sem, `por_politica` separa as politicas.
+         */
         ConcordanciaSugestaoOut: {
             /** Decididas */
             decididas: number;
             /** Filas */
             filas: components["schemas"]["ConcordanciaFilaOut"][];
+            /** Politica */
+            politica?: string | null;
+            /** Decididas Em Lote */
+            decididas_em_lote?: number | null;
+            /** Filas Lote */
+            filas_lote?: components["schemas"]["ConcordanciaFilaOut"][] | null;
+            /** Por Politica */
+            por_politica?: components["schemas"]["ConcordanciaPoliticaOut"][] | null;
         };
         /** ConsolidacaoOut */
         ConsolidacaoOut: {
@@ -1055,6 +1097,13 @@ export interface components {
             decisao: components["schemas"]["DecisaoHumana"];
             /** Observacao */
             observacao?: string | null;
+            /** @description fila que o analista via; item com outra fila sugerida agora e recusado (`fila_mudou`) */
+            fila?: components["schemas"]["FilaSugerida"] | null;
+            /**
+             * Chave Idempotencia
+             * @description reenvio com a mesma chave devolve as revisoes ja gravadas (ok=true)
+             */
+            chave_idempotencia?: string | null;
         };
         /** DecisaoLoteItemOut */
         DecisaoLoteItemOut: {
@@ -1066,6 +1115,11 @@ export interface components {
             revisao_id?: number | null;
             /** Erro */
             erro?: string | null;
+            /**
+             * Recusa
+             * @description codigo da recusa
+             */
+            recusa?: ("nao_encontrada" | "indisponivel" | "fila_mudou" | "ja_decidida_por_voce") | null;
         };
         /** DecisaoLoteOut */
         DecisaoLoteOut: {
@@ -1372,8 +1426,18 @@ export interface components {
             p_reprovar?: number | null;
             /** Motivo Sugerido */
             motivo_sugerido?: components["schemas"]["MotivoSugeridoOut"][] | null;
-            /** Cena Prevista */
+            /**
+             * Cena Prevista
+             * @description no vocabulario do detector de `politica_sugestao` (v1: 4 cenas; v3: digital, eletromecanico, sem_display)
+             */
             cena_prevista?: string | null;
+            /**
+             * Politica Sugestao
+             * @description politica da sugestao vigente: p_reprovar so se compara dentro dela
+             */
+            politica_sugestao?: string | null;
+            /** Rodada Sugestao */
+            rodada_sugestao?: string | null;
             nota: components["schemas"]["NotaOut"] | null;
             /** Fotos */
             fotos: components["schemas"]["FotoOut"][];
@@ -1417,8 +1481,18 @@ export interface components {
             p_reprovar?: number | null;
             /** Motivo Sugerido */
             motivo_sugerido?: components["schemas"]["MotivoSugeridoOut"][] | null;
-            /** Cena Prevista */
+            /**
+             * Cena Prevista
+             * @description no vocabulario do detector de `politica_sugestao` (v1: 4 cenas; v3: digital, eletromecanico, sem_display)
+             */
             cena_prevista?: string | null;
+            /**
+             * Politica Sugestao
+             * @description politica da sugestao vigente: p_reprovar so se compara dentro dela
+             */
+            politica_sugestao?: string | null;
+            /** Rodada Sugestao */
+            rodada_sugestao?: string | null;
         };
         /** LoginIn */
         LoginIn: {
@@ -1722,6 +1796,13 @@ export interface components {
             fila_sugerida?: components["schemas"]["FilaSugerida"] | null;
             /** @description o motivo gravado no vocabulario v2.2 */
             motivo_analista?: components["schemas"]["MotivoAnalista"] | null;
+            /**
+             * Politica Sugestao
+             * @description politica que sugeria a fila quando o analista decidiu
+             */
+            politica_sugestao?: string | null;
+            /** Rodada Sugestao */
+            rodada_sugestao?: string | null;
         };
         /**
          * RodadaRotulagem
@@ -2241,6 +2322,12 @@ export interface operations {
                 lote?: string | null;
                 nota?: string | null;
                 fila?: components["schemas"]["FilaSugerida"] | null;
+                /** @description so sugestoes desta politica (ex.: politica@v3) */
+                politica?: string | null;
+                /** @description so leituras cujo motivo sugerido mais provavel (top-1) e este */
+                motivo?: ("reflexo" | "foco" | "obstrucao" | "distancia") | null;
+                /** @description so leituras sem fila sugerida (dado anterior a solucao v2) */
+                sem_sugestao?: boolean;
                 ordenar?: "antigas" | "recentes";
                 pagina?: number;
                 por_pagina?: number;
@@ -2275,6 +2362,8 @@ export interface operations {
         parameters: {
             query?: {
                 lote?: string | null;
+                /** @description so sugestoes desta politica (ex.: politica@v3) */
+                politica?: string | null;
             };
             header?: never;
             path?: never;
@@ -2308,6 +2397,12 @@ export interface operations {
                 lote?: string | null;
                 excluir?: number[] | null;
                 fila?: components["schemas"]["FilaSugerida"] | null;
+                /** @description so sugestoes desta politica (ex.: politica@v3) */
+                politica?: string | null;
+                /** @description so leituras cujo motivo sugerido mais provavel (top-1) e este */
+                motivo?: ("reflexo" | "foco" | "obstrucao" | "distancia") | null;
+                /** @description so leituras sem fila sugerida (dado anterior a solucao v2) */
+                sem_sugestao?: boolean;
             };
             header?: never;
             path?: never;
@@ -2729,7 +2824,10 @@ export interface operations {
     };
     concordancia_sugestao_metricas_sugestao_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description so as sugestoes desta politica (ex.: politica@v3) */
+                politica?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -2743,6 +2841,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConcordanciaSugestaoOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

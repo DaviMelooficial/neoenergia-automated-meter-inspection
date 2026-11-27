@@ -7,7 +7,7 @@ Leituras montadas direto no banco (`m8_fixture`), com valores ficticios.
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from inspecao import auditoria
 from inspecao.enums import (
@@ -17,7 +17,14 @@ from inspecao.enums import (
     MotivoReprovacao,
 )
 from inspecao.enums import StatusLeitura as S
-from inspecao.models import AuditoriaAmostral, HistoricoStatus, Leitura, RevisaoHumana, Rotulo
+from inspecao.models import (
+    AuditoriaAmostral,
+    Foto,
+    HistoricoStatus,
+    Leitura,
+    RevisaoHumana,
+    Rotulo,
+)
 from inspecao.routers.fila_humana import ITEM_INDISPONIVEL, LEITURA_NAO_ENCONTRADA
 from inspecao.schemas import LIMITE_DECISAO_LOTE
 from tests import m8_fixture as fx
@@ -34,10 +41,13 @@ def reais(db_session):
     return fx.contas_reais(db_session)
 
 
-def na_fila(db, lote, fila, p=None, motivo=None, cena=None, com_foto=True) -> Leitura:
+def na_fila(
+    db, lote, fila, p=None, motivo=None, cena=None, com_foto=True, politica=None
+) -> Leitura:
     lei, _ = fx.leitura(db, lote, S.FILA_HUMANA, fx.scores(p or 0.0), com_foto=com_foto)
     lei.fila_sugerida, lei.p_reprovar = fila, p
     lei.motivo_sugerido, lei.cena_prevista = motivo, cena
+    lei.politica_sugestao = politica
     db.flush()
     return lei
 
@@ -239,9 +249,11 @@ def test_decisao_em_lote_recusa_por_id_sem_derrubar_os_outros(client, db_session
         "ok": False,
         "revisao_id": None,
         "erro": ITEM_INDISPONIVEL,
+        "recusa": "indisponivel",
     }
     assert itens[inexistente]["erro"] == LEITURA_NAO_ENCONTRADA
     assert itens[decidida.id]["erro"] == ITEM_INDISPONIVEL  # mesmo texto: sem oraculo
+    assert itens[inexistente]["recusa"] == "nao_encontrada"
     assert all(itens[i.id]["ok"] for i in (ok, propria, vencida))
     assert (r.json()["aceitas"], r.json()["recusadas"]) == (3, 3)
     db_session.expire_all()
@@ -357,3 +369,311 @@ def test_concordancia_sugestao_x_decisao_por_fila(client, db_session, reais, con
     assert conf["motivo_top1"] == 0.0  # "outro" nunca e sugerido
     assert filas["atencao"]["concordancia"] is None and filas["atencao"]["decididas"] == 1
     assert filas["sem_foto"]["decididas"] == 0 and filas["sem_foto"]["concordancia"] is None
+
+
+# ------------------------------------------- politica da sugestao (gate de dados)
+
+
+def test_ordem_agrupa_pela_politica_vigente_e_filtra(
+    client, db_session, reais, lote_fila, monkeypatch
+):
+    """Scores de politicas diferentes nao estao na mesma escala: a vigente vem primeiro,
+    cada grupo pelo proprio score; `politica` filtra."""
+    from inspecao.routers import fila_humana
+
+    monkeypatch.setattr(fila_humana, "_politica_vigente", lambda: "politica@v3")
+    v3 = [
+        na_fila(db_session, lote_fila, "sugere_reprovar", p, politica="politica@v3")
+        for p in (0.82, 0.95)
+    ]
+    v1 = [
+        na_fila(db_session, lote_fila, "sugere_reprovar", p, politica="politica@v1")
+        for p in (1.0, 0.9)
+    ]
+    v2 = na_fila(db_session, lote_fila, "sugere_reprovar", 0.99, politica="politica@v2")
+    cab = login(client, reais["auditor"])
+    itens = client.get("/fila-humana", params={"fila": "sugere_reprovar"}, headers=cab).json()
+    assert [i["id"] for i in itens["itens"]] == [v3[1].id, v3[0].id, v2.id, v1[0].id, v1[1].id]
+    assert itens["itens"][0]["politica_sugestao"] == "politica@v3"
+    so_v1 = client.get(
+        "/fila-humana", params={"fila": "sugere_reprovar", "politica": "politica@v1"}, headers=cab
+    ).json()
+    assert [i["id"] for i in so_v1["itens"]] == [v1[0].id, v1[1].id]
+    resumo = client.get("/fila-humana/resumo", params={"politica": "politica@v3"}, headers=cab)
+    assert resumo.json()["total"] == 2
+    r = client.post(
+        "/fila-humana/proxima",
+        params={"fila": "sugere_reprovar", "politica": "politica@v1"},
+        headers=cab,
+    )
+    assert r.json()["id"] == v1[0].id
+
+    # sem politica vigente resolvida: da versao mais nova para a mais antiga
+    monkeypatch.setattr(fila_humana, "_politica_vigente", lambda: None)
+    itens = client.get(
+        "/fila-humana", params={"fila": "sugere_reprovar"}, headers=login(client, reais["auditor2"])
+    ).json()
+    assert [i["politica_sugestao"] for i in itens["itens"]] == [
+        "politica@v3",
+        "politica@v3",
+        "politica@v2",
+        "politica@v1",
+        "politica@v1",
+    ][: len(itens["itens"])]
+
+
+def test_revisao_grava_a_politica_da_sugestao(client, db_session, reais, lote_fila):
+    lei = na_fila(db_session, lote_fila, "sugere_reprovar", 0.9, politica="politica@v3")
+    lei.rodada_sugestao = "rodada-ficticia"
+    db_session.commit()
+    r = client.post(
+        f"/fila-humana/{lei.id}/decisao",
+        json={"decisao": "reprovada", "motivo": "glare"},
+        headers=login(client, reais["auditor"]),
+    )
+    assert (r.json()["politica_sugestao"], r.json()["rodada_sugestao"]) == (
+        "politica@v3",
+        "rodada-ficticia",
+    )
+
+
+def test_lote_recusa_item_cuja_fila_mudou(client, db_session, reais, lote_fila):
+    mesma = na_fila(db_session, lote_fila, "confirmar_leitura", 0.1)
+    mudou = na_fila(db_session, lote_fila, "atencao", 0.75)  # recalculada depois da listagem
+    db_session.commit()
+    r = client.post(
+        "/fila-humana/decisao-lote",
+        json={"ids": [mesma.id, mudou.id], "decisao": "aprovada", "fila": "confirmar_leitura"},
+        headers=login(client, reais["auditor"]),
+    )
+    itens = {i["id"]: i for i in r.json()["itens"]}
+    assert itens[mesma.id]["ok"] is True
+    assert (itens[mudou.id]["ok"], itens[mudou.id]["recusa"]) == (False, "fila_mudou")
+    db_session.expire_all()
+    assert db_session.get(Leitura, mudou.id).status_atual == S.FILA_HUMANA.value
+
+
+def test_reenvio_do_lote_diferencia_ja_decidido_por_voce_e_aceita_chave(
+    client, db_session, reais, lote_fila
+):
+    a = na_fila(db_session, lote_fila, "confirmar_leitura", 0.1)
+    b = na_fila(db_session, lote_fila, "confirmar_leitura", 0.2)
+    db_session.commit()
+    cab = login(client, reais["auditor"])
+    corpo = {"ids": [a.id, b.id], "decisao": "aprovada", "chave_idempotencia": "clique-1"}
+    primeira = client.post("/fila-humana/decisao-lote", json=corpo, headers=cab).json()
+    assert primeira["aceitas"] == 2
+    # mesma chave: idempotente, devolve as mesmas revisoes
+    de_novo = client.post("/fila-humana/decisao-lote", json=corpo, headers=cab).json()
+    assert de_novo["aceitas"] == 2
+    assert [i["revisao_id"] for i in de_novo["itens"]] == [
+        i["revisao_id"] for i in primeira["itens"]
+    ]
+    assert (
+        db_session.scalar(
+            select(func.count())
+            .select_from(RevisaoHumana)
+            .where(RevisaoHumana.leitura_id.in_([a.id, b.id]))
+        )
+        == 2
+    )
+    # sem chave: recusa especifica para o proprio analista, constante para os outros
+    sem_chave = {"ids": [a.id], "decisao": "aprovada"}
+    r = client.post("/fila-humana/decisao-lote", json=sem_chave, headers=cab).json()
+    assert r["itens"][0]["recusa"] == "ja_decidida_por_voce"
+    outro = login(client, reais["auditor2"])
+    r = client.post("/fila-humana/decisao-lote", json=sem_chave, headers=outro).json()
+    assert (r["itens"][0]["recusa"], r["itens"][0]["erro"]) == ("indisponivel", ITEM_INDISPONIVEL)
+    # a mesma chave de outro analista nao devolve a revisao alheia
+    r = client.post(
+        "/fila-humana/decisao-lote",
+        json=corpo | {"ids": [a.id]},
+        headers=outro,
+    ).json()
+    assert r["itens"][0]["ok"] is False
+
+
+def test_metrica_separa_unitaria_lote_e_politica(client, db_session, reais, lote_fila):
+    cab = login(client, reais["auditor"])
+    m = [{"motivo": "reflexo", "p": 0.6}, {"motivo": "foco", "p": 0.3}]
+    # v3: 2 unitarias em sugere_reprovar (1 concorda), 3 confirmar_leitura aprovadas em lote
+    for decisao in ("reprovada", "aprovada"):
+        lei = na_fila(db_session, lote_fila, "sugere_reprovar", 0.9, m, politica="politica@v3")
+        db_session.commit()
+        corpo = {"decisao": decisao} | ({"motivo": "glare"} if decisao == "reprovada" else {})
+        assert client.post(f"/fila-humana/{lei.id}/decisao", json=corpo, headers=cab).is_success
+    ids = []
+    for _ in range(3):
+        ids.append(
+            na_fila(db_session, lote_fila, "confirmar_leitura", 0.1, politica="politica@v3").id
+        )
+    db_session.commit()
+    client.post("/fila-humana/decisao-lote", json={"ids": ids, "decisao": "aprovada"}, headers=cab)
+    # v1 (convertida da rejeicao antiga): 1 unitaria reprovada
+    lei = na_fila(db_session, lote_fila, "sugere_reprovar", 1.0, m, politica="politica@v1")
+    db_session.commit()
+    client.post(
+        f"/fila-humana/{lei.id}/decisao",
+        json={"decisao": "reprovada", "motivo": "outro"},
+        headers=cab,
+    )
+
+    sup = login(client, reais["supervisor"])
+    corpo = client.get("/metricas/sugestao", headers=sup).json()
+    assert (corpo["decididas"], corpo["decididas_em_lote"]) == (3, 3)
+    conf = next(f for f in corpo["filas"] if f["fila"] == "confirmar_leitura")
+    assert (conf["decididas"], conf["concordancia"], conf["em_lote"]) == (0, None, 0)
+    conf_lote = next(f for f in corpo["filas_lote"] if f["fila"] == "confirmar_leitura")
+    assert (conf_lote["decididas"], conf_lote["concordancia"]) == (3, 1.0)
+    por = {p["politica"]: p for p in corpo["por_politica"]}
+    assert set(por) == {"politica@v1", "politica@v3"}
+    rep_v3 = next(f for f in por["politica@v3"]["filas"] if f["fila"] == "sugere_reprovar")
+    assert (rep_v3["decididas"], rep_v3["concordancia"]) == (2, 0.5)
+    rep_v1 = next(f for f in por["politica@v1"]["filas"] if f["fila"] == "sugere_reprovar")
+    assert (rep_v1["decididas"], rep_v1["concordancia"]) == (1, 1.0)
+    # top-k: amplo conta o `outro` da v1; o do modelo nao
+    rep = next(f for f in corpo["filas"] if f["fila"] == "sugere_reprovar")
+    assert (rep["reprovadas_com_motivo_sugerido"], rep["motivo_top1"]) == (2, 0.5)
+    assert (rep["reprovadas_com_motivo_do_modelo"], rep["motivo_top1_modelo"]) == (1, 1.0)
+    so_v3 = client.get("/metricas/sugestao", params={"politica": "politica@v3"}, headers=sup)
+    assert so_v3.json()["politica"] == "politica@v3" and so_v3.json()["decididas"] == 2
+
+
+def test_topk_do_modelo_exclui_sem_display(client, db_session, reais, lote_fila):
+    m = [{"motivo": "foco", "p": 0.9}, {"motivo": "reflexo", "p": 0.05}]
+    cab = login(client, reais["auditor"])
+    for cena in ("sem_display", "digital"):
+        lei = na_fila(
+            db_session, lote_fila, "sugere_reprovar", 0.9, m, cena, politica="politica@v3"
+        )
+        db_session.commit()
+        client.post(
+            f"/fila-humana/{lei.id}/decisao",
+            json={"decisao": "reprovada", "motivo_analista": "foco"},
+            headers=cab,
+        )
+    corpo = client.get("/metricas/sugestao", headers=login(client, reais["supervisor"])).json()
+    rep = next(f for f in corpo["filas"] if f["fila"] == "sugere_reprovar")
+    assert (rep["reprovadas_com_motivo_sugerido"], rep["reprovadas_com_motivo_do_modelo"]) == (2, 1)
+
+
+def test_aprovacao_em_lote_de_confirmar_fica_fora_do_active_learning(
+    client, db_session, reais, lote_fila
+):
+    from inspecao.monitoramento import sinais
+
+    cab = login(client, reais["auditor"])
+    lote_conf = na_fila(db_session, lote_fila, "confirmar_leitura", 0.1)
+    lote_atencao = na_fila(db_session, lote_fila, "atencao", 0.75)
+    unitaria = na_fila(db_session, lote_fila, "confirmar_leitura", 0.1)
+    db_session.commit()
+    for ids in ([lote_conf.id], [lote_atencao.id]):
+        client.post(
+            "/fila-humana/decisao-lote", json={"ids": ids, "decisao": "aprovada"}, headers=cab
+        )
+    client.post(f"/fila-humana/{unitaria.id}/decisao", json={"decisao": "aprovada"}, headers=cab)
+
+    def foto(lei):
+        return db_session.scalar(select(Foto.id).where(Foto.leitura_id == lei.id))
+
+    padrao = sinais.veredito_producao(db_session)
+    assert foto(lote_conf) not in padrao
+    assert foto(lote_atencao) in padrao and foto(unitaria) in padrao
+    assert foto(lote_conf) in sinais.veredito_producao(db_session, incluir_lote_confirmado=True)
+
+
+def test_dois_lotes_concorrentes_sem_deadlock_nem_dupla_decisao():
+    """Dois analistas mandam lotes com ids sobrepostos ao mesmo tempo (duas conexoes, commit
+    real). As travas em ordem de id evitam ciclo; cada leitura e decidida uma vez so."""
+    import threading
+
+    from sqlalchemy import text
+    from sqlalchemy.orm import Session
+
+    from inspecao.db import engine
+    from inspecao.models import Usuario
+    from inspecao.routers.fila_humana import decidir_em_lote
+    from inspecao.schemas import DecisaoLoteIn
+
+    with Session(engine, expire_on_commit=False) as s:
+        lote = fx.lote(s, "0126_0031", date(2026, 1, 30))
+        contas = fx.contas_reais(s)
+        ids = [na_fila(s, lote, "confirmar_leitura", 0.1 * i).id for i in range(1, 9)]
+        s.commit()
+        lote_id = lote.id
+    # sobreposicao total, em ordens opostas na requisicao
+    pedidos = {"auditor": ids, "auditor2": list(reversed(ids))}
+    resultados: dict = {}
+    barreira = threading.Barrier(2)
+
+    def decidir(nome):
+        with Session(engine, expire_on_commit=False) as s:
+            s.execute(text("SET lock_timeout = '10s'"))
+            usuario = s.get(Usuario, contas[nome].id)
+            barreira.wait()
+            try:
+                resultados[nome] = decidir_em_lote(
+                    DecisaoLoteIn(ids=pedidos[nome], decisao="aprovada"), s, usuario
+                )
+            except Exception as erro:  # o teste falha abaixo com o erro
+                resultados[nome] = erro
+            s.rollback()
+            s.execute(text("RESET lock_timeout"))
+            s.commit()
+
+    threads = [threading.Thread(target=decidir, args=(n,)) for n in pedidos]
+    try:
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(30)
+        assert not any(t.is_alive() for t in threads)
+        assert not any(isinstance(r, Exception) for r in resultados.values()), resultados
+        aceitas = sum(r.aceitas for r in resultados.values())
+        assert aceitas == len(ids)
+        with Session(engine) as s:
+            por_leitura = dict(
+                s.execute(
+                    select(RevisaoHumana.leitura_id, func.count())
+                    .where(RevisaoHumana.leitura_id.in_(ids))
+                    .group_by(RevisaoHumana.leitura_id)
+                ).all()
+            )
+            assert por_leitura == dict.fromkeys(ids, 1)
+    finally:
+        with engine.begin() as c:
+            c.execute(text("DELETE FROM lotes WHERE id = :i"), {"i": lote_id})
+            c.execute(
+                text("DELETE FROM revisoes_humanas WHERE leitura_id = ANY(:ids)"), {"ids": ids}
+            )
+            c.execute(
+                text("DELETE FROM usuarios WHERE email LIKE :d"), {"d": f"%{fx.DOMINIO_REAL}"}
+            )
+
+
+def test_filtro_pelo_motivo_top1_e_sem_sugestao(client, db_session, reais, lote_fila):
+    """Lote homogeneo montado no servidor: so o motivo mais provavel conta."""
+    foco = [{"motivo": "foco", "p": 0.7}, {"motivo": "reflexo", "p": 0.2}]
+    reflexo = [{"motivo": "reflexo", "p": 0.6}, {"motivo": "foco", "p": 0.3}]
+    a = na_fila(db_session, lote_fila, "sugere_reprovar", 0.95, foco)
+    b = na_fila(db_session, lote_fila, "sugere_reprovar", 0.9, foco)
+    na_fila(db_session, lote_fila, "sugere_reprovar", 0.99, reflexo)  # foco so no top-2
+    na_fila(db_session, lote_fila, "atencao", 0.75)  # sem motivo
+    legado = na_fila(db_session, lote_fila, None, 0.5)
+    cab = login(client, reais["auditor"])
+
+    def ids(**params):
+        r = client.get("/fila-humana", params=params, headers=cab)
+        assert r.status_code == 200, r.text
+        return [i["id"] for i in r.json()["itens"]]
+
+    assert ids(fila="sugere_reprovar", motivo="foco") == [a.id, b.id]
+    assert len(ids(motivo="reflexo")) == 1
+    assert ids(sem_sugestao=True) == [legado.id]
+    assert client.get("/fila-humana", params={"motivo": "outro"}, headers=cab).status_code == 422
+    r = client.get("/fila-humana", params={"fila": "atencao", "sem_sugestao": True}, headers=cab)
+    assert r.status_code == 422
+    r = client.post("/fila-humana/proxima", params={"motivo": "foco"}, headers=cab)
+    assert r.json()["id"] in (a.id, b.id)
+    r = client.post("/fila-humana/proxima", params={"sem_sugestao": True}, headers=cab)
+    assert r.json()["id"] == legado.id

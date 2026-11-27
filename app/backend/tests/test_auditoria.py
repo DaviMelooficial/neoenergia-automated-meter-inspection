@@ -782,7 +782,15 @@ def test_identificador_opaco_nao_ordena_pelo_sorteio(client, db_session, reais, 
     item = client.post("/auditoria/proxima", headers=login(client, reais["auditor2"])).json()
     assert item["auditoria"] in codigos
     assert all(str(a.id) not in (item["auditoria"],) for a in auds)
-    assert not any(isinstance(v, int) and v in {a.id for a in auds} for v in item.values())
+    # `linha_csv` e `posicao_lida` sao dados da propria leitura (podem coincidir com ids
+    # pequenos num banco novo); conferidos contra ela, e nenhum outro inteiro e id. `bool` e
+    # int em Python (`ha_mais=True == 1` colidia com a auditoria de id 1): fica de fora.
+    auditada = next(a for a in auds if str(a.codigo) == item["auditoria"])
+    leitura = db_session.get(Leitura, auditada.leitura_id)
+    assert (item["linha_csv"], item["posicao_lida"]) == (leitura.linha_csv, leitura.posicao_lida)
+    outros = {k: v for k, v in item.items() if k not in ("linha_csv", "posicao_lida")}
+    inteiros = [v for v in outros.values() if isinstance(v, int) and not isinstance(v, bool)]
+    assert not set(inteiros) & {a.id for a in auds}
 
 
 def _decidir_auditoria(db_session, aud, revisor_id, decisao, motivo=None, quando=None):

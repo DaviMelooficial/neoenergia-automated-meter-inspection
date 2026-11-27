@@ -43,10 +43,13 @@ def _sha256(caminho: Path) -> str:
 
 
 def _sigmoide(z: np.ndarray) -> np.ndarray:
-    return 1.0 / (1.0 + np.exp(-z))
+    # 0,5 * (1 + tanh(z / 2)) e a sigmoide sem exp: nao estoura (nem avisa) em |z| grande.
+    return 0.5 * (1.0 + np.tanh(np.asarray(z, dtype=np.float64) / 2.0))
 
 
 def _softmax(z: np.ndarray) -> np.ndarray:
+    # Subtrair o maximo deixa todo expoente <= 0: sem overflow.
+    z = np.asarray(z, dtype=np.float64)
     e = np.exp(z - z.max())
     return e / e.sum()
 

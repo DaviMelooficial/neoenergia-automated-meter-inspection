@@ -125,7 +125,7 @@ def _sugerir(politica: Politica, modelo: str, saida: dict[str, Any]) -> tuple[Su
     registrado. A v3 grava tambem a rodada e os limiares do contrato que a calibraram."""
     detalhe: dict[str, Any] = {"politica": politica.versao}
     if not politica.aceita(modelo):
-        sugestao = Sugestao(fila=FilaSugerida.ATENCAO, p_reprovar=None)
+        sugestao = Sugestao(fila=FilaSugerida.ATENCAO, p_reprovar=None, politica=politica.versao)
         detalhe |= {"fila_sugerida": sugestao.fila.value, "motivo": "politica_de_outro_detector"}
         return sugestao, detalhe
     sugestao = politica.sugerir(saida)
@@ -144,6 +144,8 @@ def gravar_sugestao(leitura: Leitura, sugestao: Sugestao) -> None:
     leitura.p_reprovar = sugestao.p_reprovar
     leitura.motivo_sugerido = list(sugestao.motivo) or None
     leitura.cena_prevista = sugestao.cena
+    leitura.politica_sugestao = sugestao.politica
+    leitura.rodada_sugestao = sugestao.rodada
 
 
 def _sair_da_triagem(
@@ -386,11 +388,21 @@ def recalcular_decisao(ctx: Contexto, sessao: Session, payload: dict) -> None:
 def validacao_leitura(ctx: Contexto, sessao: Session, payload: dict) -> None:
     """Ponto B. So para jobs enfileirados antes da solucao v2 (a triagem nao enfileira mais
     validacao): a leitura vai para a fila humana, sugerida para `confirmar_leitura` (era
-    a decisao `seguir` da politica)."""
+    a decisao `seguir` da politica), com o score e a politica da saida da triagem."""
     leitura = _leitura(sessao, int(payload["leitura_id"]))
     if leitura.status_atual != StatusLeitura.VALIDACAO_LEITURA:
         log.info("leitura %s ja esta em %s, validacao ignorada", leitura.id, leitura.status_atual)
         return
+    triagem = sessao.execute(
+        select(HistoricoStatus.confianca, HistoricoStatus.detalhe["politica"].astext)
+        .where(
+            HistoricoStatus.leitura_id == leitura.id,
+            HistoricoStatus.status == StatusLeitura.VALIDACAO_LEITURA.value,
+            HistoricoStatus.ator.like("modelo:%"),
+        )
+        .order_by(HistoricoStatus.id.desc())
+        .limit(1)
+    ).first()
     transicionar(
         sessao,
         leitura,
@@ -403,6 +415,8 @@ def validacao_leitura(ctx: Contexto, sessao: Session, payload: dict) -> None:
     )
     if leitura.fila_sugerida is None:
         leitura.fila_sugerida = FilaSugerida.CONFIRMAR_LEITURA.value
+        if triagem is not None:
+            leitura.p_reprovar, leitura.politica_sugestao = triagem
 
 
 def reprocessar_lote(ctx: Contexto, sessao: Session, payload: dict) -> None:

@@ -142,6 +142,10 @@ class RevisaoOut(_ORM):
     motivo_analista: MotivoAnalista | None = Field(
         default=None, description="o motivo gravado no vocabulario v2.2"
     )
+    politica_sugestao: str | None = Field(
+        default=None, description="politica que sugeria a fila quando o analista decidiu"
+    )
+    rodada_sugestao: str | None = None
 
     @model_validator(mode="after")
     def _motivo_v22(self) -> "RevisaoOut":
@@ -173,7 +177,16 @@ class LeituraResumoOut(BaseModel):
     fila_sugerida: FilaSugerida | None = None
     p_reprovar: float | None = None
     motivo_sugerido: list[MotivoSugeridoOut] | None = None
-    cena_prevista: str | None = None
+    cena_prevista: str | None = Field(
+        default=None,
+        description="no vocabulario do detector de `politica_sugestao` (v1: 4 cenas; v3: "
+        "digital, eletromecanico, sem_display)",
+    )
+    politica_sugestao: str | None = Field(
+        default=None,
+        description="politica da sugestao vigente: p_reprovar so se compara dentro dela",
+    )
+    rodada_sugestao: str | None = None
 
 
 class LeituraOut(LeituraResumoOut):
@@ -226,6 +239,17 @@ class DecisaoLoteIn(_MotivoIn):
     ids: list[int] = Field(min_length=1, max_length=LIMITE_DECISAO_LOTE)
     decisao: DecisaoHumana
     observacao: str | None = Field(default=None, max_length=2000)
+    fila: FilaSugerida | None = Field(
+        default=None,
+        description="fila que o analista via; item com outra fila sugerida agora e recusado "
+        "(`fila_mudou`)",
+    )
+    chave_idempotencia: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        description="reenvio com a mesma chave devolve as revisoes ja gravadas (ok=true)",
+    )
 
     @model_validator(mode="after")
     def _ids_unicos(self) -> "DecisaoLoteIn":
@@ -234,11 +258,15 @@ class DecisaoLoteIn(_MotivoIn):
         return self
 
 
+RecusaLote = Literal["nao_encontrada", "indisponivel", "fila_mudou", "ja_decidida_por_voce"]
+
+
 class DecisaoLoteItemOut(BaseModel):
     id: int
     ok: bool
     revisao_id: int | None = None
     erro: str | None = None
+    recusa: RecusaLote | None = Field(default=None, description="codigo da recusa")
 
 
 class DecisaoLoteOut(BaseModel):
@@ -717,8 +745,31 @@ class ConcordanciaFilaOut(BaseModel):
     reprovadas_com_motivo_sugerido: int
     motivo_top1: float | None
     motivo_top2: float | None
+    reprovadas_com_motivo_do_modelo: int | None = Field(
+        default=None,
+        description="reprovadas por reflexo, foco, obstrucao ou distancia, com motivo sugerido "
+        "e cena prevista diferente de sem_display: o denominador do top-k do modelo",
+    )
+    motivo_top1_modelo: float | None = None
+    motivo_top2_modelo: float | None = None
+
+
+class ConcordanciaPoliticaOut(BaseModel):
+    politica: str | None
+    decididas: int
+    filas: list[ConcordanciaFilaOut]
+    decididas_em_lote: int
+    filas_lote: list[ConcordanciaFilaOut]
 
 
 class ConcordanciaSugestaoOut(BaseModel):
+    """`decididas`/`filas`: so decisoes UNITARIAS (o numero principal; aprovar em lote a fila
+    `confirmar_leitura` concorda por construcao). Lote a parte em `filas_lote`. Com
+    `politica`, tudo restrito a ela; sem, `por_politica` separa as politicas."""
+
     decididas: int
     filas: list[ConcordanciaFilaOut]
+    politica: str | None = None
+    decididas_em_lote: int | None = None
+    filas_lote: list[ConcordanciaFilaOut] | None = None
+    por_politica: list[ConcordanciaPoliticaOut] | None = None

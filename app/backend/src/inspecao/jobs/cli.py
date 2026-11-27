@@ -48,6 +48,26 @@ def payload_recalcular(versao: str | None) -> dict:
     pode estar apontando um modelo sem politica registrada."""
     if versao is None:
         return {}
+    if versao not in politica_mod.POLITICAS:
+        politica_mod.obter(versao)  # LookupError com as versoes existentes
+    molde = politica_mod.POLITICAS[versao]
+    if molde.do_contrato:
+        # A v3 le os limiares do contrato do modelo: confere aqui que a configuracao aponta
+        # esse modelo (o que tambem vincula a politica), em vez de deixar o job falhar no
+        # worker. O worker que pegar o job aplica o contrato que ele mesmo carregou.
+        from inspecao.config import get_settings
+        from inspecao.inference.detector import nome_do_detector
+
+        try:
+            carregado = nome_do_detector(get_settings())
+        except RuntimeError as erro:
+            carregado = f"nenhum ({erro})"
+        if carregado != molde.modelo:
+            raise LookupError(
+                f"{versao} le os limiares do contrato de {molde.modelo}, e a configuracao "
+                f"aponta o detector {carregado}: rode com DETECTOR_QUALIDADE=onnx e "
+                f"MODELO_QUALIDADE_PATH apontando {molde.modelo}.onnx (o mesmo dos workers)"
+            )
     politica_mod.obter(versao)  # falha aqui, nao no worker, se a versao nao existe
     return {"politica": versao}
 
@@ -121,7 +141,10 @@ def main(argv: list[str] | None = None) -> int:
         nomes = None if args.todos else args.lote
         if args.comando == "reprocessar":
             return reprocessar(nomes)
-        return recalcular(nomes, args.politica)
+        try:
+            return recalcular(nomes, args.politica)
+        except LookupError as erro:
+            ap.error(str(erro.args[0] if erro.args else erro))
     return resumo()
 
 

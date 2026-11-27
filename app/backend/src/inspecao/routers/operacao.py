@@ -58,6 +58,8 @@ def leitura_resumo(leitura: Leitura) -> LeituraResumoOut:
         p_reprovar=leitura.p_reprovar,
         motivo_sugerido=leitura.motivo_sugerido,
         cena_prevista=leitura.cena_prevista,
+        politica_sugestao=leitura.politica_sugestao,
+        rodada_sugestao=leitura.rodada_sugestao,
     )
 
 
@@ -159,6 +161,8 @@ def ocultar_decisao(saida: LeituraOut, leitura: Leitura, usuario: Usuario) -> Le
         "p_reprovar": None,
         "motivo_sugerido": None,
         "cena_prevista": None,
+        "politica_sugestao": None,
+        "rodada_sugestao": None,
     }
     return saida.model_copy(
         update=oculto | sugestao | {"revisoes": [], "historico": [], "inferencias": []}

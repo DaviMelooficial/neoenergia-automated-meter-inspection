@@ -19,6 +19,14 @@ leve que nao impede a leitura (reflexo fora dos digitos) continua possivel, enta
 defeitos de uma aprovada ficam nulos e nao `false`. Reprovar por `outro` pode ser
 divergencia de leitura com foto boa: `legivel` fica nulo.
 
+Decisao em lote (solucao v2): o rotulo nao ganha coluna nova; a origem vem da revisao
+(`rotulos.revisao_id` -> `revisoes_humanas.em_lote`, `fila_sugerida`). Aprovar em lote a fila
+`confirmar_leitura` e confirmar a sugestao da maquina num clique, sem olhar foto por foto
+com o mesmo cuidado: o consumidor de active learning (`monitoramento.sinais.
+veredito_producao`, que alimenta o contador da auto-aprovacao, o drift e a concordancia
+maquina x humano) exclui esses rotulos por padrao (`aprovacao_em_lote_confirmada`). As
+reprovacoes em lote e as aprovacoes em lote de outras filas continuam valendo.
+
 As rodadas cegas (a, b, desempate) nao sao afetadas: elas so consultam a propria
 rodada e o `lab02`, e os indices unicos delas filtram por rodada.
 
@@ -28,12 +36,12 @@ sao escolhidos pelo score, mas vem do lote mais antigo primeiro (200526); qualqu
 medida por zona de p_ruim feita cedo representa esse lote, nao os quatro.
 """
 
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.orm import Session
 
 from inspecao.contas_teste import email_de_teste
-from inspecao.enums import DecisaoHumana, MotivoReprovacao, RodadaRotulagem
-from inspecao.models import Foto, Rotulo, Usuario
+from inspecao.enums import DecisaoHumana, FilaSugerida, MotivoReprovacao, RodadaRotulagem
+from inspecao.models import Foto, RevisaoHumana, Rotulo, Usuario
 
 MOTIVO_PARA_COLUNA: dict[MotivoReprovacao, str] = {
     MotivoReprovacao.FORA_DE_FOCO: "fora_de_foco",
@@ -98,3 +106,13 @@ def registrar(
     db.add(rotulo)
     db.flush()
     return rotulo
+
+
+def aprovacao_em_lote_confirmada():
+    """O rotulo veio de uma aprovacao em lote da fila `confirmar_leitura` (ver docstring)."""
+    return exists().where(
+        RevisaoHumana.id == Rotulo.revisao_id,
+        RevisaoHumana.em_lote.is_(True),
+        RevisaoHumana.decisao == DecisaoHumana.APROVADA.value,
+        RevisaoHumana.fila_sugerida == FilaSugerida.CONFIRMAR_LEITURA.value,
+    )

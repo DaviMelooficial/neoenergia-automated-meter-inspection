@@ -1284,6 +1284,56 @@
     ]
    }
   },
+  "/quarentena/resolver-lote": {
+   "post": {
+    "tags": [
+     "quarentena"
+    ],
+    "summary": "Resolver Lote",
+    "description": "Resolve varios registros num commit so. Dois modos:\n\n- `ids` (1 a 500, sem repeticao): cada id volta `ok`, `nao_encontrado` ou `ja_resolvido`;\n  um recusado nao derruba os outros. As linhas sao travadas em ordem de id (dois lotes\n  concorrentes nao se travam em ciclo).\n- `filtro` (`tipo`, `severidade`, `lote`; so pendentes) + `esperado`: trava os pendentes\n  do filtro e so resolve se forem exatamente `esperado` (no maximo 20 mil); se a contagem\n  mudou desde a tela, 409 com `atual` e nada e resolvido. O supervisor nunca resolve mais\n  do que viu.\n\nGrava `resolvido_por`, `resolvido_em` e, no `detalhe`, `resolucao` (observacao) e\n`resolucao_em_lote: true`.",
+    "operationId": "resolver_lote_quarentena_resolver_lote_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ResolverLoteQuarentenaIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ResolverLoteQuarentenaOut"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "modo filtro: a contagem mudou; `atual` traz a nova"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ]
+   }
+  },
   "/quarentena/{quarentena_id}/resolver": {
    "post": {
     "tags": [
@@ -3932,6 +3982,45 @@
     "title": "FilaSugerida",
     "description": "Fila que a maquina SUGERE para uma leitura na fila humana (solucao v2). Nada e\naprovado ou reprovado sem clique do analista: a fila so ordena o trabalho."
    },
+   "FiltroQuarentenaIn": {
+    "properties": {
+     "tipo": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/TipoInconsistencia"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "severidade": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Severidade"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "lote": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 120
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Lote"
+     }
+    },
+    "type": "object",
+    "title": "FiltroQuarentenaIn",
+    "description": "Os mesmos filtros da listagem, aplicados so aos pendentes."
+   },
    "FotoOut": {
     "properties": {
      "id": {
@@ -5899,6 +5988,124 @@
      "total"
     ],
     "title": "ReprovacaoMotivoOut"
+   },
+   "ResolverLoteItemOut": {
+    "properties": {
+     "id": {
+      "type": "integer",
+      "title": "Id"
+     },
+     "ok": {
+      "type": "boolean",
+      "title": "Ok"
+     },
+     "recusa": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "nao_encontrado",
+         "ja_resolvido"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Recusa"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "ok"
+    ],
+    "title": "ResolverLoteItemOut"
+   },
+   "ResolverLoteQuarentenaIn": {
+    "properties": {
+     "ids": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "integer"
+        },
+        "type": "array",
+        "maxItems": 500,
+        "minItems": 1
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ids"
+     },
+     "filtro": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/FiltroQuarentenaIn"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "esperado": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 20000.0,
+        "minimum": 1.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Esperado"
+     },
+     "observacao": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 2000
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Observacao"
+     }
+    },
+    "type": "object",
+    "title": "ResolverLoteQuarentenaIn",
+    "description": "Um de dois modos: `ids` (ate 500, sem repeticao) ou `filtro` + `esperado` (a contagem\nde pendentes que o supervisor viu; se mudou, 409 com a contagem atual)."
+   },
+   "ResolverLoteQuarentenaOut": {
+    "properties": {
+     "resolvidos": {
+      "type": "integer",
+      "title": "Resolvidos"
+     },
+     "recusados": {
+      "type": "integer",
+      "title": "Recusados"
+     },
+     "itens": {
+      "items": {
+       "$ref": "#/components/schemas/ResolverLoteItemOut"
+      },
+      "type": "array",
+      "title": "Itens",
+      "description": "um por id, na ordem pedida (modo `ids`); vazio no modo `filtro`"
+     }
+    },
+    "type": "object",
+    "required": [
+     "resolvidos",
+     "recusados",
+     "itens"
+    ],
+    "title": "ResolverLoteQuarentenaOut"
    },
    "ResolverQuarentenaIn": {
     "properties": {

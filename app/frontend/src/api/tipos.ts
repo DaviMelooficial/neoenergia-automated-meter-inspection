@@ -457,6 +457,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/quarentena/resolver-lote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolver Lote
+         * @description Resolve varios registros num commit so. Dois modos:
+         *
+         *     - `ids` (1 a 500, sem repeticao): cada id volta `ok`, `nao_encontrado` ou `ja_resolvido`;
+         *       um recusado nao derruba os outros. As linhas sao travadas em ordem de id (dois lotes
+         *       concorrentes nao se travam em ciclo).
+         *     - `filtro` (`tipo`, `severidade`, `lote`; so pendentes) + `esperado`: trava os pendentes
+         *       do filtro e so resolve se forem exatamente `esperado` (no maximo 20 mil); se a contagem
+         *       mudou desde a tela, 409 com `atual` e nada e resolvido. O supervisor nunca resolve mais
+         *       do que viu.
+         *
+         *     Grava `resolvido_por`, `resolvido_em` e, no `detalhe`, `resolucao` (observacao) e
+         *     `resolucao_em_lote: true`.
+         */
+        post: operations["resolver_lote_quarentena_resolver_lote_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/quarentena/{quarentena_id}/resolver": {
         parameters: {
             query?: never;
@@ -1331,6 +1362,16 @@ export interface components {
          * @enum {string}
          */
         FilaSugerida: "sugere_reprovar" | "atencao" | "confirmar_leitura" | "sem_foto";
+        /**
+         * FiltroQuarentenaIn
+         * @description Os mesmos filtros da listagem, aplicados so aos pendentes.
+         */
+        FiltroQuarentenaIn: {
+            tipo?: components["schemas"]["TipoInconsistencia"] | null;
+            severidade?: components["schemas"]["Severidade"] | null;
+            /** Lote */
+            lote?: string | null;
+        };
         /** FotoOut */
         FotoOut: {
             /** Id */
@@ -2017,6 +2058,41 @@ export interface components {
             motivo: components["schemas"]["MotivoAnalista"];
             /** Total */
             total: number;
+        };
+        /** ResolverLoteItemOut */
+        ResolverLoteItemOut: {
+            /** Id */
+            id: number;
+            /** Ok */
+            ok: boolean;
+            /** Recusa */
+            recusa?: ("nao_encontrado" | "ja_resolvido") | null;
+        };
+        /**
+         * ResolverLoteQuarentenaIn
+         * @description Um de dois modos: `ids` (ate 500, sem repeticao) ou `filtro` + `esperado` (a contagem
+         *     de pendentes que o supervisor viu; se mudou, 409 com a contagem atual).
+         */
+        ResolverLoteQuarentenaIn: {
+            /** Ids */
+            ids?: number[] | null;
+            filtro?: components["schemas"]["FiltroQuarentenaIn"] | null;
+            /** Esperado */
+            esperado?: number | null;
+            /** Observacao */
+            observacao?: string | null;
+        };
+        /** ResolverLoteQuarentenaOut */
+        ResolverLoteQuarentenaOut: {
+            /** Resolvidos */
+            resolvidos: number;
+            /** Recusados */
+            recusados: number;
+            /**
+             * Itens
+             * @description um por id, na ordem pedida (modo `ids`); vazio no modo `filtro`
+             */
+            itens: components["schemas"]["ResolverLoteItemOut"][];
         };
         /** ResolverQuarentenaIn */
         ResolverQuarentenaIn: {
@@ -3006,6 +3082,46 @@ export interface operations {
                             [key: string]: number;
                         };
                     };
+                };
+            };
+        };
+    };
+    resolver_lote_quarentena_resolver_lote_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolverLoteQuarentenaIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResolverLoteQuarentenaOut"];
+                };
+            };
+            /** @description modo filtro: a contagem mudou; `atual` traz a nova */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

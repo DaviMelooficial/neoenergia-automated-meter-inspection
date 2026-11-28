@@ -10,6 +10,8 @@ export type LeituraResumoOut = S["LeituraResumoOut"];
 export type PaginaLeituras = S["Pagina_LeituraResumoOut_"];
 export type PaginaQuarentena = S["Pagina_QuarentenaOut_"];
 export type QuarentenaOut = S["QuarentenaOut"];
+export type ResolverLoteQuarentenaIn = S["ResolverLoteQuarentenaIn"];
+export type ResolverLoteQuarentenaOut = S["ResolverLoteQuarentenaOut"];
 export type RevisaoOut = S["RevisaoOut"];
 export type LoteOut = S["LoteOut"];
 export type DecisaoIn = S["DecisaoIn"];
@@ -198,6 +200,9 @@ export const quarentena = {
       .then((r) => r.data),
   resolver: (id: number, observacao?: string) =>
     api.post<QuarentenaOut>(`/quarentena/${id}/resolver`, { observacao }).then((r) => r.data),
+  /** Por ids (ate 500) ou por filtro com a contagem vista (`esperado`; mudou = 409 com `atual`). */
+  resolverLote: (dados: ResolverLoteQuarentenaIn) =>
+    api.post<ResolverLoteQuarentenaOut>("/quarentena/resolver-lote", dados).then((r) => r.data),
 };
 
 // ------------------------------------------------------------------ metricas

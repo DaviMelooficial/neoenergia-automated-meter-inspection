@@ -18,6 +18,8 @@ from inspecao.enums import (
     MotivoReprovacao,
     Papel,
     RodadaRotulagem,
+    Severidade,
+    TipoInconsistencia,
 )
 
 
@@ -382,6 +384,58 @@ class ResumoFilaHumanaOut(BaseModel):
 
 class ResolverQuarentenaIn(BaseModel):
     observacao: str | None = Field(default=None, max_length=2000)
+
+
+# Resolver em lote (`/quarentena/resolver-lote`): por ids, ate 500 (uma selecao de tela);
+# por filtro, ate 20 mil (todos os pendentes de um tipo num periodo de lotes reais cabem; acima
+# disso o supervisor refina o filtro, e o UPDATE de uma vez segue curto).
+LIMITE_QUARENTENA_IDS = 500
+LIMITE_QUARENTENA_FILTRO = 20_000
+
+
+class FiltroQuarentenaIn(BaseModel):
+    """Os mesmos filtros da listagem, aplicados so aos pendentes."""
+
+    tipo: TipoInconsistencia | None = None
+    severidade: Severidade | None = None
+    lote: str | None = Field(default=None, max_length=120)
+
+
+class ResolverLoteQuarentenaIn(BaseModel):
+    """Um de dois modos: `ids` (ate 500, sem repeticao) ou `filtro` + `esperado` (a contagem
+    de pendentes que o supervisor viu; se mudou, 409 com a contagem atual)."""
+
+    ids: list[int] | None = Field(default=None, min_length=1, max_length=LIMITE_QUARENTENA_IDS)
+    filtro: FiltroQuarentenaIn | None = None
+    esperado: int | None = Field(default=None, ge=1, le=LIMITE_QUARENTENA_FILTRO)
+    observacao: str | None = Field(default=None, max_length=2000)
+
+    @model_validator(mode="after")
+    def _um_modo(self) -> "ResolverLoteQuarentenaIn":
+        if (self.ids is None) == (self.filtro is None):
+            raise ValueError("informe `ids` ou `filtro`, nao os dois")
+        if self.ids is not None:
+            if self.esperado is not None:
+                raise ValueError("`esperado` so vale com `filtro`")
+            if len(set(self.ids)) != len(self.ids):
+                raise ValueError("ids repetidos no lote")
+        elif self.esperado is None:
+            raise ValueError("`filtro` exige `esperado`")
+        return self
+
+
+class ResolverLoteItemOut(BaseModel):
+    id: int
+    ok: bool
+    recusa: Literal["nao_encontrado", "ja_resolvido"] | None = None
+
+
+class ResolverLoteQuarentenaOut(BaseModel):
+    resolvidos: int
+    recusados: int
+    itens: list[ResolverLoteItemOut] = Field(
+        description="um por id, na ordem pedida (modo `ids`); vazio no modo `filtro`"
+    )
 
 
 class IngestBatchIn(BaseModel):

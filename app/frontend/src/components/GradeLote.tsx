@@ -40,6 +40,7 @@ import {
   type ResumoCena,
   type ResumoMotivo,
 } from "../api/servicos";
+import { useCronometro } from "./cronometro";
 import { DialogoLote, type PedidoLote } from "./DialogoLote";
 import { chaveFoto, useFoto } from "./fotos";
 import { MotivosSugeridos, SugestaoModelo } from "./PainelLeitura";
@@ -59,7 +60,7 @@ interface Tentativa {
   ids: number[];
   pedido: PedidoLote;
   chave: string;
-  tempoMs: number;
+  tempoMs: number | null;
 }
 
 function novaChave(): string {
@@ -260,12 +261,19 @@ export function GradeLote(p: Props) {
 
   // Lista nova (refetch, pagina, filtro de fila): a ancora antiga nao vale mais.
   useEffect(() => setAncora(null), [consulta.data]);
-  // Tempo do lote (painel de operacao): da grade na tela ate a confirmacao. Cada lista nova
-  // (depois de um lote, de trocar pagina ou filtro) recomeca a contagem.
-  const inicioGrade = useRef(Date.now());
+  // Tempo do lote (painel de operacao): tela ativa da grade na tela, ou do inicio da selecao,
+  // ate a confirmacao. Recomeca a cada lista nova (depois de um lote, de trocar pagina ou
+  // filtro) e quando a selecao comeca do zero.
+  const cronometro = useCronometro();
   useEffect(() => {
-    inicioGrade.current = Date.now();
-  }, [consulta.data]);
+    if (consulta.data) cronometro.iniciar();
+  }, [cronometro, consulta.data]);
+  const vazia = selecionados.size === 0;
+  const estavaVazia = useRef(true);
+  useEffect(() => {
+    if (estavaVazia.current && !vazia) cronometro.iniciar();
+    estavaVazia.current = vazia;
+  }, [cronometro, vazia]);
 
   const naConsulta = useMemo(
     () => (consulta.data?.itens ?? []).filter((l) => !decididas.has(l.id)),
@@ -382,7 +390,7 @@ export function GradeLote(p: Props) {
       });
       limparSelecao();
       setDialogo(null);
-      inicioGrade.current = Date.now(); // o proximo lote conta do zero
+      cronometro.iniciar(); // o proximo lote conta do zero
       // Consulta a pagina de novo: as aceitas saem e os proximos itens entram no lugar,
       // sem o deslocamento de offset que pularia itens na pagina seguinte.
       void consulta.refetch();
@@ -410,7 +418,7 @@ export function GradeLote(p: Props) {
       ids: idsVisiveis.filter((id) => selecionados.has(id)),
       pedido,
       chave: novaChave(),
-      tempoMs: Math.max(0, Date.now() - inicioGrade.current),
+      tempoMs: cronometro.ler(),
     });
 
   const atualizar = () => {

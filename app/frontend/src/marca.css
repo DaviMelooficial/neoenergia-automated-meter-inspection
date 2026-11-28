@@ -88,3 +88,15 @@ body {
   letter-spacing: -0.02em;
   line-height: 1.1;
 }
+
+/* Borda de campo no escuro: 4,1:1 contra o card (#231F1C), acima do minimo de 3:1 (WCAG 1.4.11). */
+[data-mantine-color-scheme="dark"] .mantine-Input-input,
+[data-mantine-color-scheme="dark"] .mantine-Checkbox-input,
+[data-mantine-color-scheme="dark"] .mantine-Radio-radio {
+  border-color: #857e78;
+}
+
+[data-mantine-color-scheme="dark"] .mantine-Checkbox-input:checked,
+[data-mantine-color-scheme="dark"] .mantine-Radio-radio:checked {
+  border-color: var(--k-laranja);
+}

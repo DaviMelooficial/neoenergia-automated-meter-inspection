@@ -15,6 +15,7 @@ import {
   type MotivoAnalista,
 } from "../api/servicos";
 import { BotoesDecisao } from "./BotoesDecisao";
+import { useCronometro } from "./cronometro";
 import { preCarregarFoto, useFoto } from "./fotos";
 import { PainelLeitura } from "./PainelLeitura";
 import { useAtalhos } from "./useAtalhos";
@@ -72,14 +73,17 @@ export function FilaUmaAUma({ fila: filaSugerida, destacarLeitura = false, onDec
     [filaSugerida],
   );
 
-  // Tempo de decisao (painel de operacao): do item aparecer na tela ate o clique.
-  const inicioItem = useRef(Date.now());
-  useEffect(() => {
-    inicioItem.current = Date.now();
-  }, [atual?.id]);
-
   const urlFoto = atual?.foto_principal?.url ?? null;
   const { data: srcFoto, isLoading: carregandoFoto } = useFoto(urlFoto);
+
+  // Tempo de decisao (painel de operacao): tela ativa da foto carregada ate o clique. Item
+  // novo zera; o relogio so comeca quando a foto chega (sem foto: quando o item aparece).
+  const cronometro = useCronometro();
+  const prontoParaDecidir = atual !== null && (urlFoto === null || Boolean(srcFoto));
+  useEffect(() => {
+    if (prontoParaDecidir) cronometro.iniciar();
+    else cronometro.zerar();
+  }, [cronometro, atual?.id, prontoParaDecidir]);
 
   // Ao sair da tela (ou trocar de fila), devolve a reserva em vez de prende-la por 10 minutos.
   useEffect(() => {
@@ -161,7 +165,7 @@ export function FilaUmaAUma({ fila: filaSugerida, destacarLeitura = false, onDec
           decisao,
           motivo_analista: decisao === "reprovada" ? motivo : null,
           observacao: observacao.trim() || null,
-          tempo_decisao_ms: Math.max(0, Date.now() - inicioItem.current),
+          tempo_decisao_ms: cronometro.ler(),
         });
         setDecididas((n) => n + 1);
         onDecidiu?.();
@@ -181,7 +185,7 @@ export function FilaUmaAUma({ fila: filaSugerida, destacarLeitura = false, onDec
         setOcupado(false);
       }
     },
-    [atual, ocupado, motivo, observacao, carregarProxima, onDecidiu],
+    [atual, ocupado, motivo, observacao, carregarProxima, onDecidiu, cronometro],
   );
 
   const pular = useCallback(async () => {

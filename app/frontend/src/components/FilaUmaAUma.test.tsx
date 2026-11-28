@@ -21,10 +21,13 @@ vi.mock("../api/servicos", async (importar) => {
   };
 });
 
-import { fila } from "../api/servicos";
+import { fila, operacao } from "../api/servicos";
 import { FilaUmaAUma } from "./FilaUmaAUma";
 
 const filaMock = vi.mocked(fila);
+
+/** Tempo medido (ms) ou nulo (decidido antes da foto chegar): os testes de fluxo nao fixam o relogio. */
+const TEMPO = { asymmetricMatch: (v: unknown) => v === null || typeof v === "number" };
 
 function leitura(id: number, extra: Partial<LeituraOut> = {}): LeituraOut {
   return {
@@ -144,13 +147,13 @@ describe("FilaUmaAUma", () => {
       decisao: "aprovada",
       motivo_analista: null,
       observacao: null,
-      tempo_decisao_ms: expect.any(Number),
+      tempo_decisao_ms: TEMPO,
     });
     expect(filaMock.decidir.mock.calls[1][1]).toEqual({
       decisao: "reprovada",
       motivo_analista: "reflexo",
       observacao: null,
-      tempo_decisao_ms: expect.any(Number),
+      tempo_decisao_ms: TEMPO,
     });
     // so a fila da aba: a proxima e sempre pedida com o filtro
     expect(filaMock.proxima.mock.calls.every(([, filtro]) => filtro?.fila === "atencao")).toBe(true);
@@ -171,7 +174,7 @@ describe("FilaUmaAUma", () => {
       decisao: "reprovada",
       motivo_analista: "display_apagado",
       observacao: null,
-      tempo_decisao_ms: expect.any(Number),
+      tempo_decisao_ms: TEMPO,
     });
 
     // O motivo nao vaza para o proximo item.
@@ -286,26 +289,58 @@ describe("FilaUmaAUma", () => {
       decisao: "aprovada",
       motivo_analista: null,
       observacao: null,
-      tempo_decisao_ms: expect.any(Number),
+      tempo_decisao_ms: TEMPO,
     });
     expect(filaMock.proxima).toHaveBeenCalledWith([], { fila: "confirmar_leitura" });
   });
 
-  it("mede o tempo de decisao do item aparecer na tela ate o clique, por item", async () => {
+  it("mede o tempo de decisao da foto carregada ate o clique, por item", async () => {
     let agora = 1_000_000;
     const relogio = vi.spyOn(Date, "now").mockImplementation(() => agora);
     try {
       renderizar();
       await screen.findByText("leitura #1");
+      await waitFor(() => expect(screen.getByTestId("visualizador").querySelector("img")).not.toBeNull());
       agora += 4_200;
       tecla("a");
       await screen.findByText("leitura #2");
+      await waitFor(() => expect(screen.getByTestId("visualizador").querySelector("img")).not.toBeNull());
       agora += 1_500; // o segundo item conta do zero, nao do primeiro
       tecla("a");
       await screen.findByText("leitura #3");
       expect(filaMock.decidir.mock.calls[0][1].tempo_decisao_ms).toBe(4_200);
       expect(filaMock.decidir.mock.calls[1][1].tempo_decisao_ms).toBe(1_500);
     } finally {
+      relogio.mockRestore();
+    }
+  });
+
+  it("foto carregando nao conta; aba oculta e ociosidade tambem nao", async () => {
+    let agora = 2_000_000;
+    const relogio = vi.spyOn(Date, "now").mockImplementation(() => agora);
+    const visibilidade = vi.spyOn(document, "visibilityState", "get");
+    let entregar!: (src: string) => void;
+    vi.mocked(operacao.fotoBlob).mockImplementationOnce(() => new Promise((r) => (entregar = r)));
+    try {
+      renderizar();
+      await screen.findByText("leitura #1");
+      agora += 8_000; // foto ainda chegando
+      entregar("blob:lenta");
+      await waitFor(() => expect(screen.getByTestId("visualizador").querySelector("img")).not.toBeNull());
+      agora += 1_000;
+      visibilidade.mockReturnValue("hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+      agora += 120_000;
+      visibilidade.mockReturnValue("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+      agora += 500;
+      fireEvent.pointerMove(window);
+      agora += 90_000; // parado: so 60 s contam
+      tecla("a");
+      await screen.findByText("leitura #2");
+      expect(filaMock.decidir.mock.calls[0][1].tempo_decisao_ms).toBe(1_000 + 500 + 60_000);
+    } finally {
+      visibilidade.mockRestore();
       relogio.mockRestore();
     }
   });

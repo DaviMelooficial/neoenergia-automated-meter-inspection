@@ -79,7 +79,7 @@ export function Layout() {
               {usuario && (
                 <Menu position="bottom-end" width={200}>
                   <Menu.Target>
-                    <UnstyledButton aria-label="conta">
+                    <UnstyledButton>
                       <Group gap={8} wrap="nowrap">
                         <div style={{ textAlign: "right" }}>
                           <Text size="sm" fw={600} lh={1.2}>

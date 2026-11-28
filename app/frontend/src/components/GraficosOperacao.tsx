@@ -83,7 +83,7 @@ export function ColunasPorDia({
   const [foco, setFoco] = useState<number | null>(null);
   const L = 640;
   const A = 200;
-  const esq = 44;
+  const esq = 64; // cabe "0,05 min" no eixo
   const dir = 8;
   const topo = 18;
   const rodape = 24;

@@ -15,6 +15,7 @@ import {
   Table,
   Text,
   Title,
+  UnstyledButton,
 } from "@mantine/core";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
@@ -40,20 +41,31 @@ const num = (v: number) => v.toLocaleString("pt-BR");
 const dec = (v: number, casas = 1) =>
   v.toLocaleString("pt-BR", { minimumFractionDigits: casas, maximumFractionDigits: casas });
 
-/** Horas com uma casa; abaixo de 1 h, em minutos; abaixo de 1 min, em segundos. */
+/** Minutos abaixo de 1 h ("menos de 1 min" quando nao chega a um), horas com uma casa a
+ * partir dai. Sinal preservado. */
 export function formatarHoras(h: number): string {
-  if (Math.abs(h) >= 1) return `${dec(h)} h`;
-  if (Math.abs(h) * 60 >= 1) return `${num(Math.round(h * 60))} min`;
-  return `${num(Math.round(h * 3600))} s`;
+  const sinal = h < 0 ? "-" : "";
+  const a = Math.abs(h);
+  if (a >= 1) return `${sinal}${dec(a)} h`;
+  const min = Math.round(a * 60);
+  if (min === 0) return a > 0 ? `${sinal}menos de 1 min` : "0 min";
+  return `${sinal}${num(min)} min`;
 }
 
-/** Unidade do grafico por dia, escolhida pelo maior valor: o eixo inteiro fala uma so. */
-function unidadeDoGrafico(horas: number[]): { fator: number; sufixo: string } {
+/** Unidade do eixo, escolhida pelo maior valor: minutos abaixo de 1 h, horas acima. */
+function unidadeDoGrafico(horas: number[]): { fator: number; sufixo: string; casas: number } {
   const max = Math.max(0, ...horas.map(Math.abs));
-  if (max >= 1) return { fator: 1, sufixo: "h" };
-  if (max * 60 >= 1) return { fator: 60, sufixo: "min" };
-  return { fator: 3600, sufixo: "s" };
+  if (max >= 1) return { fator: 1, sufixo: "h", casas: 1 };
+  // menos de 1 min no maior dia: duas casas, para os ticks do eixo nao se repetirem
+  return { fator: 60, sufixo: "min", casas: max * 60 < 1 ? 2 : 1 };
 }
+
+const segundos = (s: number) => `${s.toLocaleString("pt-BR", { maximumFractionDigits: 2 })} s`;
+const ROTULO_TIPO: Record<string, string> = {
+  sem_display: "sem display",
+  ilegivel: "ilegível",
+  legivel: "legível",
+};
 
 const diaCurto = (iso: string) => {
   const [, m, d] = iso.split("-");
@@ -112,56 +124,64 @@ function HorasEconomizadas({ p }: { p: PainelOperacao }) {
     valor: d.horas * unidade.fator,
   }));
   const eixo = (v: number) =>
-    v === 0 ? "0" : `${v.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} ${unidade.sufixo}`;
+    v === 0 ? "0" : `${v.toLocaleString("pt-BR", { maximumFractionDigits: unidade.casas })} ${unidade.sufixo}`;
   const semDado = h.horas == null;
+  const semGanho = !semDado && h.horas! <= 0;
+  const ref = h.referencia;
+  const tabelaRef = Object.entries(ref.segundos)
+    .map(([t, v]) => `${ROTULO_TIPO[t] ?? t} ${segundos(v)}`)
+    .join("; ");
   return (
     <Bloco
       titulo="Horas economizadas"
       testid="bloco-horas"
       extra={
         <Info rotulo="como as horas são calculadas">
-          Para cada foto decidida em lote: o tempo médio de decidir uma a uma na mesma fila menos o
-          tempo por foto no lote, os dois medidos no sistema.
+          Para cada foto resolvida com tempo medido, o tempo do processo antigo para o tipo da foto (
+          {tabelaRef}) menos o tempo gasto nela no sistema, uma a uma ou em lote. Referência{" "}
+          {ref.provisoria ? "provisória" : "vigente"}: {ref.origem}.
         </Info>
       }
     >
-      <Grid gutter="xl" align="flex-end">
+      <Grid gutter="xl" align="flex-start">
         <Grid.Col span={{ base: 12, md: p.periodo === "hoje" ? 12 : 4 }}>
           <Stack gap={6}>
             <div className="k-heroi" data-testid="horas-economizadas">
-              {semDado ? "—" : formatarHoras(h.horas!)}
+              {semDado ? "—" : semGanho ? "Sem ganho" : formatarHoras(h.horas!)}
             </div>
-            <Text size="sm" c="dimmed">
+            <Text size="sm" c="dimmed" data-testid="horas-contexto">
               {semDado
-                ? "Ainda não há fotos decididas em lote com tempo medido neste período."
-                : `em ${num(h.fotos_contadas)} foto${h.fotos_contadas === 1 ? "" : "s"} decidida${h.fotos_contadas === 1 ? "" : "s"} em lote`}
+                ? "Ainda não há fotos resolvidas com tempo medido neste período."
+                : semGanho
+                  ? `sem ganho no período: o sistema levou ${formatarHoras(-h.horas!)} a mais que a referência`
+                  : "economizadas frente ao processo antigo no período"}
             </Text>
-            {h.fotos_sem_medicao + h.fotos_sem_referencia > 0 && (
+            <Text size="sm" data-testid="cobertura">
+              {num(h.fotos_medidas)} de {num(h.fotos_com_tipo)} fotos resolvidas com tempo medido
+            </Text>
+            {h.fotos_sem_tipo > 0 && (
               <Text size="xs" c="dimmed" data-testid="fora-da-conta">
-                {num(h.fotos_sem_medicao + h.fotos_sem_referencia)} foto
-                {h.fotos_sem_medicao + h.fotos_sem_referencia === 1 ? "" : "s"} em lote sem tempo medido
-                {h.fotos_sem_referencia > 0 ? " ou sem referência" : ""} ficaram fora da conta
+                {num(h.fotos_sem_tipo)} sem foto ou sem tipo ficaram fora da conta
               </Text>
             )}
-            {h.referencia_inicial && (
+            {ref.provisoria && (
               <Popover width={320} position="bottom-start" withArrow shadow="md">
                 <Popover.Target>
-                  <Badge
-                    variant="outline"
-                    color="gray"
-                    tt="none"
+                  <UnstyledButton
+                    aria-label="referência provisória (rotulador manual): detalhes"
+                    data-testid="referencia-provisoria"
                     w="fit-content"
-                    style={{ cursor: "pointer" }}
-                    data-testid="referencia-inicial"
+                    style={{ borderRadius: 999 }}
                   >
-                    referência inicial
-                  </Badge>
+                    <Badge variant="outline" color="gray" tt="none" style={{ cursor: "pointer" }}>
+                      referência provisória (rotulador manual)
+                    </Badge>
+                  </UnstyledButton>
                 </Popover.Target>
                 <Popover.Dropdown>
                   <Text size="sm">
-                    Enquanto uma fila tem menos de {h.min_amostras_unitarias} decisões uma a uma medidas, o
-                    tempo de referência é o medido no nosso rotulador: sem display 1,7 s, ilegível 6,1 s,
-                    legível 7,9 s por foto.
+                    Enquanto o tempo do processo antigo da Neoenergia não é medido no piloto, a referência é
+                    provisória ({ref.origem}): {tabelaRef} por foto.
                   </Text>
                 </Popover.Dropdown>
               </Popover>
@@ -171,7 +191,7 @@ function HorasEconomizadas({ p }: { p: PainelOperacao }) {
         {p.periodo !== "hoje" && (
           <Grid.Col span={{ base: 12, md: 8 }}>
             <Text size="xs" c="dimmed" mb={4}>
-              Horas economizadas por dia
+              Por dia ({unidade.sufixo === "h" ? "horas" : "minutos"})
             </Text>
             <GraficoOuTabela
               rotulo="horas-por-dia"
@@ -200,9 +220,21 @@ function Numero({ titulo, valor, sub, testid, extra }: { titulo: string; valor: 
 }
 
 function Prazo({ p }: { p: PainelOperacao["prazo"] }) {
+  const info = (
+    <Info rotulo="como o prazo é contado">
+      D+1 contado da data de extração do lote: vence no fim do dia seguinte. É uma hipótese a confirmar
+      com a Neoenergia.
+    </Info>
+  );
+  const semData =
+    p.lotes_sem_data > 0 ? (
+      <Text size="sm" c="dimmed" data-testid="lotes-sem-data">
+        {num(p.lotes_sem_data)} lote{p.lotes_sem_data === 1 ? "" : "s"} sem data de extração
+      </Text>
+    ) : null;
   if (p.status === "sem_pendencia") {
     return (
-      <Bloco titulo="Prazo D+1" testid="bloco-prazo">
+      <Bloco titulo="Prazo D+1" testid="bloco-prazo" extra={info}>
         <SeloStatus estado="ok" rotulo="em dia" />
         <Text size="sm" c="dimmed" mt="sm">
           Nenhum lote com pendência.
@@ -210,11 +242,25 @@ function Prazo({ p }: { p: PainelOperacao["prazo"] }) {
       </Bloco>
     );
   }
+  if (p.status === "sem_data") {
+    return (
+      <Bloco titulo="Prazo D+1" testid="bloco-prazo" extra={info}>
+        <SeloStatus estado="indefinido" rotulo="sem data de extração" />
+        <Text size="sm" c="dimmed" mt="sm">
+          Os lotes pendentes não têm data de extração: o prazo não pode ser calculado.
+        </Text>
+        {semData}
+      </Bloco>
+    );
+  }
   const rotulo = { ok: "no prazo", atencao: "vence em breve", atrasado: "atrasado" }[p.status];
   const dias = (p.idade_horas ?? 0) / 24;
-  const idade = dias >= 1 ? `${num(Math.floor(dias))} dia${Math.floor(dias) === 1 ? "" : "s"}` : `${num(Math.floor(p.idade_horas ?? 0))} h`;
+  const idade =
+    dias >= 1
+      ? `${num(Math.floor(dias))} dia${Math.floor(dias) === 1 ? "" : "s"}`
+      : `${num(Math.floor(p.idade_horas ?? 0))} h`;
   return (
-    <Bloco titulo="Prazo D+1" testid="bloco-prazo">
+    <Bloco titulo="Prazo D+1" testid="bloco-prazo" extra={info}>
       <SeloStatus estado={p.status} rotulo={rotulo} />
       <Text size="sm" mt="sm">
         Lote mais antigo pendente: <b>{(p.lote ?? "").replace("PSP_EXTRATLEITIMPL_", "")}</b>, há {idade}
@@ -223,6 +269,7 @@ function Prazo({ p }: { p: PainelOperacao["prazo"] }) {
         {num(p.pendentes_no_lote)} pendentes · prazo até {p.prazo_em ? dataHora(ultimoMinuto(p.prazo_em)) : "—"}
         {p.lotes_atrasados > 0 && ` · ${num(p.lotes_atrasados)} de ${num(p.lotes_pendentes)} lotes atrasados`}
       </Text>
+      {semData}
     </Bloco>
   );
 }
@@ -293,8 +340,9 @@ function RitmoEquipe({ r }: { r: PainelOperacao["ritmo"] }) {
             <Table.Tr>
               <Table.Th>Analista</Table.Th>
               <Table.Th ta="right">Fotos decididas</Table.Th>
-              <Table.Th ta="right">Fotos por hora</Table.Th>
-              <Table.Th w="35%" />
+              <Table.Th ta="right">Com tempo medido</Table.Th>
+              <Table.Th ta="right">Fotos por hora de tela</Table.Th>
+              <Table.Th w="30%" />
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody>
@@ -303,6 +351,9 @@ function RitmoEquipe({ r }: { r: PainelOperacao["ritmo"] }) {
                 <Table.Td>{a.nome}</Table.Td>
                 <Table.Td ta="right" style={{ fontVariantNumeric: "tabular-nums" }}>
                   {num(a.decididas)}
+                </Table.Td>
+                <Table.Td ta="right" style={{ fontVariantNumeric: "tabular-nums" }}>
+                  {num(a.fotos_medidas)}
                 </Table.Td>
                 <Table.Td ta="right" fw={600} style={{ fontVariantNumeric: "tabular-nums" }}>
                   {a.fotos_por_hora == null ? "—" : num(Math.round(a.fotos_por_hora))}
@@ -313,7 +364,7 @@ function RitmoEquipe({ r }: { r: PainelOperacao["ritmo"] }) {
                       value={(a.fotos_por_hora / max) * 100}
                       size="sm"
                       color="var(--viz-serie-1)"
-                      aria-label={`${a.nome}: ${Math.round(a.fotos_por_hora)} fotos por hora`}
+                      aria-label={`${a.nome}: ${Math.round(a.fotos_por_hora)} fotos por hora de tela`}
                     />
                   )}
                 </Table.Td>
@@ -322,6 +373,42 @@ function RitmoEquipe({ r }: { r: PainelOperacao["ritmo"] }) {
           </Table.Tbody>
         </Table>
       )}
+      <Text size="xs" c="dimmed" mt="xs">
+        Fotos por hora de tela: só as fotos com tempo medido, sobre o tempo de tela ativo nelas. Não é hora
+        trabalhada.
+      </Text>
+    </Bloco>
+  );
+}
+
+function Concordancia({ a }: { a: PainelOperacao["acerto_da_fila"] }) {
+  const pct = (x: number | null) => (x == null ? "—" : `${num(Math.round(x * 100))}%`);
+  return (
+    <Bloco
+      titulo="Concordância com a fila sugerida (decisões uma a uma)"
+      testid="bloco-acerto"
+      extra={
+        <Info rotulo="o que é a concordância">
+          Nas fotos decididas uma a uma: quantas vezes o analista reprovou o que estava em “Sugere
+          reprovar” ou aprovou o que estava em “Confirmar leitura”. Abaixo de {a.min_amostras} decisões, poucos
+          dados para a taxa.
+        </Info>
+      }
+    >
+      <div className="k-valor">{a.total >= a.min_amostras ? pct(a.taxa) : "poucos dados"}</div>
+      <Text size="sm" c="dimmed" mt={4}>
+        {num(a.concordou)} de {num(a.total)} decisões
+      </Text>
+      <Stack gap={2} mt="xs">
+        {a.por_fila.map((f) => (
+          <Text key={f.fila} size="sm" data-testid={`concordancia-${f.fila}`}>
+            {rotuloFila(f.fila)}: {f.total >= a.min_amostras ? pct(f.taxa) : "poucos dados"}{" "}
+            <Text span size="sm" c="dimmed">
+              (n = {num(f.total)})
+            </Text>
+          </Text>
+        ))}
+      </Stack>
     </Bloco>
   );
 }
@@ -381,25 +468,14 @@ export function Operacao() {
               <Numero
                 titulo="Ritmo"
                 testid="bloco-ritmo"
-                valor={p.ritmo.fotos_por_hora == null ? "—" : `${num(Math.round(p.ritmo.fotos_por_hora))} fotos/h`}
-                sub="da equipe, no tempo de tela medido"
-              />
-              <Numero
-                titulo="O sistema acertou a fila"
-                testid="bloco-acerto"
-                valor={p.acerto_da_fila.taxa == null ? "—" : `${num(Math.round(p.acerto_da_fila.taxa * 100))}%`}
-                sub={
-                  p.acerto_da_fila.total
-                    ? `o analista concordou em ${num(p.acerto_da_fila.concordou)} de ${num(p.acerto_da_fila.total)} fotos decididas uma a uma`
-                    : "sem decisões uma a uma em Sugere reprovar ou Confirmar leitura"
+                valor={
+                  p.ritmo.fotos_por_hora == null ? "—" : `${num(Math.round(p.ritmo.fotos_por_hora))} fotos/h`
                 }
-                extra={
-                  <Info rotulo="o que é o acerto da fila">
-                    Nas fotos decididas uma a uma: quantas vezes o analista reprovou o que estava em
-                    “Sugere reprovar” ou aprovou o que estava em “Confirmar leitura”.
-                  </Info>
-                }
+                sub={`por hora de tela ativa, não hora trabalhada · medido em ${num(
+                  p.ritmo.por_analista.reduce((s, x) => s + x.fotos_medidas, 0),
+                )} de ${num(p.decididas.total)} fotos`}
               />
+              <Concordancia a={p.acerto_da_fila} />
               <Prazo p={p.prazo} />
             </SimpleGrid>
 

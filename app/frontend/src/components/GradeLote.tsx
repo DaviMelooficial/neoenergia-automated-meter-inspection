@@ -43,7 +43,6 @@ import {
 import { DialogoLote, type PedidoLote } from "./DialogoLote";
 import { chaveFoto, useFoto } from "./fotos";
 import { MotivosSugeridos, SugestaoModelo } from "./PainelLeitura";
-import { sugestaoLegada, usePoliticaVigente } from "./politicaVigente";
 import { aplicarClique } from "./selecao";
 import { VisualizadorFoto } from "./VisualizadorFoto";
 
@@ -54,11 +53,13 @@ import { VisualizadorFoto } from "./VisualizadorFoto";
 const SEM_DISPLAY = "sem_display";
 type FiltroMotivo = MotivoFiltro | typeof SEM_DISPLAY | null;
 
-/** Uma tentativa de lote: o reenvio (resultado incerto) usa a MESMA chave de idempotencia. */
+/** Uma tentativa de lote: o reenvio (resultado incerto) usa a MESMA chave de idempotencia
+ * e o mesmo tempo medido. */
 interface Tentativa {
   ids: number[];
   pedido: PedidoLote;
   chave: string;
+  tempoMs: number;
 }
 
 function novaChave(): string {
@@ -95,9 +96,6 @@ const top1 = (l: LeituraResumoOut): MotivoAnalista | "sem_motivo" | typeof SEM_D
     : motivoComSignificado(l)
       ? (l.motivo_sugerido?.[0]?.motivo ?? "sem_motivo")
       : "sem_motivo";
-
-const pDiscreto = (p: number | null | undefined) =>
-  p == null ? "" : `p ${p.toFixed(2).replace(".", ",")}`;
 
 /** Carrega a miniatura so quando ela entra na tela (sem IntersectionObserver, carrega ja). */
 function useVisivel<T extends Element>() {
@@ -227,7 +225,6 @@ function nadaDecidido(err: unknown): boolean {
 
 export function GradeLote(p: Props) {
   const qc = useQueryClient();
-  const vigente = usePoliticaVigente();
   const [pagina, setPagina] = useState(1);
   const [porPagina, setPorPagina] = useState(TAMANHOS[0]);
   const [filtro, setFiltro] = useState<FiltroMotivo>(null);
@@ -263,6 +260,12 @@ export function GradeLote(p: Props) {
 
   // Lista nova (refetch, pagina, filtro de fila): a ancora antiga nao vale mais.
   useEffect(() => setAncora(null), [consulta.data]);
+  // Tempo do lote (painel de operacao): da grade na tela ate a confirmacao. Cada lista nova
+  // (depois de um lote, de trocar pagina ou filtro) recomeca a contagem.
+  const inicioGrade = useRef(Date.now());
+  useEffect(() => {
+    inicioGrade.current = Date.now();
+  }, [consulta.data]);
 
   const naConsulta = useMemo(
     () => (consulta.data?.itens ?? []).filter((l) => !decididas.has(l.id)),
@@ -359,6 +362,7 @@ export function GradeLote(p: Props) {
         observacao: t.pedido.observacao,
         fila: p.fila,
         chave_idempotencia: t.chave,
+        tempo_lote_ms: t.tempoMs,
       });
       setResultado(r);
       // "ja decidida por voce" e sucesso (reenvio de algo que ja entrou), nao recusa
@@ -378,6 +382,7 @@ export function GradeLote(p: Props) {
       });
       limparSelecao();
       setDialogo(null);
+      inicioGrade.current = Date.now(); // o proximo lote conta do zero
       // Consulta a pagina de novo: as aceitas saem e os proximos itens entram no lugar,
       // sem o deslocamento de offset que pularia itens na pagina seguinte.
       void consulta.refetch();
@@ -401,7 +406,12 @@ export function GradeLote(p: Props) {
 
   // Clique de confirmacao no dialogo: uma tentativa nova, com chave nova.
   const confirmar = (pedido: PedidoLote) =>
-    enviar({ ids: idsVisiveis.filter((id) => selecionados.has(id)), pedido, chave: novaChave() });
+    enviar({
+      ids: idsVisiveis.filter((id) => selecionados.has(id)),
+      pedido,
+      chave: novaChave(),
+      tempoMs: Math.max(0, Date.now() - inicioGrade.current),
+    });
 
   const atualizar = () => {
     setRecusadas(new Map());
@@ -525,7 +535,6 @@ export function GradeLote(p: Props) {
                       : ""
                 }`
               : ""}
-            {p.motivos ? " · contagens: itens livres da fila inteira" : " · sem contagem por motivo (resumo indisponível)"}
           </Text>
         </Group>
       )}
@@ -591,23 +600,16 @@ export function GradeLote(p: Props) {
               data-testid={`item-${l.id}`}
               style={
                 selecionados.has(l.id)
-                  ? { outline: "2px solid var(--mantine-color-blue-filled)" }
+                  ? { outline: "2px solid var(--k-laranja)" }
                   : undefined
               }
             >
               <Stack gap={4}>
                 <Group justify="space-between" gap={4}>
                   {caixaSelecao(l)}
-                  <Group gap={4}>
-                    {sugestaoLegada(l, vigente) && (
-                      <Badge size="xs" color="gray" variant="outline" title={l.politica_sugestao ?? ""}>
-                        legado
-                      </Badge>
-                    )}
-                    <Text size="xs" c="dimmed" ff="monospace">
-                      #{l.id}
-                    </Text>
-                  </Group>
+                  <Text size="xs" c="dimmed" ff="monospace">
+                    #{l.id}
+                  </Text>
                 </Group>
                 <UnstyledButton
                   onClick={() => setAberta(l)}
@@ -628,14 +630,9 @@ export function GradeLote(p: Props) {
                     sem motivo sugerido
                   </Text>
                 )}
-                <Group justify="space-between" gap={4}>
-                  <Text size="sm" ff="monospace" fw={600}>
-                    {l.posicao_lida ?? "—"}
-                  </Text>
-                  <Text size="xs" c="dimmed">
-                    {pDiscreto(l.p_reprovar)}
-                  </Text>
-                </Group>
+                <Text size="sm" ff="monospace" fw={600}>
+                  {l.posicao_lida ?? "—"}
+                </Text>
                 {marcaRecusa(l)}
               </Stack>
             </Card>

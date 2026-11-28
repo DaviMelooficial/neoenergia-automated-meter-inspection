@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 
 import type { LeituraOut } from "../api/servicos";
 import { PainelLeitura } from "./PainelLeitura";
-import { PoliticaVigenteContext } from "./politicaVigente";
 
 type Historico = LeituraOut["historico"][number];
 
@@ -37,57 +36,51 @@ function leitura(historico: Historico[], inferencias: Inferencia[] = []): Leitur
 }
 
 describe("PainelLeitura", () => {
-  it("mostra o motivo da entrada mais recente na fila, nao da primeira", () => {
-    render(
-      <MantineProvider>
-        <PainelLeitura
-          leitura={leitura([
-            entrada("recebida", null),
-            entrada("triagem_qualidade", null),
-            entrada("fila_humana", { politica: "politica@v0", decisao: "humano" }),
-            entrada("triagem_qualidade", { motivo: "recalcular_decisao" }),
-            entrada("rejeitada_qualidade", { politica: "politica@v1", decisao: "rejeitar" }),
-            entrada("triagem_qualidade", { motivo: "recalcular_decisao" }),
-            entrada("fila_humana", { politica: "politica@v2", decisao: "humano" }),
-          ])}
-        />
-      </MantineProvider>,
-    );
-    expect(screen.getByText(/Na fila por: humano · politica@v2/)).toBeInTheDocument();
-    expect(screen.queryByText(/politica@v0/)).not.toBeInTheDocument();
-  });
-
-  it("modelo treinado: mostra ilegivel como o score que decide e os defeitos como informativos", () => {
-    const saida = { ilegivel: 0.97, fora_de_foco: 0.8, glare: 0.1, cena: { digital: 0.9 } };
+  it("sem fila sugerida: so os dados declarados, sem bloco de sugestao nem texto tecnico", () => {
     render(
       <MantineProvider>
         <PainelLeitura
           leitura={leitura(
-            [],
-            [{ modelo: "qualidade@v1", saida, latencia_ms: 5, criado_em: "" }],
+            [entrada("fila_humana", { politica: "politica@v2", decisao: "humano" })],
+            [{ modelo: "qualidade@v1", saida: { ilegivel: 0.97, glare: 0.4 }, latencia_ms: 5, criado_em: "" }],
           )}
         />
       </MantineProvider>,
     );
-    expect(screen.getByText("ilegível (decide)")).toBeInTheDocument();
-    expect(screen.getByText("97%")).toBeInTheDocument();
-    expect(screen.getByTestId("defeitos-informativos")).toBeInTheDocument();
+    expect(screen.getByTestId("posicao-lida")).toHaveTextContent("1001");
+    expect(screen.queryByTestId("sugestao-modelo")).not.toBeInTheDocument();
+    expect(screen.queryByText(/politica@/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/legado/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Na fila por/)).not.toBeInTheDocument();
+    expect(screen.queryByText("glare")).not.toBeInTheDocument();
   });
 
-  it("heuristica: sem barra de ilegivel nem aviso de defeitos informativos", () => {
+  it("inconsistencias em texto claro, nao o codigo interno", () => {
+    const l: LeituraOut = {
+      ...leitura([]),
+      quarentena: [
+        {
+          id: 1,
+          lote_id: 1,
+          leitura_id: 1,
+          foto_id: null,
+          tipo: "medidor_multiplo",
+          severidade: "informativo",
+          detalhe: null,
+          resolvido: false,
+          resolvido_por: null,
+          resolvido_em: null,
+          criado_em: "",
+        },
+      ],
+    };
     render(
       <MantineProvider>
-        <PainelLeitura
-          leitura={leitura(
-            [],
-            [{ modelo: "heuristica@v1", saida: { fora_de_foco: 0.9 }, latencia_ms: 3, criado_em: "" }],
-          )}
-        />
+        <PainelLeitura leitura={l} />
       </MantineProvider>,
     );
-    expect(screen.queryByText("ilegível (decide)")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("defeitos-informativos")).not.toBeInTheDocument();
-    expect(screen.getByText("90%")).toBeInTheDocument();
+    expect(screen.getByText("mais de um medidor")).toBeInTheDocument();
+    expect(screen.queryByText("medidor_multiplo")).not.toBeInTheDocument();
   });
 
   it("v2: fila sugerida, chance de reprovar, cena e motivo top-2, sem as classes do v1", () => {
@@ -108,16 +101,15 @@ describe("PainelLeitura", () => {
     );
     const sugestao = screen.getByTestId("sugestao-modelo");
     expect(screen.getByTestId("fila-sugerida")).toHaveTextContent("Sugere reprovar");
-    expect(sugestao).toHaveTextContent("chance de reprovar");
+    expect(sugestao).toHaveTextContent("Chance de reprovar");
     expect(sugestao).toHaveTextContent("93%");
-    expect(sugestao).toHaveTextContent("Cena prevista: eletromecânico");
+    expect(screen.getByTestId("cena-prevista")).toHaveTextContent("eletromecânico");
     expect(sugestao).toHaveTextContent("Obstrução (tampa suja, objeto) 55%");
     expect(sugestao).toHaveTextContent("Distância ou enquadramento 25%");
     expect(screen.queryByText("fora_de_foco")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("sinais-legado")).not.toBeInTheDocument();
   });
 
-  it("v2 sem display: sem motivo provavel e cena ausente vira traco", () => {
+  it("v2 sem cena nem motivo: sem selo de cena e sem motivo provavel", () => {
     const l: LeituraOut = {
       ...leitura([]),
       fila_sugerida: "confirmar_leitura",
@@ -130,7 +122,7 @@ describe("PainelLeitura", () => {
         <PainelLeitura leitura={l} />
       </MantineProvider>,
     );
-    expect(screen.getByTestId("sugestao-modelo")).toHaveTextContent("Cena prevista: —");
+    expect(screen.queryByTestId("cena-prevista")).not.toBeInTheDocument();
     expect(screen.queryByText("Motivo provável")).not.toBeInTheDocument();
   });
 
@@ -197,57 +189,24 @@ describe("PainelLeitura", () => {
     expect(screen.getByTestId("sugestao-modelo")).toHaveTextContent("Reflexo 60%");
   });
 
-  it("legado (sem fila sugerida): mantem as classes do v1 e diz que e legado", () => {
+  it("sugestao sem politica nem rodada na tela, so a cena em texto", () => {
+    const l: LeituraOut = {
+      ...leitura([]),
+      fila_sugerida: "sugere_reprovar",
+      p_reprovar: 0.9,
+      politica_sugestao: "politica@v1",
+      rodada_sugestao: "r9",
+      cena_prevista: "nao_medidor",
+    };
     render(
       <MantineProvider>
-        <PainelLeitura
-          leitura={leitura(
-            [],
-            [{ modelo: "heuristica@v1", saida: { glare: 0.4 }, latencia_ms: 3, criado_em: "" }],
-          )}
-        />
+        <PainelLeitura leitura={l} />
       </MantineProvider>,
     );
-    expect(screen.getByTestId("sinais-legado")).toBeInTheDocument();
-    expect(screen.getByText("glare")).toBeInTheDocument();
-    expect(screen.getByText("40%")).toBeInTheDocument();
-    expect(screen.queryByTestId("sugestao-modelo")).not.toBeInTheDocument();
-  });
-
-  it("mostra a politica da sugestao discreta e marca como legado a de politica anterior", () => {
-    const base = { ...leitura([]), fila_sugerida: "sugere_reprovar" as const, p_reprovar: 0.9 };
-    const { unmount } = render(
-      <MantineProvider>
-        <PoliticaVigenteContext.Provider value="politica@v3">
-          <PainelLeitura leitura={{ ...base, politica_sugestao: "politica@v3", rodada_sugestao: "r9", cena_prevista: "sem_display" }} />
-        </PoliticaVigenteContext.Provider>
-      </MantineProvider>,
-    );
-    expect(screen.getByTestId("politica-sugestao")).toHaveTextContent("politica@v3 · r9");
-    expect(screen.queryByTestId("sugestao-legada")).not.toBeInTheDocument();
-    expect(screen.getByTestId("sugestao-modelo")).toHaveTextContent("Cena prevista: sem display");
-    unmount();
-
-    const v1 = { ...base, politica_sugestao: "politica@v1", cena_prevista: "nao_medidor" };
-    const segundo = render(
-      <MantineProvider>
-        <PoliticaVigenteContext.Provider value="politica@v3">
-          <PainelLeitura leitura={v1} />
-        </PoliticaVigenteContext.Provider>
-      </MantineProvider>,
-    );
-    expect(screen.getByTestId("sugestao-legada")).toHaveTextContent("legado");
-    expect(screen.getByTestId("politica-sugestao")).toHaveTextContent("política anterior à vigente");
-    expect(screen.getByTestId("sugestao-modelo")).toHaveTextContent("Cena prevista: não é medidor");
-    segundo.unmount();
-
-    // vigente desconhecida (resumo sem politica_vigente): nada e marcado como legado
-    render(
-      <MantineProvider>
-        <PainelLeitura leitura={v1} />
-      </MantineProvider>,
-    );
-    expect(screen.queryByTestId("sugestao-legada")).not.toBeInTheDocument();
-    expect(screen.getByTestId("politica-sugestao")).toHaveTextContent("politica@v1");
+    const sugestao = screen.getByTestId("sugestao-modelo");
+    expect(screen.getByTestId("cena-prevista")).toHaveTextContent("não é medidor");
+    expect(sugestao).not.toHaveTextContent("politica@v1");
+    expect(sugestao).not.toHaveTextContent(/\br9\b/);
+    expect(sugestao).not.toHaveTextContent(/legado|quem decide/i);
   });
 });

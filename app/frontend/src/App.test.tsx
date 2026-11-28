@@ -29,7 +29,7 @@ describe("App", () => {
   it("sem sessao restauravel, /fila leva para a tela de login", async () => {
     vi.spyOn(axios, "post").mockRejectedValue(new Error("sem cookie de refresh"));
     renderizar("/fila");
-    await waitFor(() => expect(screen.getByText("Inspeção de Fotos de Leitura")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Inspeção de fotos de leitura")).toBeInTheDocument());
     expect(screen.getByLabelText(/e-mail/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /entrar/i })).toBeInTheDocument();
   });

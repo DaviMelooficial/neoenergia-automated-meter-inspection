@@ -144,11 +144,13 @@ describe("FilaUmaAUma", () => {
       decisao: "aprovada",
       motivo_analista: null,
       observacao: null,
+      tempo_decisao_ms: expect.any(Number),
     });
     expect(filaMock.decidir.mock.calls[1][1]).toEqual({
       decisao: "reprovada",
       motivo_analista: "reflexo",
       observacao: null,
+      tempo_decisao_ms: expect.any(Number),
     });
     // so a fila da aba: a proxima e sempre pedida com o filtro
     expect(filaMock.proxima.mock.calls.every(([, filtro]) => filtro?.fila === "atencao")).toBe(true);
@@ -169,6 +171,7 @@ describe("FilaUmaAUma", () => {
       decisao: "reprovada",
       motivo_analista: "display_apagado",
       observacao: null,
+      tempo_decisao_ms: expect.any(Number),
     });
 
     // O motivo nao vaza para o proximo item.
@@ -283,11 +286,31 @@ describe("FilaUmaAUma", () => {
       decisao: "aprovada",
       motivo_analista: null,
       observacao: null,
+      tempo_decisao_ms: expect.any(Number),
     });
     expect(filaMock.proxima).toHaveBeenCalledWith([], { fila: "confirmar_leitura" });
   });
 
-  it("sem fila (legado) pede so leituras sem sugestao, sem mandar fila junto", async () => {
+  it("mede o tempo de decisao do item aparecer na tela ate o clique, por item", async () => {
+    let agora = 1_000_000;
+    const relogio = vi.spyOn(Date, "now").mockImplementation(() => agora);
+    try {
+      renderizar();
+      await screen.findByText("leitura #1");
+      agora += 4_200;
+      tecla("a");
+      await screen.findByText("leitura #2");
+      agora += 1_500; // o segundo item conta do zero, nao do primeiro
+      tecla("a");
+      await screen.findByText("leitura #3");
+      expect(filaMock.decidir.mock.calls[0][1].tempo_decisao_ms).toBe(4_200);
+      expect(filaMock.decidir.mock.calls[1][1].tempo_decisao_ms).toBe(1_500);
+    } finally {
+      relogio.mockRestore();
+    }
+  });
+
+  it("sem fila (aba Outras) pede so leituras sem sugestao, sem mandar fila junto", async () => {
     renderizar({ fila: null });
     await screen.findByText("leitura #1");
     expect(filaMock.proxima).toHaveBeenCalledWith([], { sem_sugestao: true });

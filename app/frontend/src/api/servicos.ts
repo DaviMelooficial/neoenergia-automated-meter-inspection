@@ -13,18 +13,11 @@ export type QuarentenaOut = S["QuarentenaOut"];
 export type RevisaoOut = S["RevisaoOut"];
 export type LoteOut = S["LoteOut"];
 export type DecisaoIn = S["DecisaoIn"];
+export type DecisaoFilaIn = S["DecisaoFilaIn"];
 export type MotivoReprovacao = S["MotivoReprovacao"];
 export type Papel = S["Papel"];
 export type UsuarioIn = S["UsuarioIn"];
 export type UsuarioPatch = S["UsuarioPatch"];
-export type FotoRotulagemOut = S["FotoRotulagemOut"];
-export type RotuloIn = S["RotuloIn"];
-export type RotuloOut = S["RotuloOut"];
-export type ConsolidacaoOut = S["ConsolidacaoOut"];
-export type Cena = S["Cena"];
-export type Defeito = S["Defeito"];
-export type RodadaTela = RotuloIn["rodada"];
-export type RodadaRotulagem = S["RodadaRotulagem"];
 export type FilaSugerida = S["FilaSugerida"];
 export type MotivoAnalista = S["MotivoAnalista"];
 export type MotivoSugerido = S["MotivoSugeridoOut"];
@@ -34,7 +27,6 @@ export type DecisaoLoteOut = S["DecisaoLoteOut"];
 export type RecusaLote = NonNullable<S["DecisaoLoteItemOut"]["recusa"]>;
 /** Motivo do filtro pelo top-1 sugerido (`motivo=` em /fila-humana e /proxima): todo o v2.2. */
 export type MotivoFiltro = MotivoAnalista;
-export type PoliticaVigente = S["PoliticaVigenteOut"];
 export type ResumoMotivo = S["ResumoMotivoOut"];
 /** Cena prevista pela v3 (`cena=` em /fila-humana e /proxima; `resumo.filas[].cenas`). */
 export type CenaPrevista = S["CenaPrevista"];
@@ -76,33 +68,43 @@ export const FILAS: { valor: FilaSugerida; rotulo: string; cor: string; descrica
     valor: "sugere_reprovar",
     rotulo: "Sugere reprovar",
     cor: "red",
-    descricao:
-      "O modelo tem muita certeza de que a foto deve ser descartada (cerca de 9 em 10 são mesmo). Confira as miniaturas e reprove em lotes do mesmo motivo; devolva os falsos positivos aprovando.",
+    descricao: "Confira as miniaturas e reprove em lotes do mesmo motivo. Aprove as que estiverem boas.",
   },
   {
     valor: "atencao",
     rotulo: "Atenção",
-    cor: "orange",
-    descricao:
-      "O modelo desconfia da foto: a maioria é para descartar, mas não todas. Revise com calma, uma a uma.",
+    cor: "yellow",
+    descricao: "Fotos com dúvida. Revise uma a uma.",
   },
   {
     valor: "confirmar_leitura",
     rotulo: "Confirmar leitura",
     cor: "green",
-    descricao:
-      "Provável foto boa: confira se a leitura declarada bate com o display. Cerca de 1 em 5 ainda é para reprovar.",
+    descricao: "Confira se a leitura declarada bate com o display.",
   },
   {
     valor: "sem_foto",
     rotulo: "Sem foto",
     cor: "gray",
-    descricao: "Registros que chegaram sem imagem. Decida em lote, sempre com confirmação.",
+    descricao: "Registros que chegaram sem imagem.",
   },
 ];
 
 export const rotuloFila = (f: FilaSugerida | null | undefined) =>
-  f ? (FILAS.find((x) => x.valor === f)?.rotulo ?? f) : "sem sugestão";
+  f ? (FILAS.find((x) => x.valor === f)?.rotulo ?? f) : "Outras";
+
+/** Inconsistencias da ingestao (quarentena), em texto para quem decide. */
+export const ROTULO_INCONSISTENCIA: Record<string, string> = {
+  nota_exige_sem_foto: "nota exige foto e não há foto",
+  foto_referenciada_ausente: "foto citada no registro não chegou",
+  foto_sem_exigencia: "foto sem exigência da nota",
+  codigo_nao_mapeado: "código de nota desconhecido",
+  foto_orfa: "foto sem registro",
+  medidor_multiplo: "mais de um medidor",
+  posicao_invalida: "leitura declarada inválida",
+  posicao_ausente: "leitura declarada ausente",
+};
+export const rotuloInconsistencia = (t: string) => ROTULO_INCONSISTENCIA[t] ?? t.replace(/_/g, " ");
 
 /** Cenas do detector: v1 tem 4 (digital, eletromecanico, ocorrencia, nao_medidor); v3 tem 3
  * (digital, eletromecanico, sem_display). Leia sempre junto com `politica_sugestao`. */
@@ -118,10 +120,9 @@ export const ROTULO_CENA: Record<string, string> = {
 export const ROTULO_RECUSA: Record<RecusaLote, string> = {
   nao_encontrada: "leitura não encontrada",
   indisponivel: "decidida ou reservada por outro analista, ou já fora da fila",
-  fila_mudou: "a sugestão do modelo mudou de fila depois da listagem; confira na outra aba",
+  fila_mudou: "mudou de fila depois da listagem; confira na outra aba",
   ja_decidida_por_voce: "já decidida por você",
-  chave_com_outra_decisao:
-    "este reenvio pede decisão ou motivo diferente do lote original com a mesma chave; nada mudou neste item",
+  chave_com_outra_decisao: "já decidida por você com outra decisão; nada mudou neste item",
 };
 
 // ------------------------------------------------------------------ auth
@@ -164,7 +165,7 @@ export const fila = {
       })
       .then((r) => r.data),
   liberar: (id: number) => api.post(`/fila-humana/${id}/liberar`),
-  decidir: (id: number, dados: DecisaoIn) =>
+  decidir: (id: number, dados: DecisaoFilaIn) =>
     api.post<RevisaoOut>(`/fila-humana/${id}/decisao`, dados).then((r) => r.data),
   /** A mesma decisao para ate 200 leituras, num clique; cada item volta aceito ou recusado. */
   decidirLote: (dados: DecisaoLoteIn) =>
@@ -221,29 +222,21 @@ export const metricas = {
     api.get<ConcordanciaSugestao>("/metricas/sugestao", { params: { politica } }).then((r) => r.data),
 };
 
+// ------------------------------------------------------------------ painel de operacao
+export type PainelOperacao = S["PainelOperacaoOut"];
+export type PeriodoPainel = PainelOperacao["periodo"];
+
+export const painel = {
+  operacao: (periodo: PeriodoPainel) =>
+    api.get<PainelOperacao>("/painel/operacao", { params: { periodo } }).then((r) => r.data),
+};
+
 // ------------------------------------------------------------------ auditoria amostral
 export const auditoria = {
   proxima: () => api.post<ItemAuditoria>("/auditoria/proxima").then((r) => r.data),
   liberar: (codigo: string) => api.post(`/auditoria/${codigo}/liberar`),
   decidir: (codigo: string, dados: DecisaoIn) =>
     api.post<AuditoriaDecisao>(`/auditoria/${codigo}/decisao`, dados).then((r) => r.data),
-};
-
-// ------------------------------------------------------------------ rotulagem
-export const rotulagem = {
-  proxima: (rodada: RodadaTela) =>
-    api
-      .post<FotoRotulagemOut>("/rotulagem/proxima", null, { params: { rodada } })
-      .then((r) => r.data),
-  gravar: (fotoId: number, dados: RotuloIn) =>
-    api.post<RotuloOut>(`/rotulagem/${fotoId}`, dados).then((r) => r.data),
-  consolidacao: (rodadas: RodadaRotulagem[]) =>
-    api
-      .get<ConsolidacaoOut>("/rotulagem/consolidacao", {
-        params: { rodada: rodadas },
-        paramsSerializer: { indexes: null }, // rodada=a&rodada=b
-      })
-      .then((r) => r.data),
 };
 
 // ------------------------------------------------------------------ usuarios

@@ -18,10 +18,10 @@ import { fila, FILAS, type FilaSugerida, type ResumoFilaHumana } from "../api/se
 import { FilaUmaAUma } from "../components/FilaUmaAUma";
 import { useRevogarFotos } from "../components/fotos";
 import { GradeLote } from "../components/GradeLote";
-import { PoliticaVigenteContext } from "../components/politicaVigente";
 
-const LEGADO = "legado";
-type Aba = FilaSugerida | typeof LEGADO;
+/** Leituras sem fila sugerida (anteriores a sugestao): aba "Outras". */
+const OUTRAS = "outras";
+type Aba = FilaSugerida | typeof OUTRAS;
 
 /** A primeira fila (na ordem das abas) com item livre para este analista. */
 function primeiraComItens(r: ResumoFilaHumana | undefined): FilaSugerida | undefined {
@@ -35,7 +35,8 @@ function primeiraComItens(r: ResumoFilaHumana | undefined): FilaSugerida | undef
  * - Sugere reprovar: grade com selecao e decisao em lote (ou uma a uma);
  * - Atencao: uma a uma, com calma;
  * - Confirmar leitura: uma a uma com a leitura declarada em destaque (ou aprovar em lote);
- * - Sem foto: lista com selecao e decisao em lote.
+ * - Sem foto: lista com selecao e decisao em lote;
+ * - Outras: leituras sem fila sugerida, uma a uma.
  */
 export function Fila() {
   useRevogarFotos();
@@ -68,159 +69,147 @@ export function Fila() {
   if (inicial.current === null) inicial.current = primeiraComItens(resumo.data) ?? "sugere_reprovar";
   const aba: Aba = escolhida ?? inicial.current;
   const contagem = (f: FilaSugerida | null) => resumo.data?.filas.find((x) => x.fila === f);
-  const legado = contagem(null);
-  const vigente = resumo.data?.politica_vigente ?? null;
+  const outras = contagem(null);
   const descricao = FILAS.find((f) => f.valor === aba)?.descricao;
 
   return (
-    <PoliticaVigenteContext.Provider value={vigente?.versao ?? null}>
-      <Stack gap="sm">
-        <Group justify="space-between">
-          <Title order={3}>Fila de revisão</Title>
-          {resumo.data && (
-            <Stack gap={0} align="flex-end">
-              <Text size="sm" c="dimmed" data-testid="resumo-total">
-                {resumo.data.livres} livres de {resumo.data.total} pendentes
-              </Text>
-              <Text size="xs" c="dimmed" ff="monospace" data-testid="politica-vigente">
-                {vigente
-                  ? `sugestão: ${vigente.versao}${vigente.rodada ? ` · ${vigente.rodada}` : ""}`
-                  : "política vigente da sugestão desconhecida: nada é marcado como legado"}
-              </Text>
-            </Stack>
-          )}
-        </Group>
-        {resumo.isError && (
-          <Alert color="yellow" role="alert">
-            Não foi possível carregar as contagens das filas (
-            {mensagemDeErro(resumo.error, "erro no resumo")}). As filas continuam funcionando.
-          </Alert>
+    <Stack gap="sm">
+      <Group justify="space-between" align="flex-end">
+        <Title order={2} className="k-titulo">
+          Fila de revisão
+        </Title>
+        {resumo.data && (
+          <Text size="sm" c="dimmed" data-testid="resumo-total">
+            {resumo.data.livres.toLocaleString("pt-BR")} livres de{" "}
+            {resumo.data.total.toLocaleString("pt-BR")} pendentes
+          </Text>
         )}
+      </Group>
+      {resumo.isError && (
+        <Alert color="yellow" role="alert">
+          Não foi possível carregar as contagens das filas (
+          {mensagemDeErro(resumo.error, "erro no resumo")}).
+        </Alert>
+      )}
 
-        <Tabs value={aba} onChange={(v) => v && setEscolhida(v as Aba)} keepMounted={false}>
-          <Tabs.List>
-            {FILAS.map((f) => {
-              const c = contagem(f.valor);
-              return (
-                <Tabs.Tab
-                  key={f.valor}
-                  value={f.valor}
-                  data-testid={`aba-${f.valor}`}
-                  rightSection={
-                    c && (
-                      <Badge
-                        size="sm"
-                        variant={aba === f.valor ? "filled" : "light"}
-                        color={f.cor}
-                        title={`${c.livres} livres de ${c.total} pendentes`}
-                        aria-label={`${c.livres} livres`}
-                        data-testid={`contagem-${f.valor}`}
-                      >
-                        {c.livres}
-                      </Badge>
-                    )
-                  }
-                >
-                  {f.rotulo}
-                </Tabs.Tab>
-              );
-            })}
-            {legado && legado.total > 0 && (
+      <Tabs value={aba} onChange={(v) => v && setEscolhida(v as Aba)} keepMounted={false}>
+        <Tabs.List>
+          {FILAS.map((f) => {
+            const c = contagem(f.valor);
+            return (
               <Tabs.Tab
-                value={LEGADO}
-                data-testid="aba-legado"
+                key={f.valor}
+                value={f.valor}
+                data-testid={`aba-${f.valor}`}
                 rightSection={
-                  <Badge size="sm" variant="light" color="gray" aria-label={`${legado.livres} livres`}>
-                    {legado.livres}
-                  </Badge>
+                  c && (
+                    <Badge
+                      size="sm"
+                      variant={aba === f.valor ? "filled" : "light"}
+                      color={f.cor}
+                      title={`${c.livres} livres de ${c.total} pendentes`}
+                      aria-label={`${c.livres} livres`}
+                      data-testid={`contagem-${f.valor}`}
+                    >
+                      {c.livres}
+                    </Badge>
+                  )
                 }
               >
-                Sem sugestão (legado)
+                {f.rotulo}
               </Tabs.Tab>
-            )}
-          </Tabs.List>
-
-          {descricao && (
-            <Text size="sm" c="dimmed" mt="sm" data-testid="descricao-fila">
-              {descricao}
-            </Text>
+            );
+          })}
+          {outras && outras.total > 0 && (
+            <Tabs.Tab
+              value={OUTRAS}
+              data-testid="aba-outras"
+              rightSection={
+                <Badge size="sm" variant="light" color="gray" aria-label={`${outras.livres} livres`}>
+                  {outras.livres}
+                </Badge>
+              }
+            >
+              Outras
+            </Tabs.Tab>
           )}
+        </Tabs.List>
 
-          <Tabs.Panel value="sugere_reprovar" pt="sm">
-            <Stack gap="sm">
-              <SegmentedControl
-                value={modoReprovar}
-                onChange={setModoReprovar}
-                data={[
-                  { value: "lote", label: "Em lote (miniaturas)" },
-                  { value: "uma", label: "Uma a uma" },
-                ]}
-                w="fit-content"
-              />
-              {modoReprovar === "lote" ? (
-                <GradeLote
-                  fila="sugere_reprovar"
-                  modo="miniaturas"
-                  acoes={{ reprovar: true, aprovar: true }}
-                  motivos={contagem("sugere_reprovar")?.motivos}
-                  cenas={contagem("sugere_reprovar")?.cenas}
-                  onDecidiu={atualizarResumo}
-                />
-              ) : (
-                <FilaUmaAUma fila="sugere_reprovar" onDecidiu={atualizarResumo} />
-              )}
-            </Stack>
-          </Tabs.Panel>
+        {descricao && (
+          <Text size="sm" c="dimmed" mt="sm" data-testid="descricao-fila">
+            {descricao}
+          </Text>
+        )}
 
-          <Tabs.Panel value="atencao" pt="sm">
-            <FilaUmaAUma fila="atencao" onDecidiu={atualizarResumo} />
-          </Tabs.Panel>
-
-          <Tabs.Panel value="confirmar_leitura" pt="sm">
-            <Stack gap="sm">
-              <SegmentedControl
-                value={modoConfirmar}
-                onChange={setModoConfirmar}
-                data={[
-                  { value: "uma", label: "Uma a uma" },
-                  { value: "lote", label: "Aprovar em lote" },
-                ]}
-                w="fit-content"
-              />
-              {modoConfirmar === "uma" ? (
-                <FilaUmaAUma fila="confirmar_leitura" destacarLeitura onDecidiu={atualizarResumo} />
-              ) : (
-                <GradeLote
-                  fila="confirmar_leitura"
-                  modo="miniaturas"
-                  acoes={{ reprovar: false, aprovar: true }}
-                  onDecidiu={atualizarResumo}
-                />
-              )}
-            </Stack>
-          </Tabs.Panel>
-
-          <Tabs.Panel value="sem_foto" pt="sm">
-            <GradeLote
-              fila="sem_foto"
-              modo="lista"
-              acoes={{ reprovar: true, aprovar: true }}
-              motivoPadrao="outro"
-              observacaoPadrao="registro sem foto"
-              onDecidiu={atualizarResumo}
+        <Tabs.Panel value="sugere_reprovar" pt="sm">
+          <Stack gap="sm">
+            <SegmentedControl
+              value={modoReprovar}
+              onChange={setModoReprovar}
+              data={[
+                { value: "lote", label: "Em lote (miniaturas)" },
+                { value: "uma", label: "Uma a uma" },
+              ]}
+              w="fit-content"
             />
-          </Tabs.Panel>
+            {modoReprovar === "lote" ? (
+              <GradeLote
+                fila="sugere_reprovar"
+                modo="miniaturas"
+                acoes={{ reprovar: true, aprovar: true }}
+                motivos={contagem("sugere_reprovar")?.motivos}
+                cenas={contagem("sugere_reprovar")?.cenas}
+                onDecidiu={atualizarResumo}
+              />
+            ) : (
+              <FilaUmaAUma fila="sugere_reprovar" onDecidiu={atualizarResumo} />
+            )}
+          </Stack>
+        </Tabs.Panel>
 
-          <Tabs.Panel value={LEGADO} pt="sm">
-            <Stack gap="sm">
-              <Text size="sm" c="dimmed">
-                Leituras que entraram na fila antes da solução v2, sem fila sugerida. Revise uma a uma.
-              </Text>
-              <FilaUmaAUma fila={null} onDecidiu={atualizarResumo} />
-            </Stack>
-          </Tabs.Panel>
-        </Tabs>
-      </Stack>
-    </PoliticaVigenteContext.Provider>
+        <Tabs.Panel value="atencao" pt="sm">
+          <FilaUmaAUma fila="atencao" onDecidiu={atualizarResumo} />
+        </Tabs.Panel>
+
+        <Tabs.Panel value="confirmar_leitura" pt="sm">
+          <Stack gap="sm">
+            <SegmentedControl
+              value={modoConfirmar}
+              onChange={setModoConfirmar}
+              data={[
+                { value: "uma", label: "Uma a uma" },
+                { value: "lote", label: "Aprovar em lote" },
+              ]}
+              w="fit-content"
+            />
+            {modoConfirmar === "uma" ? (
+              <FilaUmaAUma fila="confirmar_leitura" destacarLeitura onDecidiu={atualizarResumo} />
+            ) : (
+              <GradeLote
+                fila="confirmar_leitura"
+                modo="miniaturas"
+                acoes={{ reprovar: false, aprovar: true }}
+                onDecidiu={atualizarResumo}
+              />
+            )}
+          </Stack>
+        </Tabs.Panel>
+
+        <Tabs.Panel value="sem_foto" pt="sm">
+          <GradeLote
+            fila="sem_foto"
+            modo="lista"
+            acoes={{ reprovar: true, aprovar: true }}
+            motivoPadrao="outro"
+            observacaoPadrao="registro sem foto"
+            onDecidiu={atualizarResumo}
+          />
+        </Tabs.Panel>
+
+        <Tabs.Panel value={OUTRAS} pt="sm">
+          <FilaUmaAUma fila={null} onDecidiu={atualizarResumo} />
+        </Tabs.Panel>
+      </Tabs>
+    </Stack>
   );
 }

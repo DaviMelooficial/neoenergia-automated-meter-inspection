@@ -39,11 +39,11 @@ export function TrocarSenha() {
 
   return (
     <Center mih="80vh">
-      <Card withBorder shadow="sm" w={420} p="xl">
+      <Card className="k-card" withBorder shadow="sm" w={420} p="xl">
         <form onSubmit={enviar}>
           <Stack>
             <div>
-              <Title order={3}>Trocar senha</Title>
+              <Title order={3} className="k-titulo">Trocar senha</Title>
               {obrigatoria && (
                 <Text c="orange" size="sm">
                   Sua senha inicial precisa ser trocada antes de continuar.

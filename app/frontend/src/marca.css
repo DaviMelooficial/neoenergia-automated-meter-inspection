@@ -1,0 +1,90 @@
+/*
+ * Marca Korvian: fundo, cards com borda superior laranja (como os cards do pitch),
+ * rotulo "kicker" em caixa alta e a navegacao do cabecalho. Cores em `tema.ts`.
+ */
+:root {
+  --k-laranja: #ed5e29;
+  --k-laranja-escuro: #b64b22;
+  --k-divisor: #5d5b5a;
+}
+
+[data-mantine-color-scheme="dark"] {
+  --k-texto-2: #b8b1ab;
+  --k-acento: #ed5e29;
+}
+
+[data-mantine-color-scheme="light"] {
+  --k-texto-2: #57524d;
+  --k-acento: #b64b22;
+}
+
+body {
+  font-feature-settings: "cv11", "ss01";
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Card de destaque: 3px de laranja no topo. */
+.k-card {
+  border-top: 3px solid var(--k-laranja) !important;
+}
+
+/* Rotulo curto acima de um numero ou titulo ("HORAS ECONOMIZADAS"). */
+.k-kicker {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--k-acento);
+}
+
+.k-titulo {
+  font-family: "Inter Tight Variable", "Inter Variable", system-ui, sans-serif;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.05;
+}
+
+.k-nav {
+  padding: 6px 12px;
+  border-radius: 6px;
+  text-decoration: none;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--k-texto-2);
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  transition: color 120ms;
+}
+
+.k-nav:hover {
+  color: var(--mantine-color-text);
+}
+
+.k-nav[aria-current="page"] {
+  color: var(--mantine-color-text);
+  font-weight: 700;
+  border-bottom-color: var(--k-laranja);
+}
+
+.k-nav:focus-visible {
+  outline: 2px solid var(--k-laranja);
+  outline-offset: 2px;
+}
+
+/* Numero grande do painel: sans da marca, algarismos proporcionais. */
+.k-heroi {
+  font-family: "Inter Tight Variable", "Inter Variable", system-ui, sans-serif;
+  font-weight: 800;
+  font-size: 56px;
+  letter-spacing: -0.03em;
+  line-height: 1;
+  font-variant-numeric: proportional-nums;
+}
+
+.k-valor {
+  font-family: "Inter Tight Variable", "Inter Variable", system-ui, sans-serif;
+  font-weight: 800;
+  font-size: 32px;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}

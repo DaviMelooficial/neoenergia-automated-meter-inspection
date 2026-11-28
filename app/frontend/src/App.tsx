@@ -6,8 +6,8 @@ import { Fila } from "./pages/Fila";
 import { Layout } from "./pages/Layout";
 import { Login } from "./pages/Login";
 import { Metricas } from "./pages/Metricas";
+import { Operacao } from "./pages/Operacao";
 import { Quarentena } from "./pages/Quarentena";
-import { Rotulagem } from "./pages/Rotulagem";
 import { TrocarSenha } from "./pages/TrocarSenha";
 import { Usuarios } from "./pages/Usuarios";
 
@@ -22,12 +22,15 @@ export function App() {
           <Route path="/fila" element={<Fila />} />
           <Route path="/auditoria" element={<Auditoria />} />
           <Route element={<RotaProtegida minimo="supervisor" />}>
+            <Route path="/operacao" element={<Operacao />} />
             <Route path="/quarentena" element={<Quarentena />} />
-            <Route path="/metricas" element={<Metricas />} />
-            <Route path="/rotulagem" element={<Rotulagem />} />
+            {/* endereco antigo do dashboard: o painel de operacao o substitui */}
+            <Route path="/metricas" element={<Navigate to="/operacao" replace />} />
           </Route>
           <Route element={<RotaProtegida minimo="admin" />}>
             <Route path="/usuarios" element={<Usuarios />} />
+            {/* metricas tecnicas do modelo (concordancia, drift, auditoria): so admin */}
+            <Route path="/tecnico" element={<Metricas />} />
           </Route>
         </Route>
       </Route>

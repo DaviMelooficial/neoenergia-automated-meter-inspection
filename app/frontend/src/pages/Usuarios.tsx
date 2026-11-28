@@ -1,4 +1,4 @@
-import { Badge, Button, Group, Modal, PasswordInput, Select, Stack, Switch, Table, TextInput, Title } from "@mantine/core";
+import { Badge, Button, Card, Group, Modal, PasswordInput, Select, Stack, Switch, Table, TextInput, Title } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
@@ -7,7 +7,11 @@ import { mensagemDeErro } from "../api/client";
 import { usuarios, type Papel, type UsuarioPatch } from "../api/servicos";
 import { useAuth } from "../auth/AuthContext";
 
-const PAPEIS: Papel[] = ["auditor", "supervisor", "admin"];
+const PAPEIS: { value: Papel; label: string }[] = [
+  { value: "auditor", label: "Analista" },
+  { value: "supervisor", label: "Supervisor" },
+  { value: "admin", label: "Administrador" },
+];
 
 /** Admin: criar, desativar e trocar papel. Sem exclusao fisica. */
 export function Usuarios() {
@@ -49,48 +53,52 @@ export function Usuarios() {
   return (
     <Stack>
       <Group justify="space-between">
-        <Title order={3}>Usuários</Title>
+        <Title order={2} className="k-titulo">
+          Usuários
+        </Title>
         <Button onClick={() => setAberto(true)}>Novo usuário</Button>
       </Group>
-      <Table striped withTableBorder>
-        <Table.Thead>
-          <Table.Tr>
-            <Table.Th>Nome</Table.Th>
-            <Table.Th>E-mail</Table.Th>
-            <Table.Th>Papel</Table.Th>
-            <Table.Th>Senha</Table.Th>
-            <Table.Th>Ativo</Table.Th>
-          </Table.Tr>
-        </Table.Thead>
-        <Table.Tbody>
-          {lista.data?.map((u) => (
-            <Table.Tr key={u.id}>
-              <Table.Td>{u.nome}</Table.Td>
-              <Table.Td>{u.email}</Table.Td>
-              <Table.Td>
-                <Select
-                  data={PAPEIS}
-                  value={u.papel}
-                  disabled={u.id === eu?.id}
-                  onChange={(v) => v && atualizar.mutate({ id: u.id, dados: { papel: v as Papel } })}
-                  w={140}
-                  size="xs"
-                />
-              </Table.Td>
-              <Table.Td>
-                {u.precisa_trocar_senha ? <Badge color="orange">troca pendente</Badge> : <Badge color="gray" variant="light">ok</Badge>}
-              </Table.Td>
-              <Table.Td>
-                <Switch
-                  checked={u.ativo}
-                  disabled={u.id === eu?.id}
-                  onChange={(e) => atualizar.mutate({ id: u.id, dados: { ativo: e.currentTarget.checked } })}
-                />
-              </Table.Td>
+      <Card withBorder className="k-card" p={0}>
+        <Table striped highlightOnHover verticalSpacing="sm" horizontalSpacing="md">
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th>Nome</Table.Th>
+              <Table.Th>E-mail</Table.Th>
+              <Table.Th>Papel</Table.Th>
+              <Table.Th>Senha</Table.Th>
+              <Table.Th>Ativo</Table.Th>
             </Table.Tr>
-          ))}
-        </Table.Tbody>
-      </Table>
+          </Table.Thead>
+          <Table.Tbody>
+            {lista.data?.map((u) => (
+              <Table.Tr key={u.id}>
+                <Table.Td>{u.nome}</Table.Td>
+                <Table.Td>{u.email}</Table.Td>
+                <Table.Td>
+                  <Select
+                    data={PAPEIS}
+                    value={u.papel}
+                    disabled={u.id === eu?.id}
+                    onChange={(v) => v && atualizar.mutate({ id: u.id, dados: { papel: v as Papel } })}
+                    w={140}
+                    size="xs"
+                  />
+                </Table.Td>
+                <Table.Td>
+                  {u.precisa_trocar_senha ? <Badge color="yellow" variant="light">troca pendente</Badge> : <Badge color="gray" variant="light">ok</Badge>}
+                </Table.Td>
+                <Table.Td>
+                  <Switch
+                    checked={u.ativo}
+                    disabled={u.id === eu?.id}
+                    onChange={(e) => atualizar.mutate({ id: u.id, dados: { ativo: e.currentTarget.checked } })}
+                  />
+                </Table.Td>
+              </Table.Tr>
+            ))}
+          </Table.Tbody>
+        </Table>
+      </Card>
 
       <Modal opened={aberto} onClose={() => setAberto(false)} title="Novo usuário">
         <form onSubmit={enviar}>

@@ -780,7 +780,14 @@ export function Metricas() {
 
   return (
     <Stack>
-      <Title order={3}>Métricas de operação</Title>
+      <div>
+        <Title order={2} className="k-titulo">
+          Técnico
+        </Title>
+        <Text size="sm" c="dimmed">
+          Medidas do modelo e da auditoria amostral, para a equipe técnica.
+        </Text>
+      </div>
       {(q.isError || d.isError || e.isError || a.isError || (sg.isError && !semVigente)) && (
         <Alert color="red" role="alert">
           Não foi possível carregar parte das métricas.

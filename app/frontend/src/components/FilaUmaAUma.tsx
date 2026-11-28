@@ -72,6 +72,12 @@ export function FilaUmaAUma({ fila: filaSugerida, destacarLeitura = false, onDec
     [filaSugerida],
   );
 
+  // Tempo de decisao (painel de operacao): do item aparecer na tela ate o clique.
+  const inicioItem = useRef(Date.now());
+  useEffect(() => {
+    inicioItem.current = Date.now();
+  }, [atual?.id]);
+
   const urlFoto = atual?.foto_principal?.url ?? null;
   const { data: srcFoto, isLoading: carregandoFoto } = useFoto(urlFoto);
 
@@ -155,6 +161,7 @@ export function FilaUmaAUma({ fila: filaSugerida, destacarLeitura = false, onDec
           decisao,
           motivo_analista: decisao === "reprovada" ? motivo : null,
           observacao: observacao.trim() || null,
+          tempo_decisao_ms: Math.max(0, Date.now() - inicioItem.current),
         });
         setDecididas((n) => n + 1);
         onDecidiu?.();
@@ -206,8 +213,7 @@ export function FilaUmaAUma({ fila: filaSugerida, destacarLeitura = false, onDec
   if (filaVazia) {
     return (
       <Alert color="green" title="Fila vazia" role="status">
-        Não há itens {filaSugerida ? `em "${rotuloFila(filaSugerida)}"` : "sem sugestão"} aguardando
-        revisão.{" "}
+        Não há itens em "{rotuloFila(filaSugerida)}" aguardando revisão.{" "}
         {decididas > 0 && `Você decidiu ${decididas} nesta sessão.`}
         <Group mt="sm">
           <Button variant="light" onClick={() => void carregarProxima()}>
@@ -223,7 +229,7 @@ export function FilaUmaAUma({ fila: filaSugerida, destacarLeitura = false, onDec
       <Group justify="space-between">
         <Group gap="xs">
           {atual && (
-            <Badge variant="light" ff="monospace" data-testid="leitura-atual">
+            <Badge variant="light" color="gray" tt="none" ff="monospace" data-testid="leitura-atual">
               leitura #{atual.id}
             </Badge>
           )}
@@ -249,15 +255,13 @@ export function FilaUmaAUma({ fila: filaSugerida, destacarLeitura = false, onDec
         <Grid.Col span={{ base: 12, md: 5 }}>
           <Stack gap="md">
             {destacarLeitura && atual && (
-              <Card withBorder bg="var(--mantine-color-green-light)" data-testid="leitura-destaque">
-                <Text size="sm" c="dimmed">
-                  Leitura declarada: confira com o display
-                </Text>
-                <Title order={1} ff="monospace" lh={1.1}>
+              <Card withBorder className="k-card" data-testid="leitura-destaque">
+                <Text className="k-kicker">Leitura declarada</Text>
+                <Title order={1} ff="monospace" lh={1.1} mt={4}>
                   {atual.posicao_lida ?? "—"}
                 </Title>
-                <Text size="xs" c="dimmed">
-                  bate com a foto? <b>A</b> aprova; se não, escolha o motivo e <b>R</b>.
+                <Text size="xs" c="dimmed" mt={4}>
+                  Bate com o display? <b>A</b> aprova; se não, escolha o motivo e <b>R</b>.
                 </Text>
               </Card>
             )}

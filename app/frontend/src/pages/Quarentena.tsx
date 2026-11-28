@@ -17,7 +17,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { mensagemDeErro } from "../api/client";
-import { quarentena, type QuarentenaOut } from "../api/servicos";
+import { quarentena, rotuloInconsistencia, type QuarentenaOut } from "../api/servicos";
 
 const TIPOS = [
   "nota_exige_sem_foto",
@@ -68,7 +68,9 @@ export function Quarentena() {
   return (
     <Stack>
       <Group justify="space-between" align="end">
-        <Title order={3}>Quarentena</Title>
+        <Title order={2} className="k-titulo">
+          Quarentena
+        </Title>
         <Group gap="xs">
           {resumo.data &&
             Object.entries(resumo.data).map(([t, n]) => (
@@ -95,7 +97,7 @@ export function Quarentena() {
         <Select
           placeholder="todos os tipos"
           clearable
-          data={TIPOS}
+          data={TIPOS.map((t) => ({ value: t, label: rotuloInconsistencia(t) }))}
           value={tipo}
           onChange={(v) => {
             setTipo(v);
@@ -125,7 +127,9 @@ export function Quarentena() {
             <Table.Tr key={q.id}>
               <Table.Td>{q.id}</Table.Td>
               <Table.Td>
-                <Badge variant="light">{q.tipo}</Badge>
+                <Badge variant="light" color="gray" tt="none">
+                  {rotuloInconsistencia(q.tipo)}
+                </Badge>
               </Table.Td>
               <Table.Td>
                 <Badge color={q.severidade === "bloqueante" ? "red" : "yellow"}>{q.severidade}</Badge>
@@ -157,7 +161,7 @@ export function Quarentena() {
       <Modal opened={resolvendo !== null} onClose={() => setResolvendo(null)} title="Resolver registro">
         <Stack>
           <Text size="sm">
-            <b>{resolvendo?.tipo}</b> · leitura {resolvendo?.leitura_id ?? "—"}
+            <b>{resolvendo ? rotuloInconsistencia(resolvendo.tipo) : ""}</b> · leitura {resolvendo?.leitura_id ?? "—"}
           </Text>
           <Textarea
             label="Observação"

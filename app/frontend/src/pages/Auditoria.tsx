@@ -197,7 +197,9 @@ export function Auditoria() {
     <Stack gap="sm">
       <Group justify="space-between">
         <Group gap="xs">
-          <Title order={3}>Auditoria amostral</Title>
+          <Title order={2} className="k-titulo">
+            Auditoria amostral
+          </Title>
           {/* nenhum numero de auditoria na tela: o id diria a ordem do sorteio */}
           {atual && (
             <Badge variant="light" data-testid="auditoria-atual">
@@ -211,8 +213,7 @@ export function Auditoria() {
         </Text>
       </Group>
       <Text size="sm" c="dimmed">
-        Item já decidido por outro auditor e sorteado para conferência. A decisão anterior não é mostrada:
-        julgue a foto como se fosse a primeira vez.
+        A decisão anterior não é mostrada: julgue a foto como se fosse a primeira vez.
       </Text>
       {erro && (
         <Alert color="red" withCloseButton onClose={() => setErro(null)} role="alert">

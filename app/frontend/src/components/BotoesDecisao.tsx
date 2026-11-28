@@ -1,4 +1,4 @@
-import { Badge, Button, Group, Kbd, Radio, Stack, Text, Textarea } from "@mantine/core";
+import { Badge, Button, Group, Kbd, Radio, Stack, Textarea } from "@mantine/core";
 
 import { MOTIVOS, type MotivoAnalista, type MotivoSugerido } from "../api/servicos";
 
@@ -23,7 +23,7 @@ export function BotoesDecisao(p: Props) {
     <Stack gap="sm">
       <Radio.Group
         label="Motivo da reprovação"
-        description="obrigatório para reprovar · teclas 1 a 6"
+        description="teclas 1 a 6"
         value={p.motivo ?? ""}
         onChange={(v) => p.onMotivo((v || null) as MotivoAnalista | null)}
       >
@@ -82,10 +82,6 @@ export function BotoesDecisao(p: Props) {
       <Button variant="default" onClick={p.onPular} disabled={p.ocupado} data-testid="btn-pular">
         Pular <Kbd ml={8}>Espaço</Kbd>
       </Button>
-      <Text size="xs" c="dimmed">
-        Aprovar confirma que a foto é legível e coerente com o declarado. Reprovar devolve a
-        leitura para revisita em campo. O motivo sugerido é só uma pista do modelo.
-      </Text>
     </Stack>
   );
 }

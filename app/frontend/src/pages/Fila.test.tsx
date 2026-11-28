@@ -1,6 +1,6 @@
 /**
  * Tela da fila v2: uma aba por fila sugerida com a contagem do resumo, aba inicial na
- * primeira fila com item livre, aba de legado so quando existe, e o modo de cada fila
+ * primeira fila com item livre, aba "Outras" so quando existe, e o modo de cada fila
  * (grade em lote, uma a uma, lista sem foto). API mockada, dados ficticios.
  */
 import { MantineProvider } from "@mantine/core";
@@ -99,8 +99,9 @@ describe("Fila (abas v2)", () => {
     expect(screen.getByTestId("contagem-sem_foto")).toHaveTextContent("3");
     expect(screen.getByTestId("aba-sugere_reprovar")).toHaveTextContent("Sugere reprovar");
     expect(screen.getByTestId("resumo-total")).toHaveTextContent("105 livres de 109 pendentes");
-    expect(screen.getByTestId("politica-vigente")).toHaveTextContent("sugestão: politica@v3 · r1");
-    expect(screen.queryByTestId("aba-legado")).not.toBeInTheDocument();
+    // versao da politica e rodada nao aparecem para o analista
+    expect(screen.queryByText(/politica@v3/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId("aba-outras")).not.toBeInTheDocument();
     // sugere reprovar abre na grade em lote, pedindo so essa fila
     await screen.findByTestId("sel-todas");
     expect(f.listar).toHaveBeenCalledWith(expect.objectContaining({ fila: "sugere_reprovar" }));
@@ -139,10 +140,12 @@ describe("Fila (abas v2)", () => {
     expect(f.listar).toHaveBeenCalledWith(expect.objectContaining({ fila: "sem_foto" }));
   });
 
-  it("aba de legado so aparece com leitura sem sugestao e pede so as sem sugestao", async () => {
+  it("aba Outras so aparece com leitura sem sugestao e pede so as sem sugestao", async () => {
     f.resumo.mockResolvedValue(resumo([0, 0, 0, 0], 4));
     renderizar();
-    const aba = await screen.findByTestId("aba-legado");
+    const aba = await screen.findByTestId("aba-outras");
+    expect(aba).toHaveTextContent("Outras");
+    expect(screen.queryByText(/legado/i)).not.toBeInTheDocument();
     fireEvent.click(aba);
     await screen.findByText("leitura #7");
     expect(f.proxima).toHaveBeenLastCalledWith([], { sem_sugestao: true });
@@ -170,27 +173,19 @@ describe("Fila (abas v2)", () => {
     expect(f.liberar).not.toHaveBeenCalled();
   });
 
-  it("sem politica vigente: aviso discreto e nenhuma sugestao marcada como legado", async () => {
-    f.resumo.mockResolvedValue({ ...resumo([0, 1, 0, 0]), politica_vigente: null });
-    f.proxima.mockImplementation(async () => ({ ...leitura(7), politica_sugestao: "politica@v1" }));
-    renderizar();
-    expect(await screen.findByTestId("politica-vigente")).toHaveTextContent(
-      "política vigente da sugestão desconhecida",
-    );
-    await screen.findByText("leitura #7");
-    expect(screen.queryByTestId("sugestao-legada")).not.toBeInTheDocument();
-  });
-
-  it("com vigente v3, sugestao da v1 aparece como legado; motivos do resumo vao para a grade", async () => {
+  it("sugestao de politica antiga nao ganha selo de legado nem texto de politica", async () => {
     const r = resumo([3, 1, 0, 0]);
     r.filas[0].motivos = [{ motivo: "reflexo", total: 3, livres: 3 }];
     f.resumo.mockResolvedValue(r);
     f.listar.mockResolvedValue({ itens: [], total: 0, pagina: 1, por_pagina: 48 });
     renderizar();
+    // motivos do resumo vao para a grade
     expect(await screen.findByText("Reflexo (3)")).toBeInTheDocument();
     f.proxima.mockImplementation(async () => ({ ...leitura(9), politica_sugestao: "politica@v1" }));
     fireEvent.click(screen.getByTestId("aba-atencao"));
     await screen.findByText("leitura #9");
-    expect(screen.getByTestId("sugestao-legada")).toBeInTheDocument();
+    expect(screen.queryByText(/legado/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/politica@v1/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/quem decide/i)).not.toBeInTheDocument();
   });
 });

@@ -167,7 +167,6 @@ describe("GradeLote", () => {
     expect(within(filtro).getByText("Reflexo")).toBeInTheDocument();
     expect(within(filtro).getByText("Display apagado")).toBeInTheDocument();
     expect(screen.getByTestId("total-filtro")).toHaveTextContent("6 na fila");
-    expect(screen.getByTestId("total-filtro")).toHaveTextContent("sem contagem por motivo");
 
     fireEvent.click(within(filtro).getByText("Foco"));
     await waitFor(() =>
@@ -199,7 +198,7 @@ describe("GradeLote", () => {
     expect(within(filtro).getByText("Foco (120)")).toBeInTheDocument();
     expect(within(filtro).getByText("Display apagado (7)")).toBeInTheDocument();
     expect(within(filtro).queryByText(/Reflexo/)).not.toBeInTheDocument();
-    expect(screen.getByTestId("total-filtro")).toHaveTextContent("contagens: itens livres da fila inteira");
+    expect(screen.getByTestId("total-filtro")).not.toHaveTextContent(/contagens|resumo/);
     fireEvent.click(within(filtro).getByText("Display apagado (7)"));
     await waitFor(() =>
       expect(f.listar).toHaveBeenLastCalledWith(expect.objectContaining({ motivo: "display_apagado" })),
@@ -276,6 +275,7 @@ describe("GradeLote", () => {
           observacao: "sem display, caixa fechada",
           fila: "sugere_reprovar",
           chave_idempotencia: expect.any(String),
+          tempo_lote_ms: expect.any(Number),
         }),
       );
     });
@@ -318,7 +318,7 @@ describe("GradeLote", () => {
     fireEvent.click(screen.getByTestId("btn-aprovar-lote"));
     fireEvent.click(await screen.findByTestId("confirmar-lote"));
     expect(await screen.findByTestId("resultado-lote")).toHaveTextContent(
-      "leitura #2: este reenvio pede decisão ou motivo diferente do lote original com a mesma chave",
+      "leitura #2: já decidida por você com outra decisão; nada mudou neste item",
     );
   });
 
@@ -378,13 +378,14 @@ describe("GradeLote", () => {
       observacao: null,
       fila: "sugere_reprovar",
       chave_idempotencia: expect.any(String),
+      tempo_lote_ms: expect.any(Number),
     });
     // ja decidida por voce conta como sucesso, nao como recusa
     expect(resultado).toHaveTextContent("Lote registrado: 2 aceitas, 1 já decidida por você, 2 recusadas");
     expect(resultado).toHaveTextContent(
       "leitura #3: decidida ou reservada por outro analista, ou já fora da fila",
     );
-    expect(resultado).toHaveTextContent("leitura #5: a sugestão do modelo mudou de fila");
+    expect(resultado).toHaveTextContent("leitura #5: mudou de fila depois da listagem");
     expect(resultado).not.toHaveTextContent("leitura #2:");
     expect(screen.queryByTestId("item-1")).not.toBeInTheDocument();
     expect(screen.queryByTestId("item-2")).not.toBeInTheDocument();
@@ -607,6 +608,7 @@ describe("GradeLote", () => {
         observacao: null,
         fila: "sem_foto",
         chave_idempotencia: expect.any(String),
+        tempo_lote_ms: expect.any(Number),
       }),
     );
     await screen.findByTestId("resultado-lote");
@@ -626,7 +628,42 @@ describe("GradeLote", () => {
       observacao: "registro sem foto",
       fila: "sem_foto",
       chave_idempotencia: expect.any(String),
+      tempo_lote_ms: expect.any(Number),
     });
+  });
+
+  it("mede o tempo do lote da grade na tela ate a confirmacao; lista nova recomeca", async () => {
+    let agora = 5_000_000;
+    const relogio = vi.spyOn(Date, "now").mockImplementation(() => agora);
+    try {
+      f.decidirLote.mockImplementation(async (d) => ({
+        decisao: d.decisao,
+        aceitas: d.ids.length,
+        recusadas: 0,
+        itens: d.ids.map((id, i) => ({ id, ok: true, revisao_id: 100 + i, erro: null })),
+      }));
+      renderizar();
+      await screen.findByTestId("grade-lote");
+      agora += 9_000; // olhando as miniaturas
+      fireEvent.click(sel(1));
+      fireEvent.click(sel(2));
+      fireEvent.click(screen.getByTestId("btn-aprovar-lote"));
+      fireEvent.click(await screen.findByTestId("confirmar-lote"));
+      await waitFor(() => expect(f.decidirLote).toHaveBeenCalledTimes(1));
+      expect(f.decidirLote.mock.calls[0][0].tempo_lote_ms).toBe(9_000);
+
+      // depois do lote a grade e consultada de novo: o proximo lote conta do zero
+      servidor = ITENS.filter((l) => ![1, 2].includes(l.id));
+      await waitFor(() => expect(screen.queryByTestId("item-1")).not.toBeInTheDocument());
+      agora += 3_000;
+      fireEvent.click(sel(3));
+      fireEvent.click(screen.getByTestId("btn-aprovar-lote"));
+      fireEvent.click(await screen.findByTestId("confirmar-lote"));
+      await waitFor(() => expect(f.decidirLote).toHaveBeenCalledTimes(2));
+      expect(f.decidirLote.mock.calls[1][0].tempo_lote_ms).toBe(3_000);
+    } finally {
+      relogio.mockRestore();
+    }
   });
 
   it("estados de vazio e de erro ao listar", async () => {

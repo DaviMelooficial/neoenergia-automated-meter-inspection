@@ -240,14 +240,30 @@ class DecisaoIn(_MotivoIn):
     observacao: str | None = Field(default=None, max_length=2000)
 
 
-# Acima disso o tempo nao mede decisao (aba esquecida aberta, almoco): grava nulo em vez de
-# recusar a decisao. 10 minutos, o mesmo prazo da reserva do item.
-TETO_TEMPO_DECISAO_MS = 10 * 60 * 1000
+# Limites do tempo de decisao (painel de operacao). Fora deles o tempo grava NULO ("nao
+# medido"): nunca e cortado para um valor, so deixa de contar. A decisao entra sempre.
+MIN_UNITARIA_MS = 1_000  # abaixo de 1 s uma a uma nao e conferencia (tecla repetida)
+MAX_POR_FOTO_MS = 120_000  # acima de 2 min por foto, ausencia e nao decisao
+MIN_LOTE_POR_FOTO_MS = 200  # abaixo de 0,2 s por foto o lote nao foi olhado
+MAX_LOTE_TOTAL_MS = 30 * 60 * 1000  # lote inteiro acima de 30 min: grade esquecida aberta
 
 
-def tempo_medido(ms: int | None) -> int | None:
-    """O tempo que vale gravar: nulo se nao veio ou passou do teto."""
-    return ms if ms is not None and ms <= TETO_TEMPO_DECISAO_MS else None
+def tempo_unitario(ms: int | None) -> int | None:
+    """O tempo unitario que vale gravar, ou nulo fora de [1 s, 120 s]."""
+    if ms is None or ms < MIN_UNITARIA_MS or ms > MAX_POR_FOTO_MS:
+        return None
+    return ms
+
+
+def tempo_lote_por_foto(total_ms: int | None, aceitos: int) -> int | None:
+    """Tempo do lote dividido pelos itens ACEITOS, ou nulo: lote acima de 30 min, ou por foto
+    fora de [0,2 s, 120 s]."""
+    if total_ms is None or aceitos <= 0 or total_ms > MAX_LOTE_TOTAL_MS:
+        return None
+    por_foto = round(total_ms / aceitos)
+    if por_foto < MIN_LOTE_POR_FOTO_MS or por_foto > MAX_POR_FOTO_MS:
+        return None
+    return por_foto
 
 
 class DecisaoFilaIn(DecisaoIn):
@@ -256,7 +272,8 @@ class DecisaoFilaIn(DecisaoIn):
     tempo_decisao_ms: int | None = Field(
         default=None,
         ge=0,
-        description="ms do item aparecer na tela ate o clique; acima de 10 min grava nulo",
+        description="ms de tela ativa da foto carregada ate o clique; fora de [1 s, 120 s] "
+        "grava nulo",
     )
 
 
@@ -283,8 +300,9 @@ class DecisaoLoteIn(_MotivoIn):
     tempo_lote_ms: int | None = Field(
         default=None,
         ge=0,
-        description="ms da abertura da grade (ou do inicio da selecao) ate a confirmacao; cada "
-        "item grava este tempo dividido pelo numero de itens (acima de 10 min por item, nulo)",
+        description="ms de tela ativa da grade na tela (ou do inicio da selecao) ate a "
+        "confirmacao; cada item aceito grava este tempo dividido pelos aceitos (nulo acima de "
+        "30 min no total ou fora de [0,2 s, 120 s] por foto)",
     )
 
     @model_validator(mode="after")
@@ -937,20 +955,22 @@ class ConcordanciaSugestaoOut(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-class HorasFilaOut(BaseModel):
-    fila: FilaSugerida | None
-    fotos_lote: int = Field(description="fotos decididas em lote nesta fila, no periodo")
-    fotos_lote_medidas: int = Field(description="as que entraram na conta (tempo e referencia)")
-    fotos_sem_referencia: int
-    segundos_lote_por_foto: float | None
-    amostras_unitarias: int = Field(description="decisoes uma a uma com tempo medido na fila")
-    segundos_unitario_medido: float | None = Field(
-        description="media medida das decisoes uma a uma (todo o historico ate o fim do periodo)"
-    )
-    referencia: Literal["medida", "inicial"] = Field(
-        description="`medida`: a media da fila (amostras >= minimo); `inicial`: o rotulador"
+class HorasTipoOut(BaseModel):
+    tipo: Literal["sem_display", "ilegivel", "legivel"]
+    fotos: int = Field(description="fotos deste tipo resolvidas no periodo")
+    fotos_medidas: int = Field(description="as com tempo medido, as que entram na conta")
+    segundos_sistema_por_foto: float | None
+    segundos_referencia_por_foto: float | None = Field(
+        description="referencia do processo antigo aplicada (media ponderada pelos dias)"
     )
     horas: float
+
+
+class ReferenciaOut(BaseModel):
+    versao: str
+    provisoria: bool
+    origem: str
+    segundos: dict[str, float] = Field(description="segundos por foto, por tipo")
 
 
 class HorasDiaOut(BaseModel):
@@ -959,13 +979,14 @@ class HorasDiaOut(BaseModel):
 
 
 class HorasEconomizadasOut(BaseModel):
-    horas: float | None = Field(description="nulo sem nenhuma foto em lote com tempo medido")
-    fotos_contadas: int
-    fotos_sem_medicao: int = Field(description="fotos em lote sem tempo gravado")
-    fotos_sem_referencia: int = Field(description="fotos em lote sem tempo unitario de referencia")
-    referencia_inicial: bool = Field(description="alguma fila usou a referencia do rotulador")
-    min_amostras_unitarias: int
-    por_fila: list[HorasFilaOut]
+    horas: float | None = Field(description="nulo sem nenhuma foto com tempo medido e tipo")
+    fotos_total: int = Field(description="fotos resolvidas no periodo")
+    fotos_com_tipo: int
+    fotos_medidas: int = Field(description="com tipo e tempo medido: as que entram na conta")
+    fotos_sem_tipo: int = Field(description="sem foto ou sem fila sugerida: fora da conta")
+    referencia: ReferenciaOut = Field(description="a referencia vigente no ultimo dia")
+    versoes_no_periodo: list[str]
+    por_tipo: list[HorasTipoOut]
     por_dia: list[HorasDiaOut]
 
 
@@ -981,14 +1002,17 @@ class PendenciaFilaOut(BaseModel):
 
 
 class PrazoOut(BaseModel):
-    status: Literal["ok", "atencao", "atrasado", "sem_pendencia"]
+    status: Literal["ok", "atencao", "atrasado", "sem_pendencia", "sem_data"]
     lote: str | None
     extraido_em: datetime | None
-    prazo_em: datetime | None = Field(description="fim do dia seguinte ao da extracao (D+1)")
+    prazo_em: datetime | None = Field(
+        description="fim do dia seguinte ao da extracao (D+1, hipotese a confirmar)"
+    )
     idade_horas: float | None
     pendentes_no_lote: int
     lotes_pendentes: int
     lotes_atrasados: int
+    lotes_sem_data: int = Field(description="lotes pendentes sem data de extracao (sem prazo)")
 
 
 class RitmoAnalistaOut(BaseModel):
@@ -1021,6 +1045,7 @@ class AcertoFilaOut(BaseModel):
     concordou: int
     total: int
     taxa: float | None
+    min_amostras: int = Field(description="abaixo disso, poucos dados para a taxa")
     por_fila: list[AcertoFilaItemOut]
 
 

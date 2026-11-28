@@ -12,7 +12,15 @@ from inspecao import auditoria
 from inspecao.enums import StatusLeitura as S
 from inspecao.models import Leitura, RevisaoHumana
 from inspecao.monitoramento import operacao
-from inspecao.schemas import TETO_TEMPO_DECISAO_MS
+from inspecao.schemas import (
+    MAX_LOTE_TOTAL_MS,
+    MAX_POR_FOTO_MS,
+    MIN_LOTE_POR_FOTO_MS,
+    MIN_UNITARIA_MS,
+    tempo_lote_por_foto,
+    tempo_unitario,
+)
+from inspecao.tipo_foto import TipoFoto, tipo_foto
 from tests import m8_fixture as fx
 from tests.usuarios_fixture import login
 
@@ -58,6 +66,7 @@ def revisao(
         motivo=motivo,
         em_lote=em_lote,
         fila_sugerida=fila,
+        tipo_foto=tipo_foto(cena, fila),
         tempo_decisao_ms=tempo_ms,
         criado_em=quando,
     )
@@ -70,83 +79,125 @@ def calcular(db, periodo="7d"):
     return operacao.painel(db, periodo, AGORA)
 
 
+REF = operacao.REFERENCIAS_PROCESSO_ANTIGO[0].segundos
+SEM_DISPLAY, ILEGIVEL, LEGIVEL = (REF[t] for t in TipoFoto)
+
+
 # ------------------------------------------------------------- gravacao do tempo
 
 
-def test_decisao_unitaria_grava_o_tempo_medido(client, db_session, reais, lote_fila, monkeypatch):
+def _decidir(client, h, lei, ms):
+    return client.post(
+        f"/fila-humana/{lei.id}/decisao",
+        json={"decisao": "aprovada", "tempo_decisao_ms": ms},
+        headers=h,
+    )
+
+
+def test_unitaria_grava_tempo_e_tipo_e_limites_viram_nulo(
+    client, db_session, reais, lote_fila, monkeypatch
+):
     monkeypatch.setattr(auditoria, "sorteada", lambda *_: False)
-    a, b = (na_fila(db_session, lote_fila, "atencao") for _ in range(2))
+    casos = [
+        (4200, 4200),
+        (MIN_UNITARIA_MS, MIN_UNITARIA_MS),
+        (MIN_UNITARIA_MS - 1, None),  # abaixo de 1 s: nao medido
+        (MAX_POR_FOTO_MS, MAX_POR_FOTO_MS),
+        (MAX_POR_FOTO_MS + 1, None),  # acima de 120 s: nao medido, nunca cortado
+        (None, None),
+    ]
+    leituras = [na_fila(db_session, lote_fila, "sugere_reprovar", "digital") for _ in casos]
     db_session.commit()
+    assert _decidir(client, {}, leituras[0], 4200).status_code == 401
     h = login(client, reais["auditor"])
-    r = client.post(
-        f"/fila-humana/{a.id}/decisao", json={"decisao": "aprovada", "tempo_decisao_ms": 4200}
-    )
-    assert r.status_code == 401  # sem token
-    r = client.post(
-        f"/fila-humana/{a.id}/decisao",
-        json={"decisao": "aprovada", "tempo_decisao_ms": 4200},
-        headers=h,
-    )
-    assert r.status_code == 201, r.text
-    assert r.json()["tempo_decisao_ms"] == 4200
-    # acima do teto (aba esquecida): a decisao entra, o tempo fica nulo
-    r = client.post(
-        f"/fila-humana/{b.id}/decisao",
-        json={"decisao": "aprovada", "tempo_decisao_ms": TETO_TEMPO_DECISAO_MS + 1},
-        headers=h,
-    )
-    assert r.status_code == 201, r.text
-    assert r.json()["tempo_decisao_ms"] is None
+    for lei, (enviado, gravado) in zip(leituras, casos, strict=True):
+        r = _decidir(client, h, lei, enviado)
+        assert r.status_code == 201, r.text
+        assert r.json()["tempo_decisao_ms"] == gravado, enviado
+    rev = db_session.scalar(select(RevisaoHumana).where(RevisaoHumana.leitura_id == leituras[0].id))
+    assert rev.tipo_foto == "ilegivel"
+
+
+def test_tipo_foto_e_snapshot_da_decisao():
+    assert tipo_foto("sem_display", "sugere_reprovar") == TipoFoto.SEM_DISPLAY
+    assert tipo_foto("digital", "atencao") == TipoFoto.ILEGIVEL
+    assert tipo_foto("digital", "confirmar_leitura") == TipoFoto.LEGIVEL
+    assert tipo_foto(None, "sem_foto") is None
+    assert tipo_foto("digital", None) is None
 
 
 def test_tempo_negativo_e_recusado(client, db_session, reais, lote_fila):
     a = na_fila(db_session, lote_fila, "atencao")
     db_session.commit()
-    r = client.post(
-        f"/fila-humana/{a.id}/decisao",
-        json={"decisao": "aprovada", "tempo_decisao_ms": -1},
-        headers=login(client, reais["auditor"]),
-    )
+    r = _decidir(client, login(client, reais["auditor"]), a, -1)
     assert r.status_code == 422
 
 
-def test_lote_grava_o_tempo_dividido_pelos_itens(client, db_session, reais, lote_fila, monkeypatch):
+def _lote(client, h, ids, total_ms):
+    r = client.post(
+        "/fila-humana/decisao-lote",
+        json={"ids": ids, "decisao": "aprovada", "tempo_lote_ms": total_ms},
+        headers=h,
+    )
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _tempos(db, ids):
+    db.expire_all()
+    return db.scalars(
+        select(RevisaoHumana.tempo_decisao_ms)
+        .where(RevisaoHumana.leitura_id.in_(ids))
+        .order_by(RevisaoHumana.leitura_id)
+    ).all()
+
+
+def test_lote_divide_pelos_aceitos(client, db_session, reais, lote_fila, monkeypatch):
     monkeypatch.setattr(auditoria, "sorteada", lambda *_: False)
     leituras = [na_fila(db_session, lote_fila, "confirmar_leitura") for _ in range(4)]
+    # uma ja decidida por outro: recusada, nao entra na divisao
+    leituras[3].status_atual = S.APROVADA_HUMANO.value
     ids = [x.id for x in leituras]
     db_session.commit()
-    r = client.post(
-        "/fila-humana/decisao-lote",
-        json={"ids": ids, "decisao": "aprovada", "tempo_lote_ms": 10_000},
-        headers=login(client, reais["auditor"]),
-    )
-    assert r.status_code == 200, r.text
-    tempos = db_session.scalars(
-        select(RevisaoHumana.tempo_decisao_ms).where(RevisaoHumana.leitura_id.in_(ids))
-    ).all()
-    assert tempos == [2500] * 4
+    corpo = _lote(client, login(client, reais["auditor"]), ids, 9_000)
+    assert corpo["aceitas"] == 3
+    assert _tempos(db_session, ids[:3]) == [3000] * 3
 
 
-def test_lote_sem_tempo_grava_nulo(client, db_session, reais, lote_fila, monkeypatch):
+@pytest.mark.parametrize(
+    ("n", "total", "por_foto"),
+    [
+        (4, 4 * MIN_LOTE_POR_FOTO_MS, MIN_LOTE_POR_FOTO_MS),
+        (4, 4 * MIN_LOTE_POR_FOTO_MS - 4, None),  # abaixo de 0,2 s por foto
+        (2, 2 * MAX_POR_FOTO_MS, MAX_POR_FOTO_MS),
+        (2, 2 * MAX_POR_FOTO_MS + 2, None),  # acima de 120 s por foto
+        (20, MAX_LOTE_TOTAL_MS, MAX_LOTE_TOTAL_MS // 20),
+        (20, MAX_LOTE_TOTAL_MS + 20, None),  # lote acima de 30 min
+        (2, None, None),
+    ],
+)
+def test_lote_limites_viram_nulo(
+    client, db_session, reais, lote_fila, monkeypatch, n, total, por_foto
+):
     monkeypatch.setattr(auditoria, "sorteada", lambda *_: False)
-    lei = na_fila(db_session, lote_fila, "confirmar_leitura")
+    ids = [na_fila(db_session, lote_fila, "confirmar_leitura").id for _ in range(n)]
     db_session.commit()
-    r = client.post(
-        "/fila-humana/decisao-lote",
-        json={"ids": [lei.id], "decisao": "aprovada"},
-        headers=login(client, reais["auditor"]),
-    )
-    assert r.status_code == 200, r.text
-    rev = db_session.scalar(select(RevisaoHumana).where(RevisaoHumana.leitura_id == lei.id))
-    assert rev.tempo_decisao_ms is None
+    _lote(client, login(client, reais["auditor"]), ids, total)
+    assert _tempos(db_session, ids) == [por_foto] * n
+
+
+def test_funcoes_de_limite():
+    assert tempo_unitario(999) is None and tempo_unitario(1000) == 1000
+    assert tempo_lote_por_foto(1000, 0) is None
+    assert tempo_lote_por_foto(MAX_LOTE_TOTAL_MS + 1, 10_000) is None
 
 
 # ------------------------------------------------------------- horas economizadas
 
 
-def test_horas_com_referencia_inicial_do_rotulador(db_session, reais, lote_fila):
+def test_formula_por_tipo_unitaria_e_lote(db_session, reais, lote_fila):
     uid = reais["auditor"].id
-    # 10 fotos de "sugere reprovar" em lote a 1 s cada: referencia ilegivel 6,1 s
+    # 10 ilegiveis em lote a 1 s, 4 sem display em lote a 0,5 s, 5 legiveis uma a uma a 2 s
     for _ in range(10):
         revisao(
             db_session,
@@ -157,8 +208,8 @@ def test_horas_com_referencia_inicial_do_rotulador(db_session, reais, lote_fila)
             tempo_ms=1000,
             decisao="reprovada",
             motivo="glare",
+            cena="digital",
         )
-    # 4 sem display a 0,5 s: referencia 1,7 s
     for _ in range(4):
         revisao(
             db_session,
@@ -171,69 +222,39 @@ def test_horas_com_referencia_inicial_do_rotulador(db_session, reais, lote_fila)
             motivo="outro",
             cena="sem_display",
         )
-    # 5 de confirmar leitura a 2 s: referencia legivel 7,9 s
     for _ in range(5):
-        revisao(db_session, lote_fila, uid, "confirmar_leitura", em_lote=True, tempo_ms=2000)
-    h = calcular(db_session)["horas_economizadas"]
-    esperado = (10 * (6.1 - 1.0) + 4 * (1.7 - 0.5) + 5 * (7.9 - 2.0)) / 3600
-    assert h["horas"] == pytest.approx(esperado)
-    assert h["referencia_inicial"] is True
-    assert h["fotos_contadas"] == 19
-    filas = {f["fila"]: f for f in h["por_fila"]}
-    assert filas["sugere_reprovar"]["referencia"] == "inicial"
-    assert filas["sugere_reprovar"]["fotos_lote"] == 14
-    assert filas["confirmar_leitura"]["segundos_lote_por_foto"] == pytest.approx(2.0)
-    # um ponto por dia do periodo, as horas no dia de hoje (Recife)
-    assert [d["dia"] for d in h["por_dia"]][-1] == date(2026, 11, 28)
-    assert len(h["por_dia"]) == 7
-    assert h["por_dia"][-1]["horas"] == pytest.approx(esperado)
-    assert sum(d["horas"] for d in h["por_dia"][:-1]) == 0
-
-
-def test_horas_com_media_unitaria_medida_a_partir_do_minimo(db_session, reais, lote_fila):
-    uid = reais["auditor"].id
-    minimo = operacao.MIN_AMOSTRAS_UNITARIAS
-    for _ in range(minimo - 1):
-        revisao(db_session, lote_fila, uid, "atencao", em_lote=False, tempo_ms=9000)
-    for _ in range(3):
         revisao(
             db_session,
             lote_fila,
             uid,
-            "atencao",
-            em_lote=True,
-            tempo_ms=3000,
-            decisao="reprovada",
-            motivo="glare",
+            "confirmar_leitura",
+            em_lote=False,
+            tempo_ms=2000,
+            cena="digital",
         )
     h = calcular(db_session)["horas_economizadas"]
-    # abaixo do minimo: referencia inicial (ilegivel 6,1 s)
-    assert h["horas"] == pytest.approx(3 * (6.1 - 3.0) / 3600)
-    assert h["por_fila"][0]["referencia"] == "inicial"
-    assert h["por_fila"][0]["amostras_unitarias"] == minimo - 1
+    esperado = (10 * (ILEGIVEL - 1.0) + 4 * (SEM_DISPLAY - 0.5) + 5 * (LEGIVEL - 2.0)) / 3600
+    assert h["horas"] == pytest.approx(esperado)
+    assert (h["fotos_total"], h["fotos_medidas"], h["fotos_sem_tipo"]) == (19, 19, 0)
+    tipos = {t["tipo"]: t for t in h["por_tipo"]}
+    assert tipos["sem_display"]["fotos_medidas"] == 4
+    assert tipos["legivel"]["segundos_sistema_por_foto"] == pytest.approx(2.0)
+    assert tipos["legivel"]["segundos_referencia_por_foto"] == pytest.approx(LEGIVEL)
+    assert h["referencia"]["provisoria"] is True
+    assert h["referencia"]["versao"] == "rotulador-v2.2"
+    assert len(h["por_dia"]) == 7 and h["por_dia"][-1]["dia"] == date(2026, 11, 28)
+    assert h["por_dia"][-1]["horas"] == pytest.approx(esperado)
+    assert sum(d["horas"] for d in h["por_dia"][:-1]) == 0
 
-    revisao(db_session, lote_fila, uid, "atencao", em_lote=False, tempo_ms=9000)
-    h = calcular(db_session)["horas_economizadas"]
-    # no minimo: a media medida da propria fila (9 s)
-    assert h["horas"] == pytest.approx(3 * (9.0 - 3.0) / 3600)
-    assert h["por_fila"][0]["referencia"] == "medida"
-    assert h["por_fila"][0]["segundos_unitario_medido"] == pytest.approx(9.0)
-    assert h["referencia_inicial"] is False
+
+def test_referencia_do_rotulador_conferida():
+    assert (SEM_DISPLAY, ILEGIVEL, LEGIVEL) == (1.1, 4.4, 6.65)
 
 
-def test_horas_nao_inventa_sem_medicao_nem_referencia(db_session, reais, lote_fila):
+def test_cobertura_exclui_sem_tempo_e_sem_tipo(db_session, reais, lote_fila):
     uid = reais["auditor"].id
-    # lote sem tempo (decisao antiga) e lote de sem foto (sem referencia inicial)
-    revisao(
-        db_session,
-        lote_fila,
-        uid,
-        "sugere_reprovar",
-        em_lote=True,
-        tempo_ms=None,
-        decisao="reprovada",
-        motivo="glare",
-    )
+    revisao(db_session, lote_fila, uid, "atencao", em_lote=False, tempo_ms=3000, cena="digital")
+    revisao(db_session, lote_fila, uid, "atencao", em_lote=False, tempo_ms=None, cena="digital")
     revisao(
         db_session,
         lote_fila,
@@ -245,11 +266,30 @@ def test_horas_nao_inventa_sem_medicao_nem_referencia(db_session, reais, lote_fi
         motivo="outro",
     )
     h = calcular(db_session)["horas_economizadas"]
-    assert h["horas"] is None
-    assert (h["fotos_sem_medicao"], h["fotos_sem_referencia"], h["fotos_contadas"]) == (1, 1, 0)
+    assert h["horas"] == pytest.approx((ILEGIVEL - 3.0) / 3600)
+    assert (h["fotos_total"], h["fotos_com_tipo"], h["fotos_medidas"], h["fotos_sem_tipo"]) == (
+        3,
+        2,
+        1,
+        1,
+    )
 
 
-def test_lote_mais_lento_que_a_unitaria_aparece_negativo(db_session, reais, lote_fila):
+def test_sem_medicao_nao_inventa_horas(db_session, reais, lote_fila):
+    revisao(
+        db_session,
+        lote_fila,
+        reais["auditor"].id,
+        "atencao",
+        em_lote=True,
+        tempo_ms=None,
+        cena="digital",
+    )
+    h = calcular(db_session)["horas_economizadas"]
+    assert h["horas"] is None and h["fotos_medidas"] == 0
+
+
+def test_mais_lento_que_a_referencia_aparece_negativo(db_session, reais, lote_fila):
     revisao(
         db_session,
         lote_fila,
@@ -257,8 +297,44 @@ def test_lote_mais_lento_que_a_unitaria_aparece_negativo(db_session, reais, lote
         "confirmar_leitura",
         em_lote=True,
         tempo_ms=10_000,
+        cena="digital",
     )
-    assert calcular(db_session)["horas_economizadas"]["horas"] == pytest.approx((7.9 - 10.0) / 3600)
+    assert calcular(db_session)["horas_economizadas"]["horas"] == pytest.approx(
+        (LEGIVEL - 10.0) / 3600
+    )
+
+
+def test_troca_de_referencia_vale_so_a_partir_do_dia(db_session, reais, lote_fila, monkeypatch):
+    uid = reais["auditor"].id
+    ontem = datetime(2026, 11, 27, 15, 0, tzinfo=UTC)
+    revisao(
+        db_session,
+        lote_fila,
+        uid,
+        "atencao",
+        em_lote=False,
+        tempo_ms=2000,
+        cena="digital",
+        quando=ontem,
+    )
+    revisao(db_session, lote_fila, uid, "atencao", em_lote=False, tempo_ms=2000, cena="digital")
+    medida = operacao.Referencia(
+        versao="neoenergia-piloto",
+        vigente_desde=date(2026, 11, 28),
+        provisoria=False,
+        origem="teste",
+        segundos={TipoFoto.SEM_DISPLAY: 1.0, TipoFoto.ILEGIVEL: 10.0, TipoFoto.LEGIVEL: 5.0},
+    )
+    monkeypatch.setattr(
+        operacao, "REFERENCIAS_PROCESSO_ANTIGO", (*operacao.REFERENCIAS_PROCESSO_ANTIGO, medida)
+    )
+    h = calcular(db_session)["horas_economizadas"]
+    # ontem com a provisoria, hoje com a nova: o passado nao e reescrito
+    assert h["por_dia"][-2]["horas"] == pytest.approx((ILEGIVEL - 2.0) / 3600)
+    assert h["por_dia"][-1]["horas"] == pytest.approx((10.0 - 2.0) / 3600)
+    assert h["referencia"]["versao"] == "neoenergia-piloto"
+    assert h["referencia"]["provisoria"] is False
+    assert h["versoes_no_periodo"] == ["neoenergia-piloto", "rotulador-v2.2"]
 
 
 def test_periodo_e_contas_de_teste(db_session, reais, contas, lote_fila):
@@ -356,6 +432,7 @@ def test_ritmo_motivos_e_acerto_da_fila(db_session, reais, lote_fila):
     # unitarias: sugere_reprovar 1 de 2 reprovada; confirmar_leitura 1 de 1 aprovada
     assert (acerto["concordou"], acerto["total"]) == (2, 3)
     assert acerto["taxa"] == pytest.approx(2 / 3)
+    assert acerto["min_amostras"] == operacao.MIN_AMOSTRAS_CONCORDANCIA
 
 
 def test_pendencias_e_prazo_d1(db_session, reais):
@@ -399,6 +476,18 @@ def test_pendencias_e_prazo_d1(db_session, reais):
     db_session.flush()
     assert operacao.prazo(db_session, AGORA)["status"] == "sem_pendencia"
 
+    # lote sem data de extracao: sem prazo calculavel, nunca "no prazo"
+    sem_data = fx.lote(db_session, "1128_0900", date(2026, 11, 28))
+    sem_data.data_extracao = None
+    na_fila(db_session, sem_data, "atencao")
+    prazo = operacao.prazo(db_session, AGORA)
+    assert prazo["status"] == "sem_data" and prazo["lotes_sem_data"] == 1
+    # com um lote datado tambem pendente, ele da o status e o sem data fica contado
+    na_fila(db_session, velho, "atencao")
+    prazo = operacao.prazo(db_session, AGORA)
+    assert prazo["status"] == "atrasado" and prazo["lote"] == velho.nome
+    assert prazo["lotes_sem_data"] == 1
+
 
 def test_endpoint_permissao_e_formato(client, db_session, reais, contas, lote_fila):
     revisao(
@@ -422,7 +511,13 @@ def test_endpoint_permissao_e_formato(client, db_session, reais, contas, lote_fi
         assert corpo["periodo"] == "hoje"
         assert corpo["decididas"]["em_lote"] >= 1
         assert len(corpo["horas_economizadas"]["por_dia"]) == 1
-        assert corpo["prazo"]["status"] in {"ok", "atencao", "atrasado", "sem_pendencia"}
+        assert corpo["prazo"]["status"] in {
+            "ok",
+            "atencao",
+            "atrasado",
+            "sem_pendencia",
+            "sem_data",
+        }
     r = client.get(
         "/painel/operacao", params={"periodo": "90d"}, headers=login(client, reais["admin"])
     )

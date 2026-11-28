@@ -1,27 +1,25 @@
-"""Painel de operacao: o ganho em horas de decidir em lote e o acompanhamento da fila.
+"""Painel de operacao: o ganho em horas do sistema frente ao processo antigo e o
+acompanhamento da fila.
 
 Tudo sai de decisoes de contas reais (`contas_teste`): conta de teste continua decidindo,
 mas nao vira medida. Dias e periodos em America/Recife.
 
-Horas economizadas (o numero principal), por fila sugerida F e no periodo:
+Horas economizadas (sistema novo x processo antigo), no periodo:
 
-    horas = soma, sobre as fotos de F decididas EM LOTE com tempo medido, de
-            (tempo unitario de referencia de F - tempo por foto gravado no lote)
+    horas = soma, por tipo de foto T (sem display, ilegivel com display, legivel), de
+            [fotos de T resolvidas no sistema COM tempo medido x referencia do processo
+             antigo para T no dia da decisao] - tempo medido gasto nessas mesmas fotos
 
-- tempo por foto no lote: `revisoes_humanas.tempo_decisao_ms` da revisao em lote (o front
-  mede da abertura da grade, ou do inicio da selecao, ate a confirmacao, e a API divide
-  pelo numero de itens do lote);
-- tempo unitario de referencia: a MEDIA dos tempos das decisoes UNITARIAS de F com tempo
-  medido (todo o historico ate o fim do periodo), quando ha ao menos
-  `MIN_AMOSTRAS_UNITARIAS`; abaixo disso, a referencia inicial medida no rotulador do
-  projeto (`REFERENCIA_INICIAL_S`): foto prevista sem display 1,7 s; `confirmar_leitura`
-  (foto provavelmente legivel) 7,9 s; `sugere_reprovar` e `atencao` (provavelmente
-  ilegivel) 6,1 s. A fila `sem_foto` e a leitura sem fila nao tem referencia inicial: so
-  entram com medicao propria;
-- foto em lote sem tempo medido (decisao antiga, tempo acima do teto) ou sem referencia nao
-  entra na conta e e contada a parte (`fotos_sem_medicao`, `fotos_sem_referencia`).
-
-A diferenca nao e cortada em zero: se o lote for mais lento que a unitaria, a conta mostra.
+- vale para decisoes uma a uma e em lote; no lote o tempo por foto e o do lote dividido
+  pelos itens aceitos (`revisoes_humanas.tempo_decisao_ms`, so tempo de tela ativa);
+- o tipo e o snapshot gravado na revisao na hora da decisao (`revisoes_humanas.tipo_foto`,
+  regra em `inspecao.tipo_foto`): recalculo da sugestao nao muda o passado;
+- foto sem tempo medido fica fora da conta (cobertura: X de Y fotos com tempo medido);
+  `sem_foto` e foto sem tipo tambem ficam fora, contadas a parte;
+- a referencia vem de `REFERENCIAS_PROCESSO_ANTIGO`, versionada por data de vigencia: cada
+  dia usa a vigente naquele dia, e trocar a referencia (quando a Neoenergia medir o processo
+  antigo no piloto) nao reescreve os dias anteriores;
+- a diferenca nao e cortada em zero: negativo quer dizer sem ganho no periodo.
 """
 
 from collections import defaultdict
@@ -29,7 +27,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from typing import Any, Literal
 
-from sqlalchemy import and_, case, func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
 from inspecao.auditoria import RECIFE
@@ -43,22 +41,56 @@ from inspecao.enums import (
 )
 from inspecao.models import Leitura, Lote, RevisaoHumana, Usuario
 from inspecao.monitoramento.sugestao import LADO_SUGERIDO
+from inspecao.tipo_foto import TipoFoto
 
 Periodo = Literal["hoje", "7d", "30d"]
 DIAS_PERIODO: dict[str, int] = {"hoje": 1, "7d": 7, "30d": 30}
 
-MIN_AMOSTRAS_UNITARIAS = 30
 
-# Segundos por foto medidos no rotulador do projeto (lab-02), por tipo de foto.
-REFERENCIA_INICIAL_S: dict[str, float] = {
-    "sem_display": 1.7,
-    "ilegivel": 6.1,
-    "legivel": 7.9,
-}
+@dataclass(frozen=True)
+class Referencia:
+    """Segundos por foto do processo antigo, por tipo de foto, a partir de `vigente_desde`."""
 
-# Prazo: a foto e conferida ate o fim do dia seguinte ao da extracao (D+1). "atencao" quando
+    versao: str
+    vigente_desde: date
+    provisoria: bool
+    origem: str
+    segundos: dict[TipoFoto, float]
+
+
+# O UNICO lugar da referencia do processo antigo. Para trocar: acrescente uma Referencia com a
+# data a partir da qual ela vale (os dias anteriores seguem com a antiga).
+REFERENCIAS_PROCESSO_ANTIGO: tuple[Referencia, ...] = (
+    Referencia(
+        versao="rotulador-v2.2",
+        vigente_desde=date(2000, 1, 1),
+        provisoria=True,
+        # Mediana de `segundos_na_foto` no principal.csv do rotulador manual v2.2 (1.000 fotos,
+        # um rotulador, esquema v2.2), por tipo: cena sem_display (267 fotos) 1,10 s; com
+        # display e legivel=0 (311) 4,40 s; legivel=1 (422) 6,65 s. Conferido em 28/11/2026.
+        # Provisoria: e o tempo de rotular (inclui digitar a leitura), nao o processo da
+        # Neoenergia, que sera medido no piloto.
+        origem="rotulador manual v2.2, mediana de 1.000 fotos (um rotulador)",
+        segundos={
+            TipoFoto.SEM_DISPLAY: 1.1,
+            TipoFoto.ILEGIVEL: 4.4,
+            TipoFoto.LEGIVEL: 6.65,
+        },
+    ),
+)
+
+# Concordancia com a fila sugerida: abaixo disso o painel mostra "poucos dados".
+MIN_AMOSTRAS_CONCORDANCIA = 30
+
+# Prazo: HIPOTESE a confirmar com a Neoenergia. A foto e conferida ate o fim do dia seguinte
+# ao da extracao do lote (D+1, contado da `data_extracao`, nao da ingestao). "atencao" quando
 # faltam ate ATENCAO_ANTES_DO_PRAZO para vencer.
 ATENCAO_ANTES_DO_PRAZO = timedelta(hours=6)
+
+
+def referencia_do_dia(dia: date) -> Referencia:
+    vigentes = [r for r in REFERENCIAS_PROCESSO_ANTIGO if r.vigente_desde <= dia]
+    return max(vigentes, key=lambda r: r.vigente_desde)
 
 
 @dataclass(frozen=True)
@@ -82,21 +114,6 @@ def _dia_recife(coluna):
     return func.date(func.timezone("America/Recife", coluna))
 
 
-# Tipo de foto para a referencia inicial: sem display pela cena prevista (so a v3 a grava);
-# senao pela fila sugerida.
-_TIPO_FOTO = case(
-    (Leitura.cena_prevista == "sem_display", "sem_display"),
-    (RevisaoHumana.fila_sugerida == FilaSugerida.CONFIRMAR_LEITURA.value, "legivel"),
-    (
-        RevisaoHumana.fila_sugerida.in_(
-            [FilaSugerida.SUGERE_REPROVAR.value, FilaSugerida.ATENCAO.value]
-        ),
-        "ilegivel",
-    ),
-    else_=None,
-)
-
-
 def _no_periodo(j: Janela):
     return and_(
         RevisaoHumana.criado_em >= j.de,
@@ -105,99 +122,77 @@ def _no_periodo(j: Janela):
     )
 
 
-def _referencias_unitarias(db: Session, ate: datetime) -> dict[str | None, tuple[int, float]]:
-    """Por fila: (amostras, media em segundos) das unitarias com tempo medido."""
-    linhas = db.execute(
-        select(
-            RevisaoHumana.fila_sugerida,
-            func.count(),
-            func.avg(RevisaoHumana.tempo_decisao_ms),
-        )
-        .where(
-            RevisaoHumana.em_lote.is_(False),
-            RevisaoHumana.tempo_decisao_ms.is_not(None),
-            RevisaoHumana.criado_em <= ate,
-            usuario_real(RevisaoHumana.usuario_id),
-        )
-        .group_by(RevisaoHumana.fila_sugerida)
-    ).all()
-    return {f: (int(n), float(media) / 1000) for f, n, media in linhas}
-
-
 def horas_economizadas(db: Session, j: Janela) -> dict[str, Any]:
-    unitarias = _referencias_unitarias(db, j.ate)
     dia = _dia_recife(RevisaoHumana.criado_em)
     linhas = db.execute(
         select(
             dia,
-            RevisaoHumana.fila_sugerida,
-            _TIPO_FOTO,
+            RevisaoHumana.tipo_foto,
+            func.count(),
             func.count(RevisaoHumana.tempo_decisao_ms),
             func.coalesce(func.sum(RevisaoHumana.tempo_decisao_ms), 0),
-            func.count(),
         )
-        .join(Leitura, Leitura.id == RevisaoHumana.leitura_id)
-        .where(RevisaoHumana.em_lote.is_(True), _no_periodo(j))
-        .group_by(dia, RevisaoHumana.fila_sugerida, _TIPO_FOTO)
+        .where(_no_periodo(j))
+        .group_by(dia, RevisaoHumana.tipo_foto)
     ).all()
 
     por_dia: dict[date, float] = defaultdict(float)
-    filas: dict[str | None, dict[str, Any]] = {}
-    sem_medicao = sem_referencia = 0
-    for d, fila, tipo, n_medidas, soma_ms, n in linhas:
-        amostras, media_unit = unitarias.get(fila, (0, None))
-        medida = amostras >= MIN_AMOSTRAS_UNITARIAS
-        f = filas.setdefault(
-            fila,
-            {
-                "fila": fila,
-                "fotos_lote": 0,
-                "fotos_lote_medidas": 0,
-                "segundos_lote": 0.0,
-                "amostras_unitarias": amostras,
-                "segundos_unitario_medido": media_unit,
-                "referencia": "medida" if medida else "inicial",
-                "segundos_economizados": 0.0,
-                "fotos_sem_referencia": 0,
-            },
-        )
-        f["fotos_lote"] += n
-        sem_medicao += n - n_medidas
-        if n_medidas == 0:
+    tipos: dict[str, dict[str, Any]] = {
+        t.value: {
+            "tipo": t.value,
+            "fotos": 0,
+            "fotos_medidas": 0,
+            "segundos_sistema": 0.0,
+            "segundos_referencia": 0.0,
+        }
+        for t in TipoFoto
+    }
+    fotos_total = fotos_sem_tipo = 0
+    for d, tipo, n, n_medidas, soma_ms in linhas:
+        fotos_total += n
+        if tipo is None:
+            fotos_sem_tipo += n
             continue
-        ref_s = media_unit if medida else REFERENCIA_INICIAL_S.get(tipo) if tipo else None
-        if ref_s is None:
-            sem_referencia += n_medidas
-            f["fotos_sem_referencia"] += n_medidas
-            continue
-        economia = n_medidas * ref_s - soma_ms / 1000
-        f["fotos_lote_medidas"] += n_medidas
-        f["segundos_lote"] += soma_ms / 1000
-        f["segundos_economizados"] += economia
-        por_dia[d] += economia
+        ref = referencia_do_dia(d).segundos[TipoFoto(tipo)]
+        t = tipos[tipo]
+        t["fotos"] += n
+        t["fotos_medidas"] += n_medidas
+        t["segundos_sistema"] += soma_ms / 1000
+        t["segundos_referencia"] += n_medidas * ref
+        por_dia[d] += n_medidas * ref - soma_ms / 1000
 
-    lista = []
-    for fila in [x.value for x in FilaSugerida] + [None]:
-        f = filas.get(fila)
-        if f is None:
-            continue
-        medidas = f.pop("fotos_lote_medidas")
-        segundos_lote = f.pop("segundos_lote")
-        f["segundos_lote_por_foto"] = segundos_lote / medidas if medidas else None
-        f["fotos_lote_medidas"] = medidas
-        f["horas"] = f.pop("segundos_economizados") / 3600
-        lista.append(f)
-    contadas = sum(f["fotos_lote_medidas"] for f in lista)
+    por_tipo = []
+    for t in tipos.values():
+        medidas = t["fotos_medidas"]
+        por_tipo.append(
+            {
+                "tipo": t["tipo"],
+                "fotos": t["fotos"],
+                "fotos_medidas": medidas,
+                "segundos_sistema_por_foto": t["segundos_sistema"] / medidas if medidas else None,
+                "segundos_referencia_por_foto": (
+                    t["segundos_referencia"] / medidas if medidas else None
+                ),
+                "horas": (t["segundos_referencia"] - t["segundos_sistema"]) / 3600,
+            }
+        )
+    medidas = sum(t["fotos_medidas"] for t in por_tipo)
+    vigente = referencia_do_dia(j.dias[-1])
+    usadas = sorted({referencia_do_dia(d).versao for d, *_ in linhas} or {vigente.versao})
     return {
-        "horas": sum(f["horas"] for f in lista) if contadas else None,
-        "fotos_contadas": contadas,
-        "fotos_sem_medicao": sem_medicao,
-        "fotos_sem_referencia": sem_referencia,
-        "referencia_inicial": any(
-            f["referencia"] == "inicial" and f["fotos_lote_medidas"] > 0 for f in lista
-        ),
-        "min_amostras_unitarias": MIN_AMOSTRAS_UNITARIAS,
-        "por_fila": lista,
+        "horas": sum(t["horas"] for t in por_tipo) if medidas else None,
+        "fotos_total": fotos_total,
+        "fotos_com_tipo": fotos_total - fotos_sem_tipo,
+        "fotos_medidas": medidas,
+        "fotos_sem_tipo": fotos_sem_tipo,
+        "referencia": {
+            "versao": vigente.versao,
+            "provisoria": vigente.provisoria,
+            "origem": vigente.origem,
+            "segundos": {k.value: v for k, v in vigente.segundos.items()},
+        },
+        "versoes_no_periodo": usadas,
+        "por_tipo": por_tipo,
         "por_dia": [{"dia": d, "horas": por_dia.get(d, 0.0) / 3600} for d in j.dias],
     }
 
@@ -226,10 +221,7 @@ def pendencias(db: Session) -> list[dict[str, Any]]:
 
 
 def _inicio_do_lote(lote: Lote) -> datetime:
-    """Hora da extracao (Recife): data do lote mais `hora_extracao` (HHMM); sem data, a
-    ingestao."""
-    if lote.data_extracao is None:
-        return lote.ingerido_em
+    """Hora da extracao (Recife): data do lote mais `hora_extracao` (HHMM, quando houver)."""
     hora = time.min
     texto = (lote.hora_extracao or "").replace(":", "")
     if len(texto) >= 4 and texto[:4].isdigit():
@@ -239,9 +231,15 @@ def _inicio_do_lote(lote: Lote) -> datetime:
     return datetime.combine(lote.data_extracao, hora, tzinfo=RECIFE)
 
 
+def _vencimento(lote: Lote) -> datetime:
+    """Fim do dia seguinte ao da extracao (D+1): 00:00 de D+2 em Recife."""
+    return datetime.combine(lote.data_extracao + timedelta(days=2), time.min, tzinfo=RECIFE)
+
+
 def prazo(db: Session, agora: datetime) -> dict[str, Any]:
-    """O lote mais antigo com leitura pendente frente ao D+1: prazo = fim do dia seguinte
-    ao da extracao (Recife)."""
+    """O lote mais antigo com leitura pendente frente ao D+1 (hipotese: fim do dia seguinte
+    ao da extracao, a confirmar com a Neoenergia). Lote sem `data_extracao` nao tem prazo
+    calculavel: e contado em `lotes_sem_data`; so ele pendente da o status `sem_data`."""
     pendentes = (
         select(Leitura.lote_id, func.count().label("n"))
         .where(Leitura.status_atual == StatusLeitura.FILA_HUMANA.value)
@@ -251,39 +249,36 @@ def prazo(db: Session, agora: datetime) -> dict[str, Any]:
     lotes = db.execute(
         select(Lote, pendentes.c.n).join(pendentes, pendentes.c.lote_id == Lote.id)
     ).all()
+    datados = [(lt, n) for lt, n in lotes if lt.data_extracao is not None]
+    base = {
+        "lote": None,
+        "extraido_em": None,
+        "prazo_em": None,
+        "idade_horas": None,
+        "pendentes_no_lote": 0,
+        "lotes_pendentes": len(lotes),
+        "lotes_atrasados": sum(1 for lt, _ in datados if agora >= _vencimento(lt)),
+        "lotes_sem_data": len(lotes) - len(datados),
+    }
     if not lotes:
-        return {
-            "status": "sem_pendencia",
-            "lote": None,
-            "extraido_em": None,
-            "prazo_em": None,
-            "idade_horas": None,
-            "pendentes_no_lote": 0,
-            "lotes_pendentes": 0,
-            "lotes_atrasados": 0,
-        }
-
-    def vencimento(lote: Lote) -> datetime:
-        dia = _inicio_do_lote(lote).astimezone(RECIFE).date()
-        return datetime.combine(dia + timedelta(days=2), time.min, tzinfo=RECIFE)
-
-    lote, n = min(lotes, key=lambda x: (_inicio_do_lote(x[0]), x[0].id))
-    vence = vencimento(lote)
+        return base | {"status": "sem_pendencia"}
+    if not datados:
+        return base | {"status": "sem_data"}
+    lote, n = min(datados, key=lambda x: (_inicio_do_lote(x[0]), x[0].id))
+    vence = _vencimento(lote)
     if agora >= vence:
         estado = "atrasado"
     elif vence - agora <= ATENCAO_ANTES_DO_PRAZO:
         estado = "atencao"
     else:
         estado = "ok"
-    return {
+    return base | {
         "status": estado,
         "lote": lote.nome,
         "extraido_em": _inicio_do_lote(lote),
         "prazo_em": vence,
         "idade_horas": (agora - _inicio_do_lote(lote)).total_seconds() / 3600,
         "pendentes_no_lote": int(n),
-        "lotes_pendentes": len(lotes),
-        "lotes_atrasados": sum(1 for x, _ in lotes if agora >= vencimento(x)),
     }
 
 
@@ -367,6 +362,7 @@ def acerto_da_fila(db: Session, j: Janela) -> dict[str, Any]:
         "concordou": concordou,
         "total": total,
         "taxa": concordou / total if total else None,
+        "min_amostras": MIN_AMOSTRAS_CONCORDANCIA,
         "por_fila": [
             {"fila": f, **v, "taxa": v["concordou"] / v["total"] if v["total"] else None}
             for f, v in por_fila.items()

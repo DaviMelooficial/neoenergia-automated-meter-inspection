@@ -389,6 +389,10 @@ class RevisaoHumana(Base):
             "tempo_decisao_ms IS NULL OR tempo_decisao_ms >= 0",
             name="ck_revisoes_tempo_decisao_ms",
         ),
+        CheckConstraint(
+            "tipo_foto IS NULL OR tipo_foto IN ('sem_display', 'ilegivel', 'legivel')",
+            name="ck_revisoes_tipo_foto",
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
@@ -414,10 +418,14 @@ class RevisaoHumana(Base):
     # Chave de idempotencia do lote (opcional): reenviar o mesmo lote com a mesma chave
     # devolve as revisoes ja gravadas em vez de recusar.
     chave_lote: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    # Tempo de decisao medido na tela, em ms (migracao b7e4d2a9c613). Unitaria: do item na
-    # tela ate o clique. Lote: da abertura da grade (ou inicio da selecao) ate a confirmacao,
-    # dividido pelo numero de itens. Nulo = nao medido. Base das horas economizadas.
+    # Tempo de decisao medido na tela, em ms (migracao b7e4d2a9c613), so tempo ativo (aba
+    # visivel, com interacao). Unitaria: da foto carregada ate o clique. Lote: da grade na
+    # tela ou do inicio da selecao ate a confirmacao, dividido pelos itens ACEITOS. Fora dos
+    # limites de `schemas` grava nulo (nao medido). Base das horas economizadas.
     tempo_decisao_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Tipo de foto na hora da decisao (`inspecao.tipo_foto`, migracao c9a1e5b3d742): o estrato
+    # da referencia de tempo das horas economizadas. Snapshot: recalculo nao muda o passado.
+    tipo_foto: Mapped[str | None] = mapped_column(String(20), nullable=True)
     criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     leitura: Mapped["Leitura"] = relationship(back_populates="revisoes")

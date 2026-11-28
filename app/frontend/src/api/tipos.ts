@@ -309,7 +309,7 @@ export interface paths {
          * Decidir
          * @description Motivo em `motivo` (enum gravado) ou em `motivo_analista` (vocabulario v2.2:
          *     `reflexo`, `foco`, `obstrucao`, `distancia`, `display_apagado`, `outro`).
-         *     `tempo_decisao_ms`: do item na tela ate o clique (painel de operacao).
+         *     `tempo_decisao_ms`: tela ativa da foto carregada ate o clique (painel de operacao).
          */
         post: operations["decidir_fila_humana__leitura_id__decisao_post"];
         delete?: never;
@@ -344,8 +344,8 @@ export interface paths {
          *     unitaria, para decidida por outro, reservada por outro ou fora da fila). Com
          *     `chave_idempotencia`, o item que este analista ja decidiu com a mesma chave volta
          *     `ok=true` com a revisao gravada, se a decisao e o motivo forem os mesmos; senao,
-         *     `chave_com_outra_decisao`. `tempo_lote_ms` dividido pelo numero de ids e o tempo
-         *     gravado em cada revisao aceita (painel de operacao). Reenvio CONCORRENTE com a mesma
+         *     `chave_com_outra_decisao`. `tempo_lote_ms` dividido pelos itens aceitos e o
+         *     tempo gravado em cada revisao aceita (painel de operacao). Reenvio CONCORRENTE com a mesma
          *     chave: a segunda requisicao nao ve as revisoes da primeira antes do commit dela; espera o
          *     lock da leitura e responde `ja_decidida_por_voce` para esses itens. Nunca ha dupla
          *     decisao (o lock da leitura e a checagem de status garantem).
@@ -778,6 +778,11 @@ export interface components {
             total: number;
             /** Taxa */
             taxa: number | null;
+            /**
+             * Min Amostras
+             * @description abaixo disso, poucos dados para a taxa
+             */
+            min_amostras: number;
             /** Por Fila */
             por_fila: components["schemas"]["AcertoFilaItemOut"][];
         };
@@ -1197,7 +1202,7 @@ export interface components {
             observacao?: string | null;
             /**
              * Tempo Decisao Ms
-             * @description ms do item aparecer na tela ate o clique; acima de 10 min grava nulo
+             * @description ms de tela ativa da foto carregada ate o clique; fora de [1 s, 120 s] grava nulo
              */
             tempo_decisao_ms?: number | null;
         };
@@ -1235,7 +1240,7 @@ export interface components {
             chave_idempotencia?: string | null;
             /**
              * Tempo Lote Ms
-             * @description ms da abertura da grade (ou do inicio da selecao) ate a confirmacao; cada item grava este tempo dividido pelo numero de itens (acima de 10 min por item, nulo)
+             * @description ms de tela ativa da grade na tela (ou do inicio da selecao) ate a confirmacao; cada item aceito grava este tempo dividido pelos aceitos (nulo acima de 30 min no total ou fora de [0,2 s, 120 s] por foto)
              */
             tempo_lote_ms?: number | null;
         };
@@ -1451,66 +1456,59 @@ export interface components {
         HorasEconomizadasOut: {
             /**
              * Horas
-             * @description nulo sem nenhuma foto em lote com tempo medido
+             * @description nulo sem nenhuma foto com tempo medido e tipo
              */
             horas: number | null;
-            /** Fotos Contadas */
-            fotos_contadas: number;
             /**
-             * Fotos Sem Medicao
-             * @description fotos em lote sem tempo gravado
+             * Fotos Total
+             * @description fotos resolvidas no periodo
              */
-            fotos_sem_medicao: number;
+            fotos_total: number;
+            /** Fotos Com Tipo */
+            fotos_com_tipo: number;
             /**
-             * Fotos Sem Referencia
-             * @description fotos em lote sem tempo unitario de referencia
+             * Fotos Medidas
+             * @description com tipo e tempo medido: as que entram na conta
              */
-            fotos_sem_referencia: number;
+            fotos_medidas: number;
             /**
-             * Referencia Inicial
-             * @description alguma fila usou a referencia do rotulador
+             * Fotos Sem Tipo
+             * @description sem foto ou sem fila sugerida: fora da conta
              */
-            referencia_inicial: boolean;
-            /** Min Amostras Unitarias */
-            min_amostras_unitarias: number;
-            /** Por Fila */
-            por_fila: components["schemas"]["HorasFilaOut"][];
+            fotos_sem_tipo: number;
+            /** @description a referencia vigente no ultimo dia */
+            referencia: components["schemas"]["ReferenciaOut"];
+            /** Versoes No Periodo */
+            versoes_no_periodo: string[];
+            /** Por Tipo */
+            por_tipo: components["schemas"]["HorasTipoOut"][];
             /** Por Dia */
             por_dia: components["schemas"]["HorasDiaOut"][];
         };
-        /** HorasFilaOut */
-        HorasFilaOut: {
-            fila: components["schemas"]["FilaSugerida"] | null;
+        /** HorasTipoOut */
+        HorasTipoOut: {
             /**
-             * Fotos Lote
-             * @description fotos decididas em lote nesta fila, no periodo
-             */
-            fotos_lote: number;
-            /**
-             * Fotos Lote Medidas
-             * @description as que entraram na conta (tempo e referencia)
-             */
-            fotos_lote_medidas: number;
-            /** Fotos Sem Referencia */
-            fotos_sem_referencia: number;
-            /** Segundos Lote Por Foto */
-            segundos_lote_por_foto: number | null;
-            /**
-             * Amostras Unitarias
-             * @description decisoes uma a uma com tempo medido na fila
-             */
-            amostras_unitarias: number;
-            /**
-             * Segundos Unitario Medido
-             * @description media medida das decisoes uma a uma (todo o historico ate o fim do periodo)
-             */
-            segundos_unitario_medido: number | null;
-            /**
-             * Referencia
-             * @description `medida`: a media da fila (amostras >= minimo); `inicial`: o rotulador
+             * Tipo
              * @enum {string}
              */
-            referencia: "medida" | "inicial";
+            tipo: "sem_display" | "ilegivel" | "legivel";
+            /**
+             * Fotos
+             * @description fotos deste tipo resolvidas no periodo
+             */
+            fotos: number;
+            /**
+             * Fotos Medidas
+             * @description as com tempo medido, as que entram na conta
+             */
+            fotos_medidas: number;
+            /** Segundos Sistema Por Foto */
+            segundos_sistema_por_foto: number | null;
+            /**
+             * Segundos Referencia Por Foto
+             * @description referencia do processo antigo aplicada (media ponderada pelos dias)
+             */
+            segundos_referencia_por_foto: number | null;
             /** Horas */
             horas: number;
         };
@@ -1933,14 +1931,14 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "ok" | "atencao" | "atrasado" | "sem_pendencia";
+            status: "ok" | "atencao" | "atrasado" | "sem_pendencia" | "sem_data";
             /** Lote */
             lote: string | null;
             /** Extraido Em */
             extraido_em: string | null;
             /**
              * Prazo Em
-             * @description fim do dia seguinte ao da extracao (D+1)
+             * @description fim do dia seguinte ao da extracao (D+1, hipotese a confirmar)
              */
             prazo_em: string | null;
             /** Idade Horas */
@@ -1951,6 +1949,11 @@ export interface components {
             lotes_pendentes: number;
             /** Lotes Atrasados */
             lotes_atrasados: number;
+            /**
+             * Lotes Sem Data
+             * @description lotes pendentes sem data de extracao (sem prazo)
+             */
+            lotes_sem_data: number;
         };
         /** ProdutividadeOut */
         ProdutividadeOut: {
@@ -2052,6 +2055,22 @@ export interface components {
              * Format: date-time
              */
             criado_em: string;
+        };
+        /** ReferenciaOut */
+        ReferenciaOut: {
+            /** Versao */
+            versao: string;
+            /** Provisoria */
+            provisoria: boolean;
+            /** Origem */
+            origem: string;
+            /**
+             * Segundos
+             * @description segundos por foto, por tipo
+             */
+            segundos: {
+                [key: string]: number;
+            };
         };
         /** ReprovacaoMotivoOut */
         ReprovacaoMotivoOut: {

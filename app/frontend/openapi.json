@@ -898,7 +898,7 @@
      "fila-humana"
     ],
     "summary": "Decidir",
-    "description": "Motivo em `motivo` (enum gravado) ou em `motivo_analista` (vocabulario v2.2:\n`reflexo`, `foco`, `obstrucao`, `distancia`, `display_apagado`, `outro`).\n`tempo_decisao_ms`: do item na tela ate o clique (painel de operacao).",
+    "description": "Motivo em `motivo` (enum gravado) ou em `motivo_analista` (vocabulario v2.2:\n`reflexo`, `foco`, `obstrucao`, `distancia`, `display_apagado`, `outro`).\n`tempo_decisao_ms`: tela ativa da foto carregada ate o clique (painel de operacao).",
     "operationId": "decidir_fila_humana__leitura_id__decisao_post",
     "security": [
      {
@@ -956,7 +956,7 @@
      "fila-humana"
     ],
     "summary": "Decidir Em Lote",
-    "description": "A mesma decisao para ate 200 leituras, num clique do analista.\n\nCada id e conferido como na decisao unitaria (na fila humana e sem reserva ativa de\noutro analista) e decidido num savepoint proprio: um item recusado nao derruba os\noutros. Cada aceito ganha a sua `RevisaoHumana` (`em_lote = true`), a transicao, o\nrotulo de producao e o sorteio de auditoria, como na unitaria; tudo num commit so.\nAs leituras sao travadas em ordem de id (dois lotes concorrentes nao se travam em\nciclo); a resposta volta na ordem pedida.\n\nRecusas (`recusa`): `nao_encontrada`; `fila_mudou` (com `fila`, a fila sugerida atual\ndo item e outra: o recalculo mudou a sugestao depois da listagem); `ja_decidida_por_voce`\n(o proprio analista ja decidiu o item: reenvio); `indisponivel` (texto constante da\nunitaria, para decidida por outro, reservada por outro ou fora da fila). Com\n`chave_idempotencia`, o item que este analista ja decidiu com a mesma chave volta\n`ok=true` com a revisao gravada, se a decisao e o motivo forem os mesmos; senao,\n`chave_com_outra_decisao`. `tempo_lote_ms` dividido pelo numero de ids e o tempo\ngravado em cada revisao aceita (painel de operacao). Reenvio CONCORRENTE com a mesma\nchave: a segunda requisicao nao ve as revisoes da primeira antes do commit dela; espera o\nlock da leitura e responde `ja_decidida_por_voce` para esses itens. Nunca ha dupla\ndecisao (o lock da leitura e a checagem de status garantem).",
+    "description": "A mesma decisao para ate 200 leituras, num clique do analista.\n\nCada id e conferido como na decisao unitaria (na fila humana e sem reserva ativa de\noutro analista) e decidido num savepoint proprio: um item recusado nao derruba os\noutros. Cada aceito ganha a sua `RevisaoHumana` (`em_lote = true`), a transicao, o\nrotulo de producao e o sorteio de auditoria, como na unitaria; tudo num commit so.\nAs leituras sao travadas em ordem de id (dois lotes concorrentes nao se travam em\nciclo); a resposta volta na ordem pedida.\n\nRecusas (`recusa`): `nao_encontrada`; `fila_mudou` (com `fila`, a fila sugerida atual\ndo item e outra: o recalculo mudou a sugestao depois da listagem); `ja_decidida_por_voce`\n(o proprio analista ja decidiu o item: reenvio); `indisponivel` (texto constante da\nunitaria, para decidida por outro, reservada por outro ou fora da fila). Com\n`chave_idempotencia`, o item que este analista ja decidiu com a mesma chave volta\n`ok=true` com a revisao gravada, se a decisao e o motivo forem os mesmos; senao,\n`chave_com_outra_decisao`. `tempo_lote_ms` dividido pelos itens aceitos e o\ntempo gravado em cada revisao aceita (painel de operacao). Reenvio CONCORRENTE com a mesma\nchave: a segunda requisicao nao ve as revisoes da primeira antes do commit dela; espera o\nlock da leitura e responde `ja_decidida_por_voce` para esses itens. Nunca ha dupla\ndecisao (o lock da leitura e a checagem de status garantem).",
     "operationId": "decidir_em_lote_fila_humana_decisao_lote_post",
     "requestBody": {
      "content": {
@@ -2114,6 +2114,11 @@
       ],
       "title": "Taxa"
      },
+     "min_amostras": {
+      "type": "integer",
+      "title": "Min Amostras",
+      "description": "abaixo disso, poucos dados para a taxa"
+     },
      "por_fila": {
       "items": {
        "$ref": "#/components/schemas/AcertoFilaItemOut"
@@ -2127,6 +2132,7 @@
      "concordou",
      "total",
      "taxa",
+     "min_amostras",
      "por_fila"
     ],
     "title": "AcertoFilaOut"
@@ -3412,7 +3418,7 @@
        }
       ],
       "title": "Tempo Decisao Ms",
-      "description": "ms do item aparecer na tela ate o clique; acima de 10 min grava nulo"
+      "description": "ms de tela ativa da foto carregada ate o clique; fora de [1 s, 120 s] grava nulo"
      }
     },
     "type": "object",
@@ -3556,7 +3562,7 @@
        }
       ],
       "title": "Tempo Lote Ms",
-      "description": "ms da abertura da grade (ou do inicio da selecao) ate a confirmacao; cada item grava este tempo dividido pelo numero de itens (acima de 10 min por item, nulo)"
+      "description": "ms de tela ativa da grade na tela (ou do inicio da selecao) ate a confirmacao; cada item aceito grava este tempo dividido pelos aceitos (nulo acima de 30 min no total ou fora de [0,2 s, 120 s] por foto)"
      }
     },
     "type": "object",
@@ -4235,37 +4241,44 @@
        }
       ],
       "title": "Horas",
-      "description": "nulo sem nenhuma foto em lote com tempo medido"
+      "description": "nulo sem nenhuma foto com tempo medido e tipo"
      },
-     "fotos_contadas": {
+     "fotos_total": {
       "type": "integer",
-      "title": "Fotos Contadas"
+      "title": "Fotos Total",
+      "description": "fotos resolvidas no periodo"
      },
-     "fotos_sem_medicao": {
+     "fotos_com_tipo": {
       "type": "integer",
-      "title": "Fotos Sem Medicao",
-      "description": "fotos em lote sem tempo gravado"
+      "title": "Fotos Com Tipo"
      },
-     "fotos_sem_referencia": {
+     "fotos_medidas": {
       "type": "integer",
-      "title": "Fotos Sem Referencia",
-      "description": "fotos em lote sem tempo unitario de referencia"
+      "title": "Fotos Medidas",
+      "description": "com tipo e tempo medido: as que entram na conta"
      },
-     "referencia_inicial": {
-      "type": "boolean",
-      "title": "Referencia Inicial",
-      "description": "alguma fila usou a referencia do rotulador"
-     },
-     "min_amostras_unitarias": {
+     "fotos_sem_tipo": {
       "type": "integer",
-      "title": "Min Amostras Unitarias"
+      "title": "Fotos Sem Tipo",
+      "description": "sem foto ou sem fila sugerida: fora da conta"
      },
-     "por_fila": {
+     "referencia": {
+      "$ref": "#/components/schemas/ReferenciaOut",
+      "description": "a referencia vigente no ultimo dia"
+     },
+     "versoes_no_periodo": {
       "items": {
-       "$ref": "#/components/schemas/HorasFilaOut"
+       "type": "string"
       },
       "type": "array",
-      "title": "Por Fila"
+      "title": "Versoes No Periodo"
+     },
+     "por_tipo": {
+      "items": {
+       "$ref": "#/components/schemas/HorasTipoOut"
+      },
+      "type": "array",
+      "title": "Por Tipo"
      },
      "por_dia": {
       "items": {
@@ -4278,78 +4291,60 @@
     "type": "object",
     "required": [
      "horas",
-     "fotos_contadas",
-     "fotos_sem_medicao",
-     "fotos_sem_referencia",
-     "referencia_inicial",
-     "min_amostras_unitarias",
-     "por_fila",
+     "fotos_total",
+     "fotos_com_tipo",
+     "fotos_medidas",
+     "fotos_sem_tipo",
+     "referencia",
+     "versoes_no_periodo",
+     "por_tipo",
      "por_dia"
     ],
     "title": "HorasEconomizadasOut"
    },
-   "HorasFilaOut": {
+   "HorasTipoOut": {
     "properties": {
-     "fila": {
-      "anyOf": [
-       {
-        "$ref": "#/components/schemas/FilaSugerida"
-       },
-       {
-        "type": "null"
-       }
-      ]
-     },
-     "fotos_lote": {
-      "type": "integer",
-      "title": "Fotos Lote",
-      "description": "fotos decididas em lote nesta fila, no periodo"
-     },
-     "fotos_lote_medidas": {
-      "type": "integer",
-      "title": "Fotos Lote Medidas",
-      "description": "as que entraram na conta (tempo e referencia)"
-     },
-     "fotos_sem_referencia": {
-      "type": "integer",
-      "title": "Fotos Sem Referencia"
-     },
-     "segundos_lote_por_foto": {
-      "anyOf": [
-       {
-        "type": "number"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Segundos Lote Por Foto"
-     },
-     "amostras_unitarias": {
-      "type": "integer",
-      "title": "Amostras Unitarias",
-      "description": "decisoes uma a uma com tempo medido na fila"
-     },
-     "segundos_unitario_medido": {
-      "anyOf": [
-       {
-        "type": "number"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Segundos Unitario Medido",
-      "description": "media medida das decisoes uma a uma (todo o historico ate o fim do periodo)"
-     },
-     "referencia": {
+     "tipo": {
       "type": "string",
       "enum": [
-       "medida",
-       "inicial"
+       "sem_display",
+       "ilegivel",
+       "legivel"
       ],
-      "title": "Referencia",
-      "description": "`medida`: a media da fila (amostras >= minimo); `inicial`: o rotulador"
+      "title": "Tipo"
+     },
+     "fotos": {
+      "type": "integer",
+      "title": "Fotos",
+      "description": "fotos deste tipo resolvidas no periodo"
+     },
+     "fotos_medidas": {
+      "type": "integer",
+      "title": "Fotos Medidas",
+      "description": "as com tempo medido, as que entram na conta"
+     },
+     "segundos_sistema_por_foto": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Segundos Sistema Por Foto"
+     },
+     "segundos_referencia_por_foto": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Segundos Referencia Por Foto",
+      "description": "referencia do processo antigo aplicada (media ponderada pelos dias)"
      },
      "horas": {
       "type": "number",
@@ -4358,17 +4353,14 @@
     },
     "type": "object",
     "required": [
-     "fila",
-     "fotos_lote",
-     "fotos_lote_medidas",
-     "fotos_sem_referencia",
-     "segundos_lote_por_foto",
-     "amostras_unitarias",
-     "segundos_unitario_medido",
-     "referencia",
+     "tipo",
+     "fotos",
+     "fotos_medidas",
+     "segundos_sistema_por_foto",
+     "segundos_referencia_por_foto",
      "horas"
     ],
-    "title": "HorasFilaOut"
+    "title": "HorasTipoOut"
    },
    "InferenciaOut": {
     "properties": {
@@ -5611,7 +5603,8 @@
        "ok",
        "atencao",
        "atrasado",
-       "sem_pendencia"
+       "sem_pendencia",
+       "sem_data"
       ],
       "title": "Status"
      },
@@ -5649,7 +5642,7 @@
        }
       ],
       "title": "Prazo Em",
-      "description": "fim do dia seguinte ao da extracao (D+1)"
+      "description": "fim do dia seguinte ao da extracao (D+1, hipotese a confirmar)"
      },
      "idade_horas": {
       "anyOf": [
@@ -5673,6 +5666,11 @@
      "lotes_atrasados": {
       "type": "integer",
       "title": "Lotes Atrasados"
+     },
+     "lotes_sem_data": {
+      "type": "integer",
+      "title": "Lotes Sem Data",
+      "description": "lotes pendentes sem data de extracao (sem prazo)"
      }
     },
     "type": "object",
@@ -5684,7 +5682,8 @@
      "idade_horas",
      "pendentes_no_lote",
      "lotes_pendentes",
-     "lotes_atrasados"
+     "lotes_atrasados",
+     "lotes_sem_data"
     ],
     "title": "PrazoOut"
    },
@@ -5971,6 +5970,38 @@
      "criado_em"
     ],
     "title": "QuarentenaOut"
+   },
+   "ReferenciaOut": {
+    "properties": {
+     "versao": {
+      "type": "string",
+      "title": "Versao"
+     },
+     "provisoria": {
+      "type": "boolean",
+      "title": "Provisoria"
+     },
+     "origem": {
+      "type": "string",
+      "title": "Origem"
+     },
+     "segundos": {
+      "additionalProperties": {
+       "type": "number"
+      },
+      "type": "object",
+      "title": "Segundos",
+      "description": "segundos por foto, por tipo"
+     }
+    },
+    "type": "object",
+    "required": [
+     "versao",
+     "provisoria",
+     "origem",
+     "segundos"
+    ],
+    "title": "ReferenciaOut"
    },
    "ReprovacaoMotivoOut": {
     "properties": {

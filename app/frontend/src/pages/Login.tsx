@@ -5,6 +5,7 @@ import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { mensagemDeErro } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { EstrelaKorvian, LogoKorvian } from "../components/Marca";
+import { CLIENTE } from "../config";
 
 export function Login() {
   const { usuario, carregando, login } = useAuth();
@@ -57,7 +58,7 @@ export function Login() {
           <form onSubmit={enviar}>
             <Stack>
               <div>
-                <Text className="k-kicker">Neoenergia Pernambuco</Text>
+                <Text className="k-kicker">{CLIENTE.nome}</Text>
                 <Title order={2} className="k-titulo" mt={6}>
                   Inspeção de fotos de leitura
                 </Title>

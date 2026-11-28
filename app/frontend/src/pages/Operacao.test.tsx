@@ -117,9 +117,13 @@ describe("Operacao", () => {
     expect(p.operacao).toHaveBeenCalledWith("7d");
     // a explicacao descreve a referencia em uso
     fireEvent.click(screen.getByLabelText("como as horas são calculadas"));
-    const explicacao = await screen.findByText(/tempo do processo antigo para o tipo da foto/);
+    const explicacao = await screen.findByText(/a referência do tipo da foto menos o tempo de tela ativa/);
+    expect(explicacao).toHaveTextContent("mediana do rotulador manual");
     expect(explicacao).toHaveTextContent("sem display 1,1 s; ilegível 4,4 s; legível 6,65 s");
-    expect(explicacao).toHaveTextContent("provisória");
+    expect(explicacao).not.toHaveTextContent("processo antigo");
+    expect(screen.getByTestId("horas-contexto")).toHaveTextContent(
+      "frente à referência provisória (rotulador manual)",
+    );
   });
 
   it("selo de referencia provisoria e um botao (abre pelo teclado)", async () => {

@@ -1233,7 +1233,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/Pagina_QuarentenaOut_"
+         "$ref": "#/components/schemas/PaginaQuarentenaOut"
         }
        }
       }
@@ -1290,7 +1290,7 @@
      "quarentena"
     ],
     "summary": "Resolver Lote",
-    "description": "Resolve varios registros num commit so. Dois modos:\n\n- `ids` (1 a 500, sem repeticao): cada id volta `ok`, `nao_encontrado` ou `ja_resolvido`;\n  um recusado nao derruba os outros. As linhas sao travadas em ordem de id (dois lotes\n  concorrentes nao se travam em ciclo).\n- `filtro` (`tipo`, `severidade`, `lote`; so pendentes) + `esperado`: trava os pendentes\n  do filtro e so resolve se forem exatamente `esperado` (no maximo 20 mil); se a contagem\n  mudou desde a tela, 409 com `atual` e nada e resolvido. O supervisor nunca resolve mais\n  do que viu.\n\nGrava `resolvido_por`, `resolvido_em` e, no `detalhe`, `resolucao` (observacao) e\n`resolucao_em_lote: true`.",
+    "description": "Resolve varios registros num commit so. Dois modos:\n\n- `ids` (1 a 500, sem repeticao): cada id volta `ok`, `nao_encontrado` ou `ja_resolvido`;\n  um recusado nao derruba os outros. As linhas sao travadas em ordem de id (dois lotes\n  concorrentes nao se travam em ciclo).\n- `filtro` (`tipo`, `severidade`, `lote`; so pendentes) + `ate_id` + `esperado`: trava os\n  pendentes do filtro com id <= `ate_id` (o maior id da consulta que o supervisor viu:\n  registro que chegou depois fica de fora) e so resolve se forem exatamente `esperado` (no\n  maximo 20 mil); se a contagem do recorte mudou, 409 com `atual` e nada e resolvido. O\n  supervisor nunca resolve mais do que viu.\n\nGrava `resolvido_por`, `resolvido_em` e, no `detalhe`, `resolucao` (observacao) e\n`resolucao_em_lote: true`.",
     "operationId": "resolver_lote_quarentena_resolver_lote_post",
     "requestBody": {
      "content": {
@@ -3562,7 +3562,7 @@
        }
       ],
       "title": "Tempo Lote Ms",
-      "description": "ms de tela ativa da grade na tela (ou do inicio da selecao) ate a confirmacao; cada item aceito grava este tempo dividido pelos aceitos (nulo acima de 30 min no total ou fora de [0,2 s, 120 s] por foto)"
+      "description": "ms de tela ativa desde a grade carregada e visivel ate a confirmacao (so recomeca depois de um lote enviado ou ao trocar pagina, filtro ou tamanho); cada item aceito grava este tempo dividido pelos aceitos (nulo acima de 30 min no total ou fora de [0,2 s, 120 s] por foto)"
      }
     },
     "type": "object",
@@ -5375,6 +5375,49 @@
     ],
     "title": "NotaOut"
    },
+   "PaginaQuarentenaOut": {
+    "properties": {
+     "itens": {
+      "items": {
+       "$ref": "#/components/schemas/QuarentenaOut"
+      },
+      "type": "array",
+      "title": "Itens"
+     },
+     "total": {
+      "type": "integer",
+      "title": "Total"
+     },
+     "pagina": {
+      "type": "integer",
+      "title": "Pagina"
+     },
+     "por_pagina": {
+      "type": "integer",
+      "title": "Por Pagina"
+     },
+     "ate_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ate Id",
+      "description": "maior id do conjunto filtrado inteiro (nao so da pagina): o recorte que o supervisor ve, enviado em `/quarentena/resolver-lote` por filtro"
+     }
+    },
+    "type": "object",
+    "required": [
+     "itens",
+     "total",
+     "pagina",
+     "por_pagina"
+    ],
+    "title": "PaginaQuarentenaOut"
+   },
    "Pagina_LeituraResumoOut_": {
     "properties": {
      "itens": {
@@ -5405,37 +5448,6 @@
      "por_pagina"
     ],
     "title": "Pagina[LeituraResumoOut]"
-   },
-   "Pagina_QuarentenaOut_": {
-    "properties": {
-     "itens": {
-      "items": {
-       "$ref": "#/components/schemas/QuarentenaOut"
-      },
-      "type": "array",
-      "title": "Itens"
-     },
-     "total": {
-      "type": "integer",
-      "title": "Total"
-     },
-     "pagina": {
-      "type": "integer",
-      "title": "Pagina"
-     },
-     "por_pagina": {
-      "type": "integer",
-      "title": "Por Pagina"
-     }
-    },
-    "type": "object",
-    "required": [
-     "itens",
-     "total",
-     "pagina",
-     "por_pagina"
-    ],
-    "title": "Pagina[QuarentenaOut]"
    },
    "PainelOperacaoOut": {
     "properties": {
@@ -6081,6 +6093,19 @@
        }
       ]
      },
+     "ate_id": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 1.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ate Id",
+      "description": "maior id da consulta vista (`ate_id` da listagem)"
+     },
      "esperado": {
       "anyOf": [
        {
@@ -6109,7 +6134,7 @@
     },
     "type": "object",
     "title": "ResolverLoteQuarentenaIn",
-    "description": "Um de dois modos: `ids` (ate 500, sem repeticao) ou `filtro` + `esperado` (a contagem\nde pendentes que o supervisor viu; se mudou, 409 com a contagem atual)."
+    "description": "Um de dois modos: `ids` (ate 500, sem repeticao) ou `filtro` + `ate_id` + `esperado`\n(o recorte que o supervisor viu: os pendentes do filtro com id <= `ate_id`, que eram\n`esperado`; se a contagem do recorte mudou, 409 com a contagem atual)."
    },
    "ResolverLoteQuarentenaOut": {
     "properties": {

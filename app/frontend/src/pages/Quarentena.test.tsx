@@ -55,7 +55,13 @@ function renderizar() {
 describe("Quarentena em lote", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    q.listar.mockResolvedValue({ itens: [1, 2, 3].map(registro), total: 137, pagina: 1, por_pagina: 50 });
+    q.listar.mockResolvedValue({
+      itens: [1, 2, 3].map(registro),
+      total: 137,
+      pagina: 1,
+      por_pagina: 50,
+      ate_id: 900,
+    });
     q.resumo.mockResolvedValue({ foto_orfa: { pendentes: 137, resolvidos: 0 } });
   });
 
@@ -106,10 +112,14 @@ describe("Quarentena em lote", () => {
     expect(screen.getByTestId("contagem-selecao")).toHaveTextContent("137 selecionados");
     fireEvent.click(screen.getByTestId("btn-resolver-lote"));
     expect(await screen.findByTestId("pergunta-lote")).toHaveTextContent("Resolver 137 registros?");
+    expect(screen.getByTestId("aviso-filtro")).toHaveTextContent(
+      "Serão resolvidos 137 registros do filtro, dos quais a tela mostra só uma página",
+    );
     fireEvent.click(screen.getByTestId("confirmar-lote"));
     expect(await screen.findByTestId("resultado-lote")).toHaveTextContent("137 resolvidos, 0 recusados");
     expect(q.resolverLote).toHaveBeenCalledWith({
       filtro: { tipo: null, severidade: "bloqueante" },
+      ate_id: 900,
       esperado: 137,
       observacao: null,
     });
@@ -155,5 +165,23 @@ describe("Quarentena em lote", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Resolvidas" }));
     await waitFor(() => expect(screen.queryByTestId("btn-resolver-lote")).not.toBeInTheDocument());
     expect(screen.queryByTestId("sel-1")).not.toBeInTheDocument();
+  });
+
+  it("acima de 20 mil no filtro avisa antes e nao deixa enviar", async () => {
+    q.listar.mockResolvedValue({
+      itens: [1, 2, 3].map(registro),
+      total: 20_001,
+      pagina: 1,
+      por_pagina: 50,
+      ate_id: 99_999,
+    });
+    renderizar();
+    await screen.findByTestId("sel-1");
+    fireEvent.click(screen.getByTestId("sel-filtro"));
+    fireEvent.click(screen.getByTestId("btn-resolver-lote"));
+    expect(await screen.findByTestId("aviso-teto")).toHaveTextContent("até 20.000 registros");
+    expect(screen.getByTestId("confirmar-lote")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("confirmar-lote"));
+    expect(q.resolverLote).not.toHaveBeenCalled();
   });
 });

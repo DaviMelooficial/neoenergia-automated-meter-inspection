@@ -8,10 +8,12 @@ export type TokenOut = S["TokenOut"];
 export type LeituraOut = S["LeituraOut"];
 export type LeituraResumoOut = S["LeituraResumoOut"];
 export type PaginaLeituras = S["Pagina_LeituraResumoOut_"];
-export type PaginaQuarentena = S["Pagina_QuarentenaOut_"];
+export type PaginaQuarentena = S["PaginaQuarentenaOut"];
 export type QuarentenaOut = S["QuarentenaOut"];
 export type ResolverLoteQuarentenaIn = S["ResolverLoteQuarentenaIn"];
 export type ResolverLoteQuarentenaOut = S["ResolverLoteQuarentenaOut"];
+/** Teto do lote por filtro, o mesmo da API (`schemas.LIMITE_QUARENTENA_FILTRO`). */
+export const LIMITE_QUARENTENA_FILTRO = 20_000;
 export type RevisaoOut = S["RevisaoOut"];
 export type LoteOut = S["LoteOut"];
 export type DecisaoIn = S["DecisaoIn"];

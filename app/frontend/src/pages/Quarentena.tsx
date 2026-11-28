@@ -22,6 +22,7 @@ import { useRef, useState } from "react";
 
 import { mensagemDeErro } from "../api/client";
 import {
+  LIMITE_QUARENTENA_FILTRO,
   quarentena,
   rotuloInconsistencia,
   type QuarentenaOut,
@@ -114,6 +115,7 @@ export function Quarentena() {
   const marcadosPagina = idsPagina.filter((id) => selecionados.has(id)).length;
   const paginaToda = idsPagina.length > 0 && marcadosPagina === idsPagina.length;
   const quantidade = todosDoFiltro ? total : selecionados.size;
+  const acimaDoTeto = todosDoFiltro && total > LIMITE_QUARENTENA_FILTRO;
 
   const alternar = (id: number) => {
     setTodosDoFiltro(false);
@@ -130,12 +132,18 @@ export function Quarentena() {
   };
 
   const enviarLote = async () => {
-    if (enviandoRef.current || quantidade === 0) return; // duplo clique: um lote so
+    if (enviandoRef.current || quantidade === 0 || acimaDoTeto) return; // duplo clique: um lote so
     enviandoRef.current = true;
     setEnviando(true);
     const obs = obsLote.trim() || null;
     const pedido: ResolverLoteQuarentenaIn = todosDoFiltro
-      ? { filtro: { tipo: (tipo as TipoInconsistencia | null) ?? null, severidade: severidade ?? null }, esperado: total, observacao: obs }
+      ? {
+          filtro: { tipo: (tipo as TipoInconsistencia | null) ?? null, severidade: severidade ?? null },
+          // o recorte visto: os pendentes do filtro ate o maior id da consulta, que eram `total`
+          ate_id: lista.data?.ate_id ?? null,
+          esperado: total,
+          observacao: obs,
+        }
       : { ids: [...selecionados], observacao: obs };
     try {
       setResultado({ tipo: "ok", r: await quarentena.resolverLote(pedido) });
@@ -378,11 +386,17 @@ export function Quarentena() {
       >
         <Stack gap="sm">
           {todosDoFiltro && (
-            <Text size="sm" c="dimmed">
-              Todos os pendentes do filtro atual
-              {tipo ? ` (${rotuloInconsistencia(tipo)})` : ""}. Se a lista mudar antes da confirmação,
-              nada é resolvido.
+            <Text size="sm" data-testid="aviso-filtro">
+              Serão resolvidos {registros(quantidade)} do filtro
+              {tipo ? ` (${rotuloInconsistencia(tipo)})` : ""}, dos quais a tela mostra só uma página.
+              Se a lista mudar antes da confirmação, nada é resolvido.
             </Text>
+          )}
+          {acimaDoTeto && (
+            <Alert color="yellow" data-testid="aviso-teto">
+              O lote por filtro aceita até {registros(LIMITE_QUARENTENA_FILTRO)}. Escolha um tipo para
+              dividir o filtro.
+            </Alert>
           )}
           <Textarea
             label="Observação"
@@ -400,7 +414,12 @@ export function Quarentena() {
             <Button variant="default" onClick={() => setDialogoLote(false)} disabled={enviando}>
               Cancelar
             </Button>
-            <Button loading={enviando} onClick={() => void enviarLote()} data-testid="confirmar-lote">
+            <Button
+              loading={enviando}
+              disabled={acimaDoTeto}
+              onClick={() => void enviarLote()}
+              data-testid="confirmar-lote"
+            >
               Resolver {registros(quantidade)}
             </Button>
           </Group>

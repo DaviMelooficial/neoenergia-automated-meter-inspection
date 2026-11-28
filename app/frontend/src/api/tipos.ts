@@ -473,10 +473,11 @@ export interface paths {
          *     - `ids` (1 a 500, sem repeticao): cada id volta `ok`, `nao_encontrado` ou `ja_resolvido`;
          *       um recusado nao derruba os outros. As linhas sao travadas em ordem de id (dois lotes
          *       concorrentes nao se travam em ciclo).
-         *     - `filtro` (`tipo`, `severidade`, `lote`; so pendentes) + `esperado`: trava os pendentes
-         *       do filtro e so resolve se forem exatamente `esperado` (no maximo 20 mil); se a contagem
-         *       mudou desde a tela, 409 com `atual` e nada e resolvido. O supervisor nunca resolve mais
-         *       do que viu.
+         *     - `filtro` (`tipo`, `severidade`, `lote`; so pendentes) + `ate_id` + `esperado`: trava os
+         *       pendentes do filtro com id <= `ate_id` (o maior id da consulta que o supervisor viu:
+         *       registro que chegou depois fica de fora) e so resolve se forem exatamente `esperado` (no
+         *       maximo 20 mil); se a contagem do recorte mudou, 409 com `atual` e nada e resolvido. O
+         *       supervisor nunca resolve mais do que viu.
          *
          *     Grava `resolvido_por`, `resolvido_em` e, no `detalhe`, `resolucao` (observacao) e
          *     `resolucao_em_lote: true`.
@@ -1240,7 +1241,7 @@ export interface components {
             chave_idempotencia?: string | null;
             /**
              * Tempo Lote Ms
-             * @description ms de tela ativa da grade na tela (ou do inicio da selecao) ate a confirmacao; cada item aceito grava este tempo dividido pelos aceitos (nulo acima de 30 min no total ou fora de [0,2 s, 120 s] por foto)
+             * @description ms de tela ativa desde a grade carregada e visivel ate a confirmacao (so recomeca depois de um lote enviado ou ao trocar pagina, filtro ou tamanho); cada item aceito grava este tempo dividido pelos aceitos (nulo acima de 30 min no total ou fora de [0,2 s, 120 s] por foto)
              */
             tempo_lote_ms?: number | null;
         };
@@ -1850,21 +1851,26 @@ export interface components {
             /** Cena Esperada */
             cena_esperada: string | null;
         };
-        /** Pagina[LeituraResumoOut] */
-        Pagina_LeituraResumoOut_: {
+        /** PaginaQuarentenaOut */
+        PaginaQuarentenaOut: {
             /** Itens */
-            itens: components["schemas"]["LeituraResumoOut"][];
+            itens: components["schemas"]["QuarentenaOut"][];
             /** Total */
             total: number;
             /** Pagina */
             pagina: number;
             /** Por Pagina */
             por_pagina: number;
+            /**
+             * Ate Id
+             * @description maior id do conjunto filtrado inteiro (nao so da pagina): o recorte que o supervisor ve, enviado em `/quarentena/resolver-lote` por filtro
+             */
+            ate_id?: number | null;
         };
-        /** Pagina[QuarentenaOut] */
-        Pagina_QuarentenaOut_: {
+        /** Pagina[LeituraResumoOut] */
+        Pagina_LeituraResumoOut_: {
             /** Itens */
-            itens: components["schemas"]["QuarentenaOut"][];
+            itens: components["schemas"]["LeituraResumoOut"][];
             /** Total */
             total: number;
             /** Pagina */
@@ -2089,13 +2095,19 @@ export interface components {
         };
         /**
          * ResolverLoteQuarentenaIn
-         * @description Um de dois modos: `ids` (ate 500, sem repeticao) ou `filtro` + `esperado` (a contagem
-         *     de pendentes que o supervisor viu; se mudou, 409 com a contagem atual).
+         * @description Um de dois modos: `ids` (ate 500, sem repeticao) ou `filtro` + `ate_id` + `esperado`
+         *     (o recorte que o supervisor viu: os pendentes do filtro com id <= `ate_id`, que eram
+         *     `esperado`; se a contagem do recorte mudou, 409 com a contagem atual).
          */
         ResolverLoteQuarentenaIn: {
             /** Ids */
             ids?: number[] | null;
             filtro?: components["schemas"]["FiltroQuarentenaIn"] | null;
+            /**
+             * Ate Id
+             * @description maior id da consulta vista (`ate_id` da listagem)
+             */
+            ate_id?: number | null;
             /** Esperado */
             esperado?: number | null;
             /** Observacao */
@@ -3067,7 +3079,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Pagina_QuarentenaOut_"];
+                    "application/json": components["schemas"]["PaginaQuarentenaOut"];
                 };
             };
             /** @description Validation Error */

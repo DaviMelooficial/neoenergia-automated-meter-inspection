@@ -90,7 +90,7 @@ def test_analista_recebe_403(client, db_session, contas, lote_a):
     db_session.commit()
     h = login(client, contas["auditor"])
     assert client.post(URL, json={"ids": [a.id]}, headers=h).status_code == 403
-    r = client.post(URL, json={"filtro": {}, "esperado": 1}, headers=h)
+    r = client.post(URL, json={"filtro": {}, "ate_id": a.id, "esperado": 1}, headers=h)
     assert r.status_code == 403
     db_session.expire_all()
     assert not db_session.get(Quarentena, a.id).resolvido
@@ -106,6 +106,7 @@ def test_por_filtro_resolve_so_os_pendentes_do_filtro(client, db_session, contas
         URL,
         json={
             "filtro": {"tipo": "foto_orfa", "severidade": "informativo", "lote": lote_a.nome},
+            "ate_id": outro_lote.id,
             "esperado": 3,
             "observacao": "fotos sem registro conferidas",
         },
@@ -128,16 +129,17 @@ def test_por_filtro_com_esperado_divergente_e_409_sem_resolver(client, db_sessio
     h = login(client, contas["supervisor"])
     filtro = {"tipo": "posicao_ausente", "lote": lote_a.nome}
     # a tela viu 3, mas agora sao 4: nada e resolvido
-    r = client.post(URL, json={"filtro": filtro, "esperado": 3}, headers=h)
+    ate = pend[-1].id
+    r = client.post(URL, json={"filtro": filtro, "ate_id": ate, "esperado": 3}, headers=h)
     assert r.status_code == 409
     assert r.json()["atual"] == 4
     db_session.expire_all()
     assert not any(db_session.get(Quarentena, q.id).resolvido for q in pend)
     # com a contagem nova, resolve
-    r = client.post(URL, json={"filtro": filtro, "esperado": 4}, headers=h)
+    r = client.post(URL, json={"filtro": filtro, "ate_id": ate, "esperado": 4}, headers=h)
     assert r.status_code == 200 and r.json()["resolvidos"] == 4
     # de novo: nao ha mais pendentes, 409 com atual 0
-    r = client.post(URL, json={"filtro": filtro, "esperado": 4}, headers=h)
+    r = client.post(URL, json={"filtro": filtro, "ate_id": ate, "esperado": 4}, headers=h)
     assert r.status_code == 409 and r.json()["atual"] == 0
 
 
@@ -149,11 +151,14 @@ def test_por_filtro_com_esperado_divergente_e_409_sem_resolver(client, db_sessio
         {"ids": [1, 1]},
         {"ids": [1], "esperado": 1},
         {"filtro": {}},
-        {"filtro": {}, "esperado": 0},
-        {"filtro": {}, "esperado": LIMITE_QUARENTENA_FILTRO + 1},
-        {"ids": [1], "filtro": {}, "esperado": 1},
+        {"filtro": {}, "esperado": 1},  # sem ate_id
+        {"filtro": {}, "ate_id": 9},  # sem esperado
+        {"filtro": {}, "ate_id": 9, "esperado": 0},
+        {"filtro": {}, "ate_id": 9, "esperado": LIMITE_QUARENTENA_FILTRO + 1},
+        {"ids": [1], "ate_id": 9},
+        {"ids": [1], "filtro": {}, "ate_id": 9, "esperado": 1},
         {},
-        {"filtro": {"tipo": "inventado"}, "esperado": 1},
+        {"filtro": {"tipo": "inventado"}, "ate_id": 9, "esperado": 1},
     ],
 )
 def test_entrada_invalida_e_limites(client, contas, corpo):
@@ -185,7 +190,70 @@ def test_filtro_acima_do_teto_e_409_com_a_contagem_real(
     db_session.commit()
     r = client.post(
         URL,
-        json={"filtro": {"tipo": "codigo_nao_mapeado", "lote": lote_a.nome}, "esperado": 2},
+        json={
+            "filtro": {"tipo": "codigo_nao_mapeado", "lote": lote_a.nome},
+            "ate_id": 10**12,
+            "esperado": 2,
+        },
         headers=login(client, contas["supervisor"]),
     )
     assert r.status_code == 409 and r.json()["atual"] == 3
+
+
+def test_filtro_so_resolve_ate_o_maior_id_visto(client, db_session, contas, lote_a):
+    vistos = [registro(db_session, lote_a, tipo="posicao_invalida") for _ in range(2)]
+    db_session.commit()
+    h = login(client, contas["supervisor"])
+    filtro = {"tipo": "posicao_invalida", "lote": lote_a.nome}
+    r = client.get(
+        "/quarentena",
+        params={"tipo": "posicao_invalida", "lote": lote_a.nome, "por_pagina": 1},
+        headers=h,
+    )
+    assert r.status_code == 200
+    # ate_id e o maior id do filtro inteiro, nao so da pagina
+    assert (r.json()["total"], r.json()["ate_id"]) == (2, vistos[-1].id)
+    ate = r.json()["ate_id"]
+    # chegou um registro depois da consulta: fica de fora, e a contagem do recorte segue 2
+    novo = registro(db_session, lote_a, tipo="posicao_invalida")
+    db_session.commit()
+    r = client.post(URL, json={"filtro": filtro, "ate_id": ate, "esperado": 2}, headers=h)
+    assert r.status_code == 200 and r.json()["resolvidos"] == 2
+    db_session.expire_all()
+    assert all(db_session.get(Quarentena, q.id).resolvido for q in vistos)
+    assert not db_session.get(Quarentena, novo.id).resolvido
+
+
+def test_unitario_rele_depois_da_trava_e_da_409(client, db_session, contas, lote_a):
+    from sqlalchemy import update
+
+    a = registro(db_session, lote_a)
+    db_session.commit()
+    # a sessao tem o objeto em cache como pendente; outro supervisor resolve por fora do ORM
+    assert db_session.get(Quarentena, a.id).resolvido is False
+    db_session.execute(
+        update(Quarentena)
+        .where(Quarentena.id == a.id)
+        .values(resolvido=True, resolvido_por="usuario:outro")
+        .execution_options(synchronize_session=False)
+    )
+    r = client.post(
+        f"/quarentena/{a.id}/resolver",
+        json={"observacao": "x"},
+        headers=login(client, contas["supervisor"]),
+    )
+    assert r.status_code == 409
+    db_session.expire_all()
+    assert db_session.get(Quarentena, a.id).resolvido_por == "usuario:outro"
+
+
+def test_unitario_resolve_e_inexistente_404(client, db_session, contas, lote_a):
+    a = registro(db_session, lote_a)
+    db_session.commit()
+    h = login(client, contas["supervisor"])
+    r = client.post(f"/quarentena/{a.id}/resolver", json={"observacao": "ok"}, headers=h)
+    assert r.status_code == 200 and r.json()["resolvido"] is True
+    assert r.json()["detalhe"] == {"resolucao": "ok"}
+    r = client.post(f"/quarentena/{a.id}/resolver", json={}, headers=h)
+    assert r.status_code == 409
+    assert client.post("/quarentena/999999999/resolver", json={}, headers=h).status_code == 404

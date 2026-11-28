@@ -14,7 +14,7 @@ from inspecao.models import Lote, Quarentena
 from inspecao.schemas import (
     LIMITE_QUARENTENA_FILTRO,
     FiltroQuarentenaIn,
-    Pagina,
+    PaginaQuarentenaOut,
     QuarentenaOut,
     ResolverLoteItemOut,
     ResolverLoteQuarentenaIn,
@@ -26,7 +26,7 @@ router = APIRouter(prefix="/quarentena", tags=["quarentena"])
 DB = Annotated[Session, Depends(get_db)]
 
 
-@router.get("", response_model=Pagina[QuarentenaOut])
+@router.get("", response_model=PaginaQuarentenaOut)
 def listar(
     db: DB,
     _: Supervisor,
@@ -36,7 +36,7 @@ def listar(
     lote: str | None = None,
     pagina: int = Query(1, ge=1),
     por_pagina: int = Query(50, ge=1, le=200),
-) -> Pagina[QuarentenaOut]:
+) -> PaginaQuarentenaOut:
     base = select(Quarentena)
     if tipo:
         base = base.where(Quarentena.tipo == tipo.value)
@@ -46,11 +46,14 @@ def listar(
         base = base.where(Quarentena.resolvido.is_(resolvido))
     if lote:
         base = base.join(Lote).where(Lote.nome == lote)
-    total = db.scalar(select(func.count()).select_from(base.subquery()))
+    sub = base.subquery()
+    total, ate_id = db.execute(select(func.count(), func.max(sub.c.id))).one()
     itens = db.scalars(
         base.order_by(Quarentena.id).offset((pagina - 1) * por_pagina).limit(por_pagina)
     ).all()
-    return Pagina(itens=itens, total=total, pagina=pagina, por_pagina=por_pagina)
+    return PaginaQuarentenaOut(
+        itens=itens, total=total, pagina=pagina, por_pagina=por_pagina, ate_id=ate_id
+    )
 
 
 @router.get("/resumo")
@@ -70,8 +73,8 @@ def resumo(db: DB, _: Supervisor) -> dict[str, dict[str, int]]:
 CONTAGEM_MUDOU = "a quantidade de pendentes do filtro mudou; confira antes de resolver"
 
 
-def _pendentes_do_filtro(filtro: FiltroQuarentenaIn):
-    consulta = select(Quarentena.id).where(Quarentena.resolvido.is_(False))
+def _pendentes_do_filtro(filtro: FiltroQuarentenaIn, ate_id: int):
+    consulta = select(Quarentena.id).where(Quarentena.resolvido.is_(False), Quarentena.id <= ate_id)
     if filtro.tipo:
         consulta = consulta.where(Quarentena.tipo == filtro.tipo.value)
     if filtro.severidade:
@@ -122,10 +125,11 @@ def resolver_lote(
     - `ids` (1 a 500, sem repeticao): cada id volta `ok`, `nao_encontrado` ou `ja_resolvido`;
       um recusado nao derruba os outros. As linhas sao travadas em ordem de id (dois lotes
       concorrentes nao se travam em ciclo).
-    - `filtro` (`tipo`, `severidade`, `lote`; so pendentes) + `esperado`: trava os pendentes
-      do filtro e so resolve se forem exatamente `esperado` (no maximo 20 mil); se a contagem
-      mudou desde a tela, 409 com `atual` e nada e resolvido. O supervisor nunca resolve mais
-      do que viu.
+    - `filtro` (`tipo`, `severidade`, `lote`; so pendentes) + `ate_id` + `esperado`: trava os
+      pendentes do filtro com id <= `ate_id` (o maior id da consulta que o supervisor viu:
+      registro que chegou depois fica de fora) e so resolve se forem exatamente `esperado` (no
+      maximo 20 mil); se a contagem do recorte mudou, 409 com `atual` e nada e resolvido. O
+      supervisor nunca resolve mais do que viu.
 
     Grava `resolvido_por`, `resolvido_em` e, no `detalhe`, `resolucao` (observacao) e
     `resolucao_em_lote: true`."""
@@ -157,7 +161,7 @@ def resolver_lote(
 
     ids = list(
         db.scalars(
-            _pendentes_do_filtro(dados.filtro)
+            _pendentes_do_filtro(dados.filtro, dados.ate_id)
             .order_by(Quarentena.id)
             .limit(LIMITE_QUARENTENA_FILTRO + 1)
             .with_for_update()
@@ -169,7 +173,9 @@ def resolver_lote(
             len(ids)
             if len(ids) <= LIMITE_QUARENTENA_FILTRO
             else db.scalar(
-                select(func.count()).select_from(_pendentes_do_filtro(dados.filtro).subquery())
+                select(func.count()).select_from(
+                    _pendentes_do_filtro(dados.filtro, dados.ate_id).subquery()
+                )
             )
         )
         return JSONResponse(
@@ -185,10 +191,19 @@ def resolver_lote(
 def resolver(
     quarentena_id: int, dados: ResolverQuarentenaIn, db: DB, usuario: Supervisor
 ) -> QuarentenaOut:
-    item = db.get(Quarentena, quarentena_id)
+    # Trava a linha e relê `resolvido` depois da trava: dois supervisores (ou o unitario e um
+    # lote) ao mesmo tempo nao resolvem o mesmo registro duas vezes.
+    item = db.scalar(
+        select(Quarentena)
+        .where(Quarentena.id == quarentena_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     if item is None:
+        db.rollback()
         raise HTTPException(status.HTTP_404_NOT_FOUND, "registro nao encontrado")
     if item.resolvido:
+        db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "ja resolvido")
     item.resolvido = True
     item.resolvido_por = f"usuario:{usuario.id}"

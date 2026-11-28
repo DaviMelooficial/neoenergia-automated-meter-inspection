@@ -300,9 +300,10 @@ class DecisaoLoteIn(_MotivoIn):
     tempo_lote_ms: int | None = Field(
         default=None,
         ge=0,
-        description="ms de tela ativa da grade na tela (ou do inicio da selecao) ate a "
-        "confirmacao; cada item aceito grava este tempo dividido pelos aceitos (nulo acima de "
-        "30 min no total ou fora de [0,2 s, 120 s] por foto)",
+        description="ms de tela ativa desde a grade carregada e visivel ate a confirmacao (so "
+        "recomeca depois de um lote enviado ou ao trocar pagina, filtro ou tamanho); cada item "
+        "aceito grava este tempo dividido pelos aceitos (nulo acima de 30 min no total ou fora "
+        "de [0,2 s, 120 s] por foto)",
     )
 
     @model_validator(mode="after")
@@ -420,11 +421,15 @@ class FiltroQuarentenaIn(BaseModel):
 
 
 class ResolverLoteQuarentenaIn(BaseModel):
-    """Um de dois modos: `ids` (ate 500, sem repeticao) ou `filtro` + `esperado` (a contagem
-    de pendentes que o supervisor viu; se mudou, 409 com a contagem atual)."""
+    """Um de dois modos: `ids` (ate 500, sem repeticao) ou `filtro` + `ate_id` + `esperado`
+    (o recorte que o supervisor viu: os pendentes do filtro com id <= `ate_id`, que eram
+    `esperado`; se a contagem do recorte mudou, 409 com a contagem atual)."""
 
     ids: list[int] | None = Field(default=None, min_length=1, max_length=LIMITE_QUARENTENA_IDS)
     filtro: FiltroQuarentenaIn | None = None
+    ate_id: int | None = Field(
+        default=None, ge=1, description="maior id da consulta vista (`ate_id` da listagem)"
+    )
     esperado: int | None = Field(default=None, ge=1, le=LIMITE_QUARENTENA_FILTRO)
     observacao: str | None = Field(default=None, max_length=2000)
 
@@ -433,13 +438,21 @@ class ResolverLoteQuarentenaIn(BaseModel):
         if (self.ids is None) == (self.filtro is None):
             raise ValueError("informe `ids` ou `filtro`, nao os dois")
         if self.ids is not None:
-            if self.esperado is not None:
-                raise ValueError("`esperado` so vale com `filtro`")
+            if self.esperado is not None or self.ate_id is not None:
+                raise ValueError("`esperado` e `ate_id` so valem com `filtro`")
             if len(set(self.ids)) != len(self.ids):
                 raise ValueError("ids repetidos no lote")
-        elif self.esperado is None:
-            raise ValueError("`filtro` exige `esperado`")
+        elif self.esperado is None or self.ate_id is None:
+            raise ValueError("`filtro` exige `esperado` e `ate_id`")
         return self
+
+
+class PaginaQuarentenaOut(Pagina[QuarentenaOut]):
+    ate_id: int | None = Field(
+        default=None,
+        description="maior id do conjunto filtrado inteiro (nao so da pagina): o recorte que o "
+        "supervisor ve, enviado em `/quarentena/resolver-lote` por filtro",
+    )
 
 
 class ResolverLoteItemOut(BaseModel):

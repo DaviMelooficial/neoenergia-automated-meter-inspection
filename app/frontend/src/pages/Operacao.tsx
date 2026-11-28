@@ -30,6 +30,7 @@ import {
 } from "../api/servicos";
 import { BarrasOrdenadas, ColunasPorDia, GraficoOuTabela } from "../components/GraficosOperacao";
 import { SeloStatus } from "../components/Status";
+import { CLIENTE } from "../config";
 
 const PERIODOS: { value: PeriodoPainel; label: string }[] = [
   { value: "hoje", label: "Hoje" },
@@ -137,9 +138,11 @@ function HorasEconomizadas({ p }: { p: PainelOperacao }) {
       testid="bloco-horas"
       extra={
         <Info rotulo="como as horas são calculadas">
-          Para cada foto resolvida com tempo medido, o tempo do processo antigo para o tipo da foto (
-          {tabelaRef}) menos o tempo gasto nela no sistema, uma a uma ou em lote. Referência{" "}
-          {ref.provisoria ? "provisória" : "vigente"}: {ref.origem}.
+          Por foto resolvida com tempo medido: a referência do tipo da foto menos o tempo de tela ativa
+          gasto nela no sistema, uma a uma ou em lote.{" "}
+          {ref.provisoria
+            ? `Referência provisória até o piloto: mediana do rotulador manual (${tabelaRef}).`
+            : `Referência: ${ref.origem} (${tabelaRef}).`}
         </Info>
       }
     >
@@ -154,7 +157,9 @@ function HorasEconomizadas({ p }: { p: PainelOperacao }) {
                 ? "Ainda não há fotos resolvidas com tempo medido neste período."
                 : semGanho
                   ? `sem ganho no período: o sistema levou ${formatarHoras(-h.horas!)} a mais que a referência`
-                  : "economizadas frente ao processo antigo no período"}
+                  : ref.provisoria
+                    ? "economizadas frente à referência provisória (rotulador manual)"
+                    : "economizadas frente ao processo antigo no período"}
             </Text>
             <Text size="sm" data-testid="cobertura">
               {num(h.fotos_medidas)} de {num(h.fotos_com_tipo)} fotos resolvidas com tempo medido
@@ -428,7 +433,7 @@ export function Operacao() {
     <Stack gap="lg">
       <Group justify="space-between" align="flex-end" wrap="wrap">
         <div>
-          <Text className="k-kicker">Neoenergia Pernambuco</Text>
+          <Text className="k-kicker">{CLIENTE.nome}</Text>
           <Title order={1} className="k-titulo">
             Operação
           </Title>

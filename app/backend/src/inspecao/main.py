@@ -20,6 +20,7 @@ from inspecao.routers import (
     fila_humana,
     metricas,
     operacao,
+    painel,
     quarentena,
     rotulagem,
     usuarios,
@@ -144,6 +145,7 @@ for roteador in (
     auditoria,
     quarentena,
     metricas,
+    painel,
     rotulagem,
     usuarios,
 ):

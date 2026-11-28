@@ -309,6 +309,7 @@ export interface paths {
          * Decidir
          * @description Motivo em `motivo` (enum gravado) ou em `motivo_analista` (vocabulario v2.2:
          *     `reflexo`, `foco`, `obstrucao`, `distancia`, `display_apagado`, `outro`).
+         *     `tempo_decisao_ms`: do item na tela ate o clique (painel de operacao).
          */
         post: operations["decidir_fila_humana__leitura_id__decisao_post"];
         delete?: never;
@@ -343,10 +344,11 @@ export interface paths {
          *     unitaria, para decidida por outro, reservada por outro ou fora da fila). Com
          *     `chave_idempotencia`, o item que este analista ja decidiu com a mesma chave volta
          *     `ok=true` com a revisao gravada, se a decisao e o motivo forem os mesmos; senao,
-         *     `chave_com_outra_decisao`. Reenvio CONCORRENTE com a mesma chave: a segunda requisicao
-         *     nao ve as revisoes da primeira antes do commit dela; espera o lock da leitura e responde
-         *     `ja_decidida_por_voce` para esses itens. Nunca ha dupla decisao (o lock da leitura e a
-         *     checagem de status garantem).
+         *     `chave_com_outra_decisao`. `tempo_lote_ms` dividido pelo numero de ids e o tempo
+         *     gravado em cada revisao aceita (painel de operacao). Reenvio CONCORRENTE com a mesma
+         *     chave: a segunda requisicao nao ve as revisoes da primeira antes do commit dela; espera o
+         *     lock da leitura e responde `ja_decidida_por_voce` para esses itens. Nunca ha dupla
+         *     decisao (o lock da leitura e a checagem de status garantem).
          */
         post: operations["decidir_em_lote_fila_humana_decisao_lote_post"];
         delete?: never;
@@ -578,6 +580,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/painel/operacao": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Painel Operacao
+         * @description `periodo`: `hoje`, `7d` ou `30d` (dias de America/Recife, ate agora). Pendencias e
+         *     prazo sao do momento, nao do periodo.
+         */
+        get: operations["painel_operacao_painel_operacao_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/rotulagem/proxima": {
         parameters: {
             query?: never;
@@ -706,6 +729,27 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AcertoFilaItemOut */
+        AcertoFilaItemOut: {
+            fila: components["schemas"]["FilaSugerida"];
+            /** Concordou */
+            concordou: number;
+            /** Total */
+            total: number;
+            /** Taxa */
+            taxa: number | null;
+        };
+        /** AcertoFilaOut */
+        AcertoFilaOut: {
+            /** Concordou */
+            concordou: number;
+            /** Total */
+            total: number;
+            /** Taxa */
+            taxa: number | null;
+            /** Por Fila */
+            por_fila: components["schemas"]["AcertoFilaItemOut"][];
+        };
         /**
          * AuditoriaDecisaoOut
          * @description So a decisao do proprio segundo revisor.
@@ -1062,6 +1106,15 @@ export interface components {
             /** Min Lotes Phi */
             min_lotes_phi: number;
         };
+        /** DecididasOut */
+        DecididasOut: {
+            /** Total */
+            total: number;
+            /** Em Lote */
+            em_lote: number;
+            /** Uma A Uma */
+            uma_a_uma: number;
+        };
         /**
          * DecisaoAutomaticaAuditoriaOut
          * @description Erro da maquina num estrato (detector, politica), uma leitura auditada por estrato.
@@ -1102,6 +1155,22 @@ export interface components {
             suprimido: boolean;
         };
         /**
+         * DecisaoFilaIn
+         * @description Decisao unitaria da fila humana, com o tempo medido na tela.
+         */
+        DecisaoFilaIn: {
+            motivo?: components["schemas"]["MotivoReprovacao"] | null;
+            motivo_analista?: components["schemas"]["MotivoAnalista"] | null;
+            decisao: components["schemas"]["DecisaoHumana"];
+            /** Observacao */
+            observacao?: string | null;
+            /**
+             * Tempo Decisao Ms
+             * @description ms do item aparecer na tela ate o clique; acima de 10 min grava nulo
+             */
+            tempo_decisao_ms?: number | null;
+        };
+        /**
          * DecisaoHumana
          * @enum {string}
          */
@@ -1133,6 +1202,11 @@ export interface components {
              * @description reenvio com a mesma chave devolve as revisoes ja gravadas (ok=true)
              */
             chave_idempotencia?: string | null;
+            /**
+             * Tempo Lote Ms
+             * @description ms da abertura da grade (ou do inicio da selecao) ate a confirmacao; cada item grava este tempo dividido pelo numero de itens (acima de 10 min por item, nulo)
+             */
+            tempo_lote_ms?: number | null;
         };
         /** DecisaoLoteItemOut */
         DecisaoLoteItemOut: {
@@ -1321,6 +1395,83 @@ export interface components {
              * Format: date-time
              */
             criado_em: string;
+        };
+        /** HorasDiaOut */
+        HorasDiaOut: {
+            /**
+             * Dia
+             * Format: date
+             */
+            dia: string;
+            /** Horas */
+            horas: number;
+        };
+        /** HorasEconomizadasOut */
+        HorasEconomizadasOut: {
+            /**
+             * Horas
+             * @description nulo sem nenhuma foto em lote com tempo medido
+             */
+            horas: number | null;
+            /** Fotos Contadas */
+            fotos_contadas: number;
+            /**
+             * Fotos Sem Medicao
+             * @description fotos em lote sem tempo gravado
+             */
+            fotos_sem_medicao: number;
+            /**
+             * Fotos Sem Referencia
+             * @description fotos em lote sem tempo unitario de referencia
+             */
+            fotos_sem_referencia: number;
+            /**
+             * Referencia Inicial
+             * @description alguma fila usou a referencia do rotulador
+             */
+            referencia_inicial: boolean;
+            /** Min Amostras Unitarias */
+            min_amostras_unitarias: number;
+            /** Por Fila */
+            por_fila: components["schemas"]["HorasFilaOut"][];
+            /** Por Dia */
+            por_dia: components["schemas"]["HorasDiaOut"][];
+        };
+        /** HorasFilaOut */
+        HorasFilaOut: {
+            fila: components["schemas"]["FilaSugerida"] | null;
+            /**
+             * Fotos Lote
+             * @description fotos decididas em lote nesta fila, no periodo
+             */
+            fotos_lote: number;
+            /**
+             * Fotos Lote Medidas
+             * @description as que entraram na conta (tempo e referencia)
+             */
+            fotos_lote_medidas: number;
+            /** Fotos Sem Referencia */
+            fotos_sem_referencia: number;
+            /** Segundos Lote Por Foto */
+            segundos_lote_por_foto: number | null;
+            /**
+             * Amostras Unitarias
+             * @description decisoes uma a uma com tempo medido na fila
+             */
+            amostras_unitarias: number;
+            /**
+             * Segundos Unitario Medido
+             * @description media medida das decisoes uma a uma (todo o historico ate o fim do periodo)
+             */
+            segundos_unitario_medido: number | null;
+            /**
+             * Referencia
+             * @description `medida`: a media da fila (amostras >= minimo); `inicial`: o rotulador
+             * @enum {string}
+             */
+            referencia: "medida" | "inicial";
+            /** Horas */
+            horas: number;
         };
         /** InferenciaOut */
         InferenciaOut: {
@@ -1682,12 +1833,45 @@ export interface components {
             /** Por Pagina */
             por_pagina: number;
         };
+        /** PainelOperacaoOut */
+        PainelOperacaoOut: {
+            /**
+             * Periodo
+             * @enum {string}
+             */
+            periodo: "hoje" | "7d" | "30d";
+            /**
+             * De
+             * Format: date-time
+             */
+            de: string;
+            /**
+             * Ate
+             * Format: date-time
+             */
+            ate: string;
+            horas_economizadas: components["schemas"]["HorasEconomizadasOut"];
+            decididas: components["schemas"]["DecididasOut"];
+            /** Pendencias */
+            pendencias: components["schemas"]["PendenciaFilaOut"][];
+            prazo: components["schemas"]["PrazoOut"];
+            ritmo: components["schemas"]["RitmoOut"];
+            /** Reprovacoes Por Motivo */
+            reprovacoes_por_motivo: components["schemas"]["ReprovacaoMotivoOut"][];
+            acerto_da_fila: components["schemas"]["AcertoFilaOut"];
+        };
         /**
          * Papel
          * @description Hierarquico: ADMIN > SUPERVISOR > AUDITOR. Comparar por ORDEM_PAPEL.
          * @enum {string}
          */
         Papel: "auditor" | "supervisor" | "admin";
+        /** PendenciaFilaOut */
+        PendenciaFilaOut: {
+            fila: components["schemas"]["FilaSugerida"] | null;
+            /** Total */
+            total: number;
+        };
         /** PeriodoOut */
         PeriodoOut: {
             /** De */
@@ -1701,6 +1885,31 @@ export interface components {
             versao: string;
             /** Rodada */
             rodada?: string | null;
+        };
+        /** PrazoOut */
+        PrazoOut: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "atencao" | "atrasado" | "sem_pendencia";
+            /** Lote */
+            lote: string | null;
+            /** Extraido Em */
+            extraido_em: string | null;
+            /**
+             * Prazo Em
+             * @description fim do dia seguinte ao da extracao (D+1)
+             */
+            prazo_em: string | null;
+            /** Idade Horas */
+            idade_horas: number | null;
+            /** Pendentes No Lote */
+            pendentes_no_lote: number;
+            /** Lotes Pendentes */
+            lotes_pendentes: number;
+            /** Lotes Atrasados */
+            lotes_atrasados: number;
         };
         /** ProdutividadeOut */
         ProdutividadeOut: {
@@ -1803,6 +2012,12 @@ export interface components {
              */
             criado_em: string;
         };
+        /** ReprovacaoMotivoOut */
+        ReprovacaoMotivoOut: {
+            motivo: components["schemas"]["MotivoAnalista"];
+            /** Total */
+            total: number;
+        };
         /** ResolverQuarentenaIn */
         ResolverQuarentenaIn: {
             /** Observacao */
@@ -1893,6 +2108,36 @@ export interface components {
             politica_sugestao?: string | null;
             /** Rodada Sugestao */
             rodada_sugestao?: string | null;
+            /**
+             * Tempo Decisao Ms
+             * @description tempo medido na tela, ms
+             */
+            tempo_decisao_ms?: number | null;
+        };
+        /** RitmoAnalistaOut */
+        RitmoAnalistaOut: {
+            /** Usuario Id */
+            usuario_id: number;
+            /** Nome */
+            nome: string;
+            /** Decididas */
+            decididas: number;
+            /** Fotos Medidas */
+            fotos_medidas: number;
+            /** Horas Medidas */
+            horas_medidas: number;
+            /** Fotos Por Hora */
+            fotos_por_hora: number | null;
+        };
+        /** RitmoOut */
+        RitmoOut: {
+            /**
+             * Fotos Por Hora
+             * @description fotos por hora de decisao medida na tela
+             */
+            fotos_por_hora: number | null;
+            /** Por Analista */
+            por_analista: components["schemas"]["RitmoAnalistaOut"][];
         };
         /**
          * RodadaRotulagem
@@ -2564,7 +2809,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["DecisaoIn"];
+                "application/json": components["schemas"]["DecisaoFilaIn"];
             };
         };
         responses: {
@@ -2935,6 +3180,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConcordanciaSugestaoOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    painel_operacao_painel_operacao_get: {
+        parameters: {
+            query?: {
+                periodo?: "hoje" | "7d" | "30d";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PainelOperacaoOut"];
                 };
             };
             /** @description Validation Error */

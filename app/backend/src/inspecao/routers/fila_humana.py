@@ -43,7 +43,7 @@ from inspecao.motivo_sugerido import motivo_tem_significado_sql, politica_tem_ce
 from inspecao.rotulagem import producao
 from inspecao.routers.operacao import carregar_leitura, leitura_completa, leitura_resumo
 from inspecao.schemas import (
-    DecisaoIn,
+    DecisaoFilaIn,
     DecisaoLoteIn,
     DecisaoLoteItemOut,
     DecisaoLoteOut,
@@ -56,6 +56,7 @@ from inspecao.schemas import (
     ResumoFilaOut,
     ResumoMotivoOut,
     RevisaoOut,
+    tempo_medido,
 )
 
 router = APIRouter(prefix="/fila-humana", tags=["fila-humana"])
@@ -416,6 +417,7 @@ def _aplicar_decisao(
     observacao: str | None,
     em_lote: bool,
     chave_lote: str | None = None,
+    tempo_decisao_ms: int | None = None,
 ) -> RevisaoHumana:
     """Grava a revisao, transiciona, solta a reserva, registra o rotulo de producao e
     sorteia a auditoria, sem commit. A leitura ja esta travada e disponivel."""
@@ -430,6 +432,7 @@ def _aplicar_decisao(
         politica_sugestao=leitura.politica_sugestao,
         rodada_sugestao=leitura.rodada_sugestao,
         chave_lote=chave_lote,
+        tempo_decisao_ms=tempo_medido(tempo_decisao_ms),
     )
     db.add(revisao)
 
@@ -454,9 +457,10 @@ def _aplicar_decisao(
 @router.post(
     "/{leitura_id}/decisao", response_model=RevisaoOut, status_code=status.HTTP_201_CREATED
 )
-def decidir(leitura_id: int, dados: DecisaoIn, db: DB, usuario: Auditor) -> RevisaoOut:
+def decidir(leitura_id: int, dados: DecisaoFilaIn, db: DB, usuario: Auditor) -> RevisaoOut:
     """Motivo em `motivo` (enum gravado) ou em `motivo_analista` (vocabulario v2.2:
-    `reflexo`, `foco`, `obstrucao`, `distancia`, `display_apagado`, `outro`)."""
+    `reflexo`, `foco`, `obstrucao`, `distancia`, `display_apagado`, `outro`).
+    `tempo_decisao_ms`: do item na tela ate o clique (painel de operacao)."""
     _validar_motivo(dados.decisao, dados.motivo)
 
     leitura = db.scalar(select(Leitura).where(Leitura.id == leitura_id).with_for_update())
@@ -469,7 +473,14 @@ def decidir(leitura_id: int, dados: DecisaoIn, db: DB, usuario: Auditor) -> Revi
 
     try:
         revisao = _aplicar_decisao(
-            db, leitura, usuario, dados.decisao, dados.motivo, dados.observacao, em_lote=False
+            db,
+            leitura,
+            usuario,
+            dados.decisao,
+            dados.motivo,
+            dados.observacao,
+            em_lote=False,
+            tempo_decisao_ms=dados.tempo_decisao_ms,
         )
         db.commit()
     except IntegrityError as erro:
@@ -520,10 +531,11 @@ def decidir_em_lote(dados: DecisaoLoteIn, db: DB, usuario: Auditor) -> DecisaoLo
     unitaria, para decidida por outro, reservada por outro ou fora da fila). Com
     `chave_idempotencia`, o item que este analista ja decidiu com a mesma chave volta
     `ok=true` com a revisao gravada, se a decisao e o motivo forem os mesmos; senao,
-    `chave_com_outra_decisao`. Reenvio CONCORRENTE com a mesma chave: a segunda requisicao
-    nao ve as revisoes da primeira antes do commit dela; espera o lock da leitura e responde
-    `ja_decidida_por_voce` para esses itens. Nunca ha dupla decisao (o lock da leitura e a
-    checagem de status garantem)."""
+    `chave_com_outra_decisao`. `tempo_lote_ms` dividido pelo numero de ids e o tempo
+    gravado em cada revisao aceita (painel de operacao). Reenvio CONCORRENTE com a mesma
+    chave: a segunda requisicao nao ve as revisoes da primeira antes do commit dela; espera o
+    lock da leitura e responde `ja_decidida_por_voce` para esses itens. Nunca ha dupla
+    decisao (o lock da leitura e a checagem de status garantem)."""
     _validar_motivo(dados.decisao, dados.motivo)
     chave = dados.chave_idempotencia
     ja_gravadas: dict[int, tuple[int, str, str | None]] = {}
@@ -544,6 +556,10 @@ def decidir_em_lote(dados: DecisaoLoteIn, db: DB, usuario: Auditor) -> DecisaoLo
             )
         }
     pedida = (dados.decisao.value, dados.motivo.value if dados.motivo else None)
+    # Tempo por foto: o do lote inteiro dividido pelos itens pedidos (o analista olhou todos).
+    tempo_por_item = (
+        round(dados.tempo_lote_ms / len(dados.ids)) if dados.tempo_lote_ms is not None else None
+    )
     resultado: dict[int, DecisaoLoteItemOut] = {}
     for leitura_id in sorted(dados.ids):
         if leitura_id in ja_gravadas:
@@ -600,6 +616,7 @@ def decidir_em_lote(dados: DecisaoLoteIn, db: DB, usuario: Auditor) -> DecisaoLo
                     dados.observacao,
                     em_lote=True,
                     chave_lote=chave,
+                    tempo_decisao_ms=tempo_por_item,
                 )
         except IntegrityError:
             db.expire(leitura)

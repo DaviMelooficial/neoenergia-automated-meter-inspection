@@ -383,7 +383,13 @@ class RevisaoHumana(Base):
     """Decisao de um auditor sobre uma leitura da fila humana. Append-only."""
 
     __tablename__ = "revisoes_humanas"
-    __table_args__ = (Index("ix_revisoes_chave_lote", "usuario_id", "chave_lote"),)
+    __table_args__ = (
+        Index("ix_revisoes_chave_lote", "usuario_id", "chave_lote"),
+        CheckConstraint(
+            "tempo_decisao_ms IS NULL OR tempo_decisao_ms >= 0",
+            name="ck_revisoes_tempo_decisao_ms",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     leitura_id: Mapped[int] = mapped_column(
@@ -408,6 +414,10 @@ class RevisaoHumana(Base):
     # Chave de idempotencia do lote (opcional): reenviar o mesmo lote com a mesma chave
     # devolve as revisoes ja gravadas em vez de recusar.
     chave_lote: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Tempo de decisao medido na tela, em ms (migracao b7e4d2a9c613). Unitaria: do item na
+    # tela ate o clique. Lote: da abertura da grade (ou inicio da selecao) ate a confirmacao,
+    # dividido pelo numero de itens. Nulo = nao medido. Base das horas economizadas.
+    tempo_decisao_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     leitura: Mapped["Leitura"] = relationship(back_populates="revisoes")

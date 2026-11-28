@@ -898,7 +898,7 @@
      "fila-humana"
     ],
     "summary": "Decidir",
-    "description": "Motivo em `motivo` (enum gravado) ou em `motivo_analista` (vocabulario v2.2:\n`reflexo`, `foco`, `obstrucao`, `distancia`, `display_apagado`, `outro`).",
+    "description": "Motivo em `motivo` (enum gravado) ou em `motivo_analista` (vocabulario v2.2:\n`reflexo`, `foco`, `obstrucao`, `distancia`, `display_apagado`, `outro`).\n`tempo_decisao_ms`: do item na tela ate o clique (painel de operacao).",
     "operationId": "decidir_fila_humana__leitura_id__decisao_post",
     "security": [
      {
@@ -921,7 +921,7 @@
      "content": {
       "application/json": {
        "schema": {
-        "$ref": "#/components/schemas/DecisaoIn"
+        "$ref": "#/components/schemas/DecisaoFilaIn"
        }
       }
      }
@@ -956,7 +956,7 @@
      "fila-humana"
     ],
     "summary": "Decidir Em Lote",
-    "description": "A mesma decisao para ate 200 leituras, num clique do analista.\n\nCada id e conferido como na decisao unitaria (na fila humana e sem reserva ativa de\noutro analista) e decidido num savepoint proprio: um item recusado nao derruba os\noutros. Cada aceito ganha a sua `RevisaoHumana` (`em_lote = true`), a transicao, o\nrotulo de producao e o sorteio de auditoria, como na unitaria; tudo num commit so.\nAs leituras sao travadas em ordem de id (dois lotes concorrentes nao se travam em\nciclo); a resposta volta na ordem pedida.\n\nRecusas (`recusa`): `nao_encontrada`; `fila_mudou` (com `fila`, a fila sugerida atual\ndo item e outra: o recalculo mudou a sugestao depois da listagem); `ja_decidida_por_voce`\n(o proprio analista ja decidiu o item: reenvio); `indisponivel` (texto constante da\nunitaria, para decidida por outro, reservada por outro ou fora da fila). Com\n`chave_idempotencia`, o item que este analista ja decidiu com a mesma chave volta\n`ok=true` com a revisao gravada, se a decisao e o motivo forem os mesmos; senao,\n`chave_com_outra_decisao`. Reenvio CONCORRENTE com a mesma chave: a segunda requisicao\nnao ve as revisoes da primeira antes do commit dela; espera o lock da leitura e responde\n`ja_decidida_por_voce` para esses itens. Nunca ha dupla decisao (o lock da leitura e a\nchecagem de status garantem).",
+    "description": "A mesma decisao para ate 200 leituras, num clique do analista.\n\nCada id e conferido como na decisao unitaria (na fila humana e sem reserva ativa de\noutro analista) e decidido num savepoint proprio: um item recusado nao derruba os\noutros. Cada aceito ganha a sua `RevisaoHumana` (`em_lote = true`), a transicao, o\nrotulo de producao e o sorteio de auditoria, como na unitaria; tudo num commit so.\nAs leituras sao travadas em ordem de id (dois lotes concorrentes nao se travam em\nciclo); a resposta volta na ordem pedida.\n\nRecusas (`recusa`): `nao_encontrada`; `fila_mudou` (com `fila`, a fila sugerida atual\ndo item e outra: o recalculo mudou a sugestao depois da listagem); `ja_decidida_por_voce`\n(o proprio analista ja decidiu o item: reenvio); `indisponivel` (texto constante da\nunitaria, para decidida por outro, reservada por outro ou fora da fila). Com\n`chave_idempotencia`, o item que este analista ja decidiu com a mesma chave volta\n`ok=true` com a revisao gravada, se a decisao e o motivo forem os mesmos; senao,\n`chave_com_outra_decisao`. `tempo_lote_ms` dividido pelo numero de ids e o tempo\ngravado em cada revisao aceita (painel de operacao). Reenvio CONCORRENTE com a mesma\nchave: a segunda requisicao nao ve as revisoes da primeira antes do commit dela; espera o\nlock da leitura e responde `ja_decidida_por_voce` para esses itens. Nunca ha dupla\ndecisao (o lock da leitura e a checagem de status garantem).",
     "operationId": "decidir_em_lote_fila_humana_decisao_lote_post",
     "requestBody": {
      "content": {
@@ -1595,6 +1595,60 @@
     }
    }
   },
+  "/painel/operacao": {
+   "get": {
+    "tags": [
+     "painel"
+    ],
+    "summary": "Painel Operacao",
+    "description": "`periodo`: `hoje`, `7d` ou `30d` (dias de America/Recife, ate agora). Pendencias e\nprazo sao do momento, nao do periodo.",
+    "operationId": "painel_operacao_painel_operacao_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "periodo",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "hoje",
+        "7d",
+        "30d"
+       ],
+       "type": "string",
+       "default": "7d",
+       "title": "Periodo"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PainelOperacaoOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/rotulagem/proxima": {
    "post": {
     "tags": [
@@ -1955,6 +2009,78 @@
  },
  "components": {
   "schemas": {
+   "AcertoFilaItemOut": {
+    "properties": {
+     "fila": {
+      "$ref": "#/components/schemas/FilaSugerida"
+     },
+     "concordou": {
+      "type": "integer",
+      "title": "Concordou"
+     },
+     "total": {
+      "type": "integer",
+      "title": "Total"
+     },
+     "taxa": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Taxa"
+     }
+    },
+    "type": "object",
+    "required": [
+     "fila",
+     "concordou",
+     "total",
+     "taxa"
+    ],
+    "title": "AcertoFilaItemOut"
+   },
+   "AcertoFilaOut": {
+    "properties": {
+     "concordou": {
+      "type": "integer",
+      "title": "Concordou"
+     },
+     "total": {
+      "type": "integer",
+      "title": "Total"
+     },
+     "taxa": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Taxa"
+     },
+     "por_fila": {
+      "items": {
+       "$ref": "#/components/schemas/AcertoFilaItemOut"
+      },
+      "type": "array",
+      "title": "Por Fila"
+     }
+    },
+    "type": "object",
+    "required": [
+     "concordou",
+     "total",
+     "taxa",
+     "por_fila"
+    ],
+    "title": "AcertoFilaOut"
+   },
    "AuditoriaDecisaoOut": {
     "properties": {
      "auditoria": {
@@ -3056,6 +3182,29 @@
     ],
     "title": "CriterioDriftOut"
    },
+   "DecididasOut": {
+    "properties": {
+     "total": {
+      "type": "integer",
+      "title": "Total"
+     },
+     "em_lote": {
+      "type": "integer",
+      "title": "Em Lote"
+     },
+     "uma_a_uma": {
+      "type": "integer",
+      "title": "Uma A Uma"
+     }
+    },
+    "type": "object",
+    "required": [
+     "total",
+     "em_lote",
+     "uma_a_uma"
+    ],
+    "title": "DecididasOut"
+   },
    "DecisaoAutomaticaAuditoriaOut": {
     "properties": {
      "detector": {
@@ -3164,6 +3313,64 @@
     ],
     "title": "DecisaoAutomaticaAuditoriaOut",
     "description": "Erro da maquina num estrato (detector, politica), uma leitura auditada por estrato.\nErro de auto-rejeitada: qualquer veredito que nao seja \"reprovada por defeito de\nqualidade\" (falso positivo); de auto-aprovada: qualquer reprovada."
+   },
+   "DecisaoFilaIn": {
+    "properties": {
+     "motivo": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/MotivoReprovacao"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "motivo_analista": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/MotivoAnalista"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "decisao": {
+      "$ref": "#/components/schemas/DecisaoHumana"
+     },
+     "observacao": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 2000
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Observacao"
+     },
+     "tempo_decisao_ms": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Tempo Decisao Ms",
+      "description": "ms do item aparecer na tela ate o clique; acima de 10 min grava nulo"
+     }
+    },
+    "type": "object",
+    "required": [
+     "decisao"
+    ],
+    "title": "DecisaoFilaIn",
+    "description": "Decisao unitaria da fila humana, com o tempo medido na tela."
    },
    "DecisaoHumana": {
     "type": "string",
@@ -3287,6 +3494,19 @@
       ],
       "title": "Chave Idempotencia",
       "description": "reenvio com a mesma chave devolve as revisoes ja gravadas (ok=true)"
+     },
+     "tempo_lote_ms": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Tempo Lote Ms",
+      "description": "ms da abertura da grade (ou do inicio da selecao) ate a confirmacao; cada item grava este tempo dividido pelo numero de itens (acima de 10 min por item, nulo)"
      }
     },
     "type": "object",
@@ -3894,6 +4114,172 @@
      "criado_em"
     ],
     "title": "HistoricoOut"
+   },
+   "HorasDiaOut": {
+    "properties": {
+     "dia": {
+      "type": "string",
+      "format": "date",
+      "title": "Dia"
+     },
+     "horas": {
+      "type": "number",
+      "title": "Horas"
+     }
+    },
+    "type": "object",
+    "required": [
+     "dia",
+     "horas"
+    ],
+    "title": "HorasDiaOut"
+   },
+   "HorasEconomizadasOut": {
+    "properties": {
+     "horas": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Horas",
+      "description": "nulo sem nenhuma foto em lote com tempo medido"
+     },
+     "fotos_contadas": {
+      "type": "integer",
+      "title": "Fotos Contadas"
+     },
+     "fotos_sem_medicao": {
+      "type": "integer",
+      "title": "Fotos Sem Medicao",
+      "description": "fotos em lote sem tempo gravado"
+     },
+     "fotos_sem_referencia": {
+      "type": "integer",
+      "title": "Fotos Sem Referencia",
+      "description": "fotos em lote sem tempo unitario de referencia"
+     },
+     "referencia_inicial": {
+      "type": "boolean",
+      "title": "Referencia Inicial",
+      "description": "alguma fila usou a referencia do rotulador"
+     },
+     "min_amostras_unitarias": {
+      "type": "integer",
+      "title": "Min Amostras Unitarias"
+     },
+     "por_fila": {
+      "items": {
+       "$ref": "#/components/schemas/HorasFilaOut"
+      },
+      "type": "array",
+      "title": "Por Fila"
+     },
+     "por_dia": {
+      "items": {
+       "$ref": "#/components/schemas/HorasDiaOut"
+      },
+      "type": "array",
+      "title": "Por Dia"
+     }
+    },
+    "type": "object",
+    "required": [
+     "horas",
+     "fotos_contadas",
+     "fotos_sem_medicao",
+     "fotos_sem_referencia",
+     "referencia_inicial",
+     "min_amostras_unitarias",
+     "por_fila",
+     "por_dia"
+    ],
+    "title": "HorasEconomizadasOut"
+   },
+   "HorasFilaOut": {
+    "properties": {
+     "fila": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/FilaSugerida"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "fotos_lote": {
+      "type": "integer",
+      "title": "Fotos Lote",
+      "description": "fotos decididas em lote nesta fila, no periodo"
+     },
+     "fotos_lote_medidas": {
+      "type": "integer",
+      "title": "Fotos Lote Medidas",
+      "description": "as que entraram na conta (tempo e referencia)"
+     },
+     "fotos_sem_referencia": {
+      "type": "integer",
+      "title": "Fotos Sem Referencia"
+     },
+     "segundos_lote_por_foto": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Segundos Lote Por Foto"
+     },
+     "amostras_unitarias": {
+      "type": "integer",
+      "title": "Amostras Unitarias",
+      "description": "decisoes uma a uma com tempo medido na fila"
+     },
+     "segundos_unitario_medido": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Segundos Unitario Medido",
+      "description": "media medida das decisoes uma a uma (todo o historico ate o fim do periodo)"
+     },
+     "referencia": {
+      "type": "string",
+      "enum": [
+       "medida",
+       "inicial"
+      ],
+      "title": "Referencia",
+      "description": "`medida`: a media da fila (amostras >= minimo); `inicial`: o rotulador"
+     },
+     "horas": {
+      "type": "number",
+      "title": "Horas"
+     }
+    },
+    "type": "object",
+    "required": [
+     "fila",
+     "fotos_lote",
+     "fotos_lote_medidas",
+     "fotos_sem_referencia",
+     "segundos_lote_por_foto",
+     "amostras_unitarias",
+     "segundos_unitario_medido",
+     "referencia",
+     "horas"
+    ],
+    "title": "HorasFilaOut"
    },
    "InferenciaOut": {
     "properties": {
@@ -4970,6 +5356,72 @@
     ],
     "title": "Pagina[QuarentenaOut]"
    },
+   "PainelOperacaoOut": {
+    "properties": {
+     "periodo": {
+      "type": "string",
+      "enum": [
+       "hoje",
+       "7d",
+       "30d"
+      ],
+      "title": "Periodo"
+     },
+     "de": {
+      "type": "string",
+      "format": "date-time",
+      "title": "De"
+     },
+     "ate": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Ate"
+     },
+     "horas_economizadas": {
+      "$ref": "#/components/schemas/HorasEconomizadasOut"
+     },
+     "decididas": {
+      "$ref": "#/components/schemas/DecididasOut"
+     },
+     "pendencias": {
+      "items": {
+       "$ref": "#/components/schemas/PendenciaFilaOut"
+      },
+      "type": "array",
+      "title": "Pendencias"
+     },
+     "prazo": {
+      "$ref": "#/components/schemas/PrazoOut"
+     },
+     "ritmo": {
+      "$ref": "#/components/schemas/RitmoOut"
+     },
+     "reprovacoes_por_motivo": {
+      "items": {
+       "$ref": "#/components/schemas/ReprovacaoMotivoOut"
+      },
+      "type": "array",
+      "title": "Reprovacoes Por Motivo"
+     },
+     "acerto_da_fila": {
+      "$ref": "#/components/schemas/AcertoFilaOut"
+     }
+    },
+    "type": "object",
+    "required": [
+     "periodo",
+     "de",
+     "ate",
+     "horas_economizadas",
+     "decididas",
+     "pendencias",
+     "prazo",
+     "ritmo",
+     "reprovacoes_por_motivo",
+     "acerto_da_fila"
+    ],
+    "title": "PainelOperacaoOut"
+   },
    "Papel": {
     "type": "string",
     "enum": [
@@ -4979,6 +5431,30 @@
     ],
     "title": "Papel",
     "description": "Hierarquico: ADMIN > SUPERVISOR > AUDITOR. Comparar por ORDEM_PAPEL."
+   },
+   "PendenciaFilaOut": {
+    "properties": {
+     "fila": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/FilaSugerida"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "total": {
+      "type": "integer",
+      "title": "Total"
+     }
+    },
+    "type": "object",
+    "required": [
+     "fila",
+     "total"
+    ],
+    "title": "PendenciaFilaOut"
    },
    "PeriodoOut": {
     "properties": {
@@ -5037,6 +5513,91 @@
      "versao"
     ],
     "title": "PoliticaVigenteOut"
+   },
+   "PrazoOut": {
+    "properties": {
+     "status": {
+      "type": "string",
+      "enum": [
+       "ok",
+       "atencao",
+       "atrasado",
+       "sem_pendencia"
+      ],
+      "title": "Status"
+     },
+     "lote": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Lote"
+     },
+     "extraido_em": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Extraido Em"
+     },
+     "prazo_em": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Prazo Em",
+      "description": "fim do dia seguinte ao da extracao (D+1)"
+     },
+     "idade_horas": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Idade Horas"
+     },
+     "pendentes_no_lote": {
+      "type": "integer",
+      "title": "Pendentes No Lote"
+     },
+     "lotes_pendentes": {
+      "type": "integer",
+      "title": "Lotes Pendentes"
+     },
+     "lotes_atrasados": {
+      "type": "integer",
+      "title": "Lotes Atrasados"
+     }
+    },
+    "type": "object",
+    "required": [
+     "status",
+     "lote",
+     "extraido_em",
+     "prazo_em",
+     "idade_horas",
+     "pendentes_no_lote",
+     "lotes_pendentes",
+     "lotes_atrasados"
+    ],
+    "title": "PrazoOut"
    },
    "ProdutividadeOut": {
     "properties": {
@@ -5322,6 +5883,23 @@
     ],
     "title": "QuarentenaOut"
    },
+   "ReprovacaoMotivoOut": {
+    "properties": {
+     "motivo": {
+      "$ref": "#/components/schemas/MotivoAnalista"
+     },
+     "total": {
+      "type": "integer",
+      "title": "Total"
+     }
+    },
+    "type": "object",
+    "required": [
+     "motivo",
+     "total"
+    ],
+    "title": "ReprovacaoMotivoOut"
+   },
    "ResolverQuarentenaIn": {
     "properties": {
      "observacao": {
@@ -5577,6 +6155,18 @@
        }
       ],
       "title": "Rodada Sugestao"
+     },
+     "tempo_decisao_ms": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Tempo Decisao Ms",
+      "description": "tempo medido na tela, ms"
      }
     },
     "type": "object",
@@ -5589,6 +6179,80 @@
      "criado_em"
     ],
     "title": "RevisaoOut"
+   },
+   "RitmoAnalistaOut": {
+    "properties": {
+     "usuario_id": {
+      "type": "integer",
+      "title": "Usuario Id"
+     },
+     "nome": {
+      "type": "string",
+      "title": "Nome"
+     },
+     "decididas": {
+      "type": "integer",
+      "title": "Decididas"
+     },
+     "fotos_medidas": {
+      "type": "integer",
+      "title": "Fotos Medidas"
+     },
+     "horas_medidas": {
+      "type": "number",
+      "title": "Horas Medidas"
+     },
+     "fotos_por_hora": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Fotos Por Hora"
+     }
+    },
+    "type": "object",
+    "required": [
+     "usuario_id",
+     "nome",
+     "decididas",
+     "fotos_medidas",
+     "horas_medidas",
+     "fotos_por_hora"
+    ],
+    "title": "RitmoAnalistaOut"
+   },
+   "RitmoOut": {
+    "properties": {
+     "fotos_por_hora": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Fotos Por Hora",
+      "description": "fotos por hora de decisao medida na tela"
+     },
+     "por_analista": {
+      "items": {
+       "$ref": "#/components/schemas/RitmoAnalistaOut"
+      },
+      "type": "array",
+      "title": "Por Analista"
+     }
+    },
+    "type": "object",
+    "required": [
+     "fotos_por_hora",
+     "por_analista"
+    ],
+    "title": "RitmoOut"
    },
    "RodadaRotulagem": {
     "type": "string",

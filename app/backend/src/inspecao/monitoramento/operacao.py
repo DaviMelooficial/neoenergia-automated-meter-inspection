@@ -10,8 +10,10 @@ Horas economizadas (sistema novo x processo antigo), no periodo:
             [fotos de T resolvidas no sistema COM tempo medido x referencia do processo
              antigo para T no dia da decisao] - tempo medido gasto nessas mesmas fotos
 
-- vale para decisoes uma a uma e em lote; no lote o tempo por foto e o do lote dividido
-  pelos itens aceitos (`revisoes_humanas.tempo_decisao_ms`, so tempo de tela ativa);
+- vale para decisoes uma a uma e em lote (`revisoes_humanas.tempo_decisao_ms`, so tempo de
+  tela ativa: pausa com a aba oculta e apos 60 s sem interacao). Uma a uma: da foto carregada
+  ate o clique. Lote: da grade carregada e visivel ate a confirmacao, incluindo o tempo
+  olhando as miniaturas, dividido pelos itens aceitos;
 - o tipo e o snapshot gravado na revisao na hora da decisao (`revisoes_humanas.tipo_foto`,
   regra em `inspecao.tipo_foto`): recalculo da sugestao nao muda o passado;
 - foto sem tempo medido fica fora da conta (cobertura: X de Y fotos com tempo medido);

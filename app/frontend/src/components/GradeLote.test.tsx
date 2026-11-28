@@ -632,7 +632,7 @@ describe("GradeLote", () => {
     });
   });
 
-  it("mede o tempo do lote do inicio da selecao ate a confirmacao; lote novo recomeca", async () => {
+  it("mede o tempo do lote da grade carregada ate a confirmacao, olhando as miniaturas incluido", async () => {
     let agora = 5_000_000;
     const relogio = vi.spyOn(Date, "now").mockImplementation(() => agora);
     try {
@@ -644,25 +644,46 @@ describe("GradeLote", () => {
       }));
       renderizar();
       await screen.findByTestId("grade-lote");
-      agora += 9_000; // olhando as miniaturas antes de selecionar: a selecao recomeca o relogio
+      agora += 9_000; // olhando as miniaturas: conta, o primeiro clique nao recomeca
       fireEvent.click(sel(1));
       agora += 4_000;
-      fireEvent.click(sel(2)); // a selecao nao vazia segue contando
+      fireEvent.click(sel(2));
       agora += 2_000;
       fireEvent.click(screen.getByTestId("btn-aprovar-lote"));
       fireEvent.click(await screen.findByTestId("confirmar-lote"));
       await waitFor(() => expect(f.decidirLote).toHaveBeenCalledTimes(1));
-      expect(f.decidirLote.mock.calls[0][0].tempo_lote_ms).toBe(6_000);
+      expect(f.decidirLote.mock.calls[0][0].tempo_lote_ms).toBe(15_000);
 
-      // depois do lote: conta do zero de novo
+      // depois do lote enviado: conta do zero de novo
       servidor = ITENS.filter((l) => ![1, 2].includes(l.id));
       await waitFor(() => expect(screen.queryByTestId("item-1")).not.toBeInTheDocument());
-      fireEvent.click(sel(3));
       agora += 3_000;
+      fireEvent.click(sel(3));
       fireEvent.click(screen.getByTestId("btn-aprovar-lote"));
       fireEvent.click(await screen.findByTestId("confirmar-lote"));
       await waitFor(() => expect(f.decidirLote).toHaveBeenCalledTimes(2));
       expect(f.decidirLote.mock.calls[1][0].tempo_lote_ms).toBe(3_000);
+    } finally {
+      relogio.mockRestore();
+    }
+  });
+
+  it("desmarcar tudo e selecionar de novo nao recomeca o tempo", async () => {
+    let agora = 6_000_000;
+    const relogio = vi.spyOn(Date, "now").mockImplementation(() => agora);
+    try {
+      f.decidirLote.mockResolvedValue({ decisao: "aprovada", aceitas: 1, recusadas: 0, itens: [] });
+      renderizar();
+      await screen.findByTestId("grade-lote");
+      agora += 5_000;
+      fireEvent.click(sel(1));
+      fireEvent.click(sel(1)); // selecao volta a zero
+      agora += 1_000;
+      fireEvent.click(sel(2)); // recomeca do zero? nao
+      fireEvent.click(screen.getByTestId("btn-aprovar-lote"));
+      fireEvent.click(await screen.findByTestId("confirmar-lote"));
+      await waitFor(() => expect(f.decidirLote).toHaveBeenCalledTimes(1));
+      expect(f.decidirLote.mock.calls[0][0].tempo_lote_ms).toBe(6_000);
     } finally {
       relogio.mockRestore();
     }
@@ -676,7 +697,6 @@ describe("GradeLote", () => {
       f.decidirLote.mockResolvedValue({ decisao: "aprovada", aceitas: 1, recusadas: 0, itens: [] });
       renderizar();
       await screen.findByTestId("grade-lote");
-      fireEvent.click(sel(1));
       agora += 2_000;
       visibilidade.mockReturnValue("hidden");
       document.dispatchEvent(new Event("visibilitychange"));
@@ -686,6 +706,7 @@ describe("GradeLote", () => {
       agora += 1_000;
       fireEvent.pointerMove(window);
       agora += 300_000; // 5 min parado: so os primeiros 60 s contam
+      fireEvent.click(sel(1));
       fireEvent.click(screen.getByTestId("btn-aprovar-lote"));
       fireEvent.click(await screen.findByTestId("confirmar-lote"));
       await waitFor(() => expect(f.decidirLote).toHaveBeenCalledTimes(1));

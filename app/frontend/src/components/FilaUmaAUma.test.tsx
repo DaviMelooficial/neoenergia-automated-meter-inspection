@@ -324,6 +324,7 @@ describe("FilaUmaAUma", () => {
     try {
       renderizar();
       await screen.findByText("leitura #1");
+      await waitFor(() => expect(typeof entregar).toBe("function")); // a foto foi pedida
       agora += 8_000; // foto ainda chegando
       entregar("blob:lenta");
       await waitFor(() => expect(screen.getByTestId("visualizador").querySelector("img")).not.toBeNull());

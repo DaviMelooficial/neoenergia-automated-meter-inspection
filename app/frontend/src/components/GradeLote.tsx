@@ -261,19 +261,14 @@ export function GradeLote(p: Props) {
 
   // Lista nova (refetch, pagina, filtro de fila): a ancora antiga nao vale mais.
   useEffect(() => setAncora(null), [consulta.data]);
-  // Tempo do lote (painel de operacao): tela ativa da grade na tela, ou do inicio da selecao,
-  // ate a confirmacao. Recomeca a cada lista nova (depois de um lote, de trocar pagina ou
-  // filtro) e quando a selecao comeca do zero.
+  // Tempo do lote (painel de operacao): tela ativa (pausa com a aba oculta e na ociosidade)
+  // desde a grade carregada e visivel ate a confirmacao; o tempo olhando as miniaturas antes
+  // de selecionar conta. So recomeca com uma lista nova (troca de pagina, filtro ou tamanho)
+  // e depois de um lote enviado; nunca no primeiro clique da selecao.
   const cronometro = useCronometro();
   useEffect(() => {
     if (consulta.data) cronometro.iniciar();
   }, [cronometro, consulta.data]);
-  const vazia = selecionados.size === 0;
-  const estavaVazia = useRef(true);
-  useEffect(() => {
-    if (estavaVazia.current && !vazia) cronometro.iniciar();
-    estavaVazia.current = vazia;
-  }, [cronometro, vazia]);
 
   const naConsulta = useMemo(
     () => (consulta.data?.itens ?? []).filter((l) => !decididas.has(l.id)),

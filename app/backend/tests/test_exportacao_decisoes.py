@@ -210,3 +210,52 @@ def test_toda_decidida_tem_data_de_decisao(client, contas, db_session, decididas
     assert all(x[10] for x in decididas_csv)
     pendentes = [x for x in linhas[1:] if not x[6]]
     assert all(not x[10] for x in pendentes)
+
+
+def test_em_auditoria_exporta_tudo_marcado(client, contas, db_session, decididas):
+    """Regra do Davi: a decisao com auditoria pendente sai (entrega D+1), marcada na ultima
+    coluna; o analista fica vazio para quem nao e admin, o resto continua."""
+    from inspecao.models import AuditoriaAmostral
+
+    assert COLUNAS[-1] == "Em auditoria" and COLUNAS[-2] == "Quarentena bloqueante"
+    reprovada = db_session.scalar(
+        select(Leitura).where(Leitura.lote_id == decididas.id, Leitura.linha_csv == 3)
+    )
+    rev = db_session.scalar(select(RevisaoHumana).where(RevisaoHumana.leitura_id == reprovada.id))
+    db_session.add(
+        AuditoriaAmostral(
+            leitura_id=reprovada.id,
+            origem="fila",
+            revisao_id=rev.id,
+            revisor_original_id=rev.usuario_id,
+        )
+    )
+    db_session.flush()
+
+    def por_linha(conta):
+        linhas = baixar_csv(client, login(client, contas[conta]), lote=ls.LOTE)
+        assert linhas[0] == COLUNAS
+        return {x[1]: dict(zip(COLUNAS, x, strict=True)) for x in linhas[1:]}
+
+    sup = por_linha("supervisor")
+    assert len(sup) == 2  # nada fica de fora
+    em_aud, livre = sup["3"], sup["5"]
+    assert em_aud["Em auditoria"] == "sim" and em_aud["Analista"] == ""
+    assert em_aud["Decisão"] == "reprovada" and em_aud["Motivo"] == "Reflexo"
+    assert em_aud["Decidido em (America/Recife)"] != ""
+    assert livre["Em auditoria"] == "não" and livre["Analista"] == "Ana Analista"
+
+    adm = por_linha("admin")
+    assert adm["3"]["Em auditoria"] == "sim" and adm["3"]["Analista"] == "Ana Analista"
+
+    # XLSX: a mesma coluna no fim
+    r = client.get(
+        "/exportacoes/decisoes",
+        params={"lote": ls.LOTE, "formato": "xlsx"},
+        headers=login(client, contas["supervisor"]),
+    )
+    aba = load_workbook(io.BytesIO(r.content)).active
+    cab = [c.value for c in aba[1]]
+    assert cab == COLUNAS
+    linhas = {str(row[1]): row for row in aba.iter_rows(min_row=2, values_only=True)}
+    assert linhas["3"][-1] == "sim" and linhas["3"][COLUNAS.index("Analista")] in ("", None)

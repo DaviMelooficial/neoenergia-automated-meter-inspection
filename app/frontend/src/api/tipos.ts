@@ -542,9 +542,13 @@ export interface paths {
          * Exportar Decisoes
          * @description Uma linha por leitura decidida (lote, linha do CSV, medidores, foto, nota, decisao,
          *     motivo no vocabulario do analista, observacao, analista, data/hora em America/Recife, se
-         *     foi em lote, fila sugerida e quarentena bloqueante). `de`/`ate` (dias de Recife) filtram
-         *     pela data da decisao. `status=todas` inclui as pendentes, com a decisao vazia, e exige
-         *     `lote`.
+         *     foi em lote, fila sugerida, quarentena bloqueante e "Em auditoria"). `de`/`ate` (dias de
+         *     Recife) filtram pela data da decisao. `status=todas` inclui as pendentes, com a decisao
+         *     vazia, e exige `lote`.
+         *
+         *     Exporta tudo, marcado: a decisao com auditoria amostral pendente tambem sai (entrega D+1),
+         *     com "Em auditoria" = sim na ultima coluna; nessas linhas o analista sai vazio para quem
+         *     nao e admin, e decisao, motivo e data continuam.
          */
         get: operations["exportar_decisoes_exportacoes_decisoes_get"];
         put?: never;

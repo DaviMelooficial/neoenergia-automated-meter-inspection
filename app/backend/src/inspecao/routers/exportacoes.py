@@ -5,6 +5,12 @@ foto (pendente de combinar com a Neoenergia). A decisao e o status final da leit
 motivo, observacao, se foi em lote e a fila sugerida saem da ULTIMA revisao humana dela. Data
 e hora da decisao em America/Recife: a revisao (decisao humana) ou a transicao para o status
 final (decisao automatica, anterior a solucao v2).
+
+Auditoria amostral pendente (decisao do Davi, "exporta tudo, marcado"): a exportacao e a
+entrega D+1 ao cliente, entao toda decisao sai, inclusive a que um segundo revisor ainda vai
+conferir. A ultima coluna, "Em auditoria" (sim/nao), marca essas linhas; nelas o nome do
+analista sai vazio para quem nao e admin (decisao, motivo e data continuam). A cegueira da
+tela de Consulta nao muda.
 """
 
 import csv
@@ -28,6 +34,7 @@ from starlette.background import BackgroundTask
 from inspecao import trilha
 from inspecao.auditoria import RECIFE
 from inspecao.auth.deps import Supervisor
+from inspecao.consulta import auditoria_pendente
 from inspecao.db import get_db
 from inspecao.enums import (
     MOTIVO_REPROVACAO_PARA_ANALISTA,
@@ -49,6 +56,7 @@ from inspecao.models import (
     RevisaoHumana,
     Usuario,
 )
+from inspecao.rotulagem.servico import eh_admin
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/exportacoes", tags=["exportacoes"])
@@ -69,6 +77,8 @@ COLUNAS = [
     "Decisão em lote",
     "Fila sugerida",
     "Quarentena bloqueante",
+    # no fim, para nao deslocar as colunas que ja existiam
+    "Em auditoria",
 ]
 
 # Os mesmos rotulos da tela do analista (frontend `MOTIVOS`).
@@ -156,6 +166,7 @@ def _consulta(lote: str | None, de: date | None, ate: date | None, todas: bool):
             case((humana, rev.c.em_lote), else_=None).label("em_lote"),
             func.coalesce(rev.c.fila_sugerida, Leitura.fila_sugerida).label("fila"),
             bloqueante.label("bloqueante"),
+            and_(decidida, auditoria_pendente(Leitura.id)).label("em_auditoria"),
         )
         .select_from(Leitura)
         .join(Lote, Lote.id == Leitura.lote_id)
@@ -200,10 +211,12 @@ def _rotulo_motivo(motivo: str | None) -> str:
         return motivo
 
 
-def _linha(r) -> list[Any]:
+def _linha(r, ve_analista_em_auditoria: bool = True) -> list[Any]:
     (lote, linha, medidores, id_foto, arquivo, nota, st, motivo, obs, analista, quando,
-     em_lote, fila, bloqueante) = r  # fmt: skip
+     em_lote, fila, bloqueante, em_auditoria) = r  # fmt: skip
     decidida = st in STATUS_DECIDIDOS
+    if em_auditoria and not ve_analista_em_auditoria:
+        analista = None  # quem decidiu fica oculto ate a conferencia (so admin ve)
     rotulo_motivo = _rotulo_motivo(motivo)
     if decidida and st not in HUMANOS:
         analista = DECISAO_AUTOMATICA
@@ -222,12 +235,13 @@ def _linha(r) -> list[Any]:
         ("sim" if em_lote else "não") if em_lote is not None else "",
         ROTULO_FILA.get(fila, "") if fila else "",
         "sim" if bloqueante else "não",
+        "sim" if em_auditoria else "não",
     ]
 
 
-def _linhas(db: Session, consulta) -> Iterator[list[Any]]:
+def _linhas(db: Session, consulta, ve_tudo: bool = True) -> Iterator[list[Any]]:
     for r in db.execute(consulta.execution_options(yield_per=LOTE_LEITURA)):
-        yield _linha(r)
+        yield _linha(r, ve_tudo)
 
 
 def _csv(linhas: Iterator[list[Any]]) -> Iterator[bytes]:
@@ -299,9 +313,13 @@ def exportar_decisoes(
 ) -> StreamingResponse:
     """Uma linha por leitura decidida (lote, linha do CSV, medidores, foto, nota, decisao,
     motivo no vocabulario do analista, observacao, analista, data/hora em America/Recife, se
-    foi em lote, fila sugerida e quarentena bloqueante). `de`/`ate` (dias de Recife) filtram
-    pela data da decisao. `status=todas` inclui as pendentes, com a decisao vazia, e exige
-    `lote`."""
+    foi em lote, fila sugerida, quarentena bloqueante e "Em auditoria"). `de`/`ate` (dias de
+    Recife) filtram pela data da decisao. `status=todas` inclui as pendentes, com a decisao
+    vazia, e exige `lote`.
+
+    Exporta tudo, marcado: a decisao com auditoria amostral pendente tambem sai (entrega D+1),
+    com "Em auditoria" = sim na ultima coluna; nessas linhas o analista sai vazio para quem
+    nao e admin, e decisao, motivo e data continuam."""
     todas = status_ == "todas"
     if todas and not lote:
         raise HTTPException(
@@ -324,8 +342,9 @@ def exportar_decisoes(
             if v is not None
         },
     )
+    ve_tudo = eh_admin(usuario)  # antes do commit: depois dele o usuario expira
     db.commit()
-    linhas = _linhas(db, _consulta(lote, de, ate, todas))
+    linhas = _linhas(db, _consulta(lote, de, ate, todas), ve_tudo)
     sufixo = lote or "_".join(x.isoformat() for x in (de, ate) if x) or "todas"
     nome = f"decisoes_{sufixo}.{formato}"
     cabecalho = {"Content-Disposition": f'attachment; filename="{nome}"'}

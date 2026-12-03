@@ -1726,7 +1726,7 @@
      "exportacoes"
     ],
     "summary": "Exportar Decisoes",
-    "description": "Uma linha por leitura decidida (lote, linha do CSV, medidores, foto, nota, decisao,\nmotivo no vocabulario do analista, observacao, analista, data/hora em America/Recife, se\nfoi em lote, fila sugerida e quarentena bloqueante). `de`/`ate` (dias de Recife) filtram\npela data da decisao. `status=todas` inclui as pendentes, com a decisao vazia, e exige\n`lote`.",
+    "description": "Uma linha por leitura decidida (lote, linha do CSV, medidores, foto, nota, decisao,\nmotivo no vocabulario do analista, observacao, analista, data/hora em America/Recife, se\nfoi em lote, fila sugerida, quarentena bloqueante e \"Em auditoria\"). `de`/`ate` (dias de\nRecife) filtram pela data da decisao. `status=todas` inclui as pendentes, com a decisao\nvazia, e exige `lote`.\n\nExporta tudo, marcado: a decisao com auditoria amostral pendente tambem sai (entrega D+1),\ncom \"Em auditoria\" = sim na ultima coluna; nessas linhas o analista sai vazio para quem\nnao e admin, e decisao, motivo e data continuam.",
     "operationId": "exportar_decisoes_exportacoes_decisoes_get",
     "security": [
      {

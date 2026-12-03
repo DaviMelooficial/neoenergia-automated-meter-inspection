@@ -99,6 +99,14 @@ class Settings(BaseSettings):
         "PSP_EXTRATLEITIMPL_220526_0408",
     ]
 
+    # Retencao de fotos e dados pessoais (LGPD, leva B). DESLIGADA por padrao: o prazo depende
+    # da Neoenergia (runbook do deploy). Com RETENCAO_ATIVA=true e RETENCAO_DIAS > 0, o comando
+    # `python -m inspecao.jobs.cli retencao --executar` remove as fotos e anonimiza os medidores
+    # dos lotes sem pendencia recebidos ha mais de N dias, e apaga IP e navegador do log de
+    # acesso mais antigo que N dias. Sem --executar, so conta. Nao e agendado.
+    retencao_ativa: bool = False
+    retencao_dias: int = 0
+
     # Workers
     worker_concurrency: int = 4
     worker_poll_segundos: int = 2
@@ -129,6 +137,8 @@ class Settings(BaseSettings):
             raise ValueError("JWT_ALG precisa ser HS256, HS384 ou HS512")
         if not 0.05 <= self.auditoria_taxa <= 0.10:
             raise ValueError("AUDITORIA_TAXA precisa estar entre 0.05 e 0.10 (5% a 10%)")
+        if self.retencao_dias < 0:
+            raise ValueError("RETENCAO_DIAS nao pode ser negativo")
         if not 0.05 <= self.auditoria_taxa_auto_rejeitada <= 1.0:
             raise ValueError("AUDITORIA_TAXA_AUTO_REJEITADA precisa estar entre 0.05 e 1.0")
         if self.ambiente != "dev":

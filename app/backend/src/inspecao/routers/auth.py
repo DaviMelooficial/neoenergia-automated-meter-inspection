@@ -1,13 +1,18 @@
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from inspecao.auth import service
 from inspecao.auth.deps import UsuarioAtual, origem_da_requisicao
 from inspecao.config import get_settings
+from inspecao.consulta import decisoes_do_dia
 from inspecao.db import get_db
-from inspecao.schemas import LoginIn, TokenOut, TrocarSenhaIn, UsuarioOut
+from inspecao.enums import EventoAcesso
+from inspecao.models import LogAcesso
+from inspecao.schemas import LoginIn, MinhaContaOut, TokenOut, TrocarSenhaIn, UsuarioOut
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -89,6 +94,22 @@ def logout(
 @router.get("/me", response_model=UsuarioOut)
 def me(usuario: UsuarioAtual) -> UsuarioOut:
     return para_saida(usuario)
+
+
+@router.get("/conta", response_model=MinhaContaOut)
+def minha_conta(db: DB, usuario: UsuarioAtual) -> MinhaContaOut:
+    """Tela Minha conta: o proprio usuario, o login anterior ao atual e as decisoes de hoje."""
+    logins = db.scalars(
+        select(LogAcesso.criado_em)
+        .where(LogAcesso.usuario_id == usuario.id, LogAcesso.evento == EventoAcesso.LOGIN.value)
+        .order_by(LogAcesso.id.desc())
+        .limit(2)
+    ).all()
+    return MinhaContaOut(
+        usuario=para_saida(usuario),
+        acesso_anterior=logins[1] if len(logins) > 1 else None,
+        decisoes_hoje=decisoes_do_dia(db, usuario.id, datetime.now(UTC)),
+    )
 
 
 @router.post("/senha", status_code=status.HTTP_204_NO_CONTENT)

@@ -15,8 +15,10 @@ from inspecao.config import get_settings
 from inspecao.db import SessionLocal, engine
 from inspecao.inference.detector import DetectorMalConfigurado
 from inspecao.routers import (
+    atividades,
     auditoria,
     auth,
+    consulta,
     exportacoes,
     fila_humana,
     jobs,
@@ -25,6 +27,7 @@ from inspecao.routers import (
     notas,
     operacao,
     painel,
+    processamento,
     quarentena,
     rotulagem,
     usuarios,
@@ -145,6 +148,7 @@ def health() -> dict:
 for roteador in (
     auth,
     lotes,  # antes de operacao: /lotes/upload e /lotes/{id} ao lado de GET /lotes
+    consulta,  # antes de operacao: /leituras/exportar antes de /leituras/{id}
     operacao,
     jobs,
     notas,
@@ -156,5 +160,7 @@ for roteador in (
     painel,
     rotulagem,
     usuarios,
+    processamento,
+    atividades,
 ):
     app.include_router(roteador.router)

@@ -31,6 +31,7 @@ nunca e reaberta). So decisoes de contas reais (`contas_teste`). Decisao sem fil
 """
 
 from collections.abc import Sequence
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import select
@@ -156,9 +157,12 @@ def politicas_com_decisao(db: Session) -> list[str]:
     return sorted(versoes, key=politica_mod.ordem_da_versao)
 
 
-def concordancia_por_fila(db: Session, politica: str) -> dict[str, Any]:
+def concordancia_por_fila(
+    db: Session, politica: str, de: datetime | None = None, ate: datetime | None = None
+) -> dict[str, Any]:
     """Topo: so a `politica` (quem chama passa a pedida ou a vigente). `por_politica`:
-    todas, inclusive a do topo."""
+    todas, inclusive a do topo. `de`/`ate` (instantes, ate exclusivo): so as decisoes do
+    periodo."""
     consulta = (
         select(
             RevisaoHumana.fila_sugerida.label("fila"),
@@ -172,6 +176,10 @@ def concordancia_por_fila(db: Session, politica: str) -> dict[str, Any]:
         .join(Leitura, Leitura.id == RevisaoHumana.leitura_id)
         .where(RevisaoHumana.fila_sugerida.is_not(None), usuario_real(RevisaoHumana.usuario_id))
     )
+    if de is not None:
+        consulta = consulta.where(RevisaoHumana.criado_em >= de)
+    if ate is not None:
+        consulta = consulta.where(RevisaoHumana.criado_em < ate)
     linhas = db.execute(consulta).all()
     politicas = sorted({x.politica for x in linhas}, key=politica_mod.ordem_da_versao)
     por_politica = [{"politica": p} | _blocos(linhas, p) for p in politicas]

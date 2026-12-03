@@ -8,6 +8,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from inspecao.configuracao import regra_do_prazo
 from inspecao.enums import StatusJob, StatusLeitura, StatusLote, TipoJob
 from inspecao.ingest.batch import STATUS_DECIDIDOS, STATUS_EM_PROCESSAMENTO
 from inspecao.models import Job, Leitura, Lote, Usuario
@@ -80,6 +81,7 @@ def resumir(db: Session, lotes: Sequence[Lote], agora: datetime) -> list[dict[st
             )
         ).all()
     )
+    regra = regra_do_prazo(db)
     saida = []
     for lote in lotes:
         st = por_status.get(lote.id, {})
@@ -99,7 +101,7 @@ def resumir(db: Session, lotes: Sequence[Lote], agora: datetime) -> list[dict[st
                 "em_processamento": sum(st.get(s, 0) for s in STATUS_EM_PROCESSAMENTO),
                 "decididas": decididas,
                 "pct_concluido": decididas / total if total else None,
-                "prazo": prazo_do_lote(lote, pendentes, agora),
+                "prazo": prazo_do_lote(lote, pendentes, agora, regra),
             }
         )
     return saida

@@ -193,6 +193,33 @@
     ]
    }
   },
+  "/auth/conta": {
+   "get": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Minha Conta",
+    "description": "Tela Minha conta: o proprio usuario, o login anterior ao atual e as decisoes de hoje.",
+    "operationId": "minha_conta_auth_conta_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MinhaContaOut"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ]
+   }
+  },
   "/auth/senha": {
    "post": {
     "tags": [
@@ -357,6 +384,832 @@
         }
        }
       }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/leituras": {
+   "get": {
+    "tags": [
+     "consulta"
+    ],
+    "summary": "Listar Leituras",
+    "description": "Consulta de leituras com filtros (medidor exato, lote, nota, situacao, fila sugerida,\nperiodo pela ingestao ou pela decisao, quem decidiu) e ordenacao. Leitura com auditoria\namostral pendente sai como `decidida`, sem a decisao, para quem nao e admin.",
+    "operationId": "listar_leituras_leituras_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "ordenar",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "ingestao",
+        "decisao",
+        "lote",
+        "situacao",
+        "nota"
+       ],
+       "type": "string",
+       "default": "ingestao",
+       "title": "Ordenar"
+      }
+     },
+     {
+      "name": "direcao",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "asc",
+        "desc"
+       ],
+       "type": "string",
+       "default": "desc",
+       "title": "Direcao"
+      }
+     },
+     {
+      "name": "pagina",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "default": 1,
+       "title": "Pagina"
+      }
+     },
+     {
+      "name": "por_pagina",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 200,
+       "minimum": 1,
+       "default": 50,
+       "title": "Por Pagina"
+      }
+     },
+     {
+      "name": "medidor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 60
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "numero exato",
+       "title": "Medidor"
+      },
+      "description": "numero exato"
+     },
+     {
+      "name": "lote",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lote"
+      }
+     },
+     {
+      "name": "nota",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Nota"
+      }
+     },
+     {
+      "name": "situacao",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "pendente",
+          "aprovada",
+          "reprovada",
+          "em_processamento"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Situacao"
+      }
+     },
+     {
+      "name": "fila_sugerida",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "$ref": "#/components/schemas/FilaSugerida"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Fila Sugerida"
+      }
+     },
+     {
+      "name": "de",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "date"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "dia de Recife, inclusivo",
+       "title": "De"
+      },
+      "description": "dia de Recife, inclusivo"
+     },
+     {
+      "name": "ate",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "date"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "dia de Recife, inclusivo",
+       "title": "Ate"
+      },
+      "description": "dia de Recife, inclusivo"
+     },
+     {
+      "name": "periodo_por",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "ingestao",
+        "decisao"
+       ],
+       "type": "string",
+       "default": "ingestao",
+       "title": "Periodo Por"
+      }
+     },
+     {
+      "name": "decidido_por",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Decidido Por"
+      }
+     },
+     {
+      "name": "leitura",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "id da leitura",
+       "title": "Leitura"
+      },
+      "description": "id da leitura"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Pagina_LeituraConsultaOut_"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/leituras/exportar": {
+   "get": {
+    "tags": [
+     "consulta"
+    ],
+    "summary": "Exportar Leituras",
+    "description": "O resultado da consulta em CSV (`;`, UTF-8 com BOM, protecao de formula), com a mesma\nregra de visibilidade da tela. Fica na trilha de atividades.",
+    "operationId": "exportar_leituras_leituras_exportar_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "ordenar",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "ingestao",
+        "decisao",
+        "lote",
+        "situacao",
+        "nota"
+       ],
+       "type": "string",
+       "default": "ingestao",
+       "title": "Ordenar"
+      }
+     },
+     {
+      "name": "direcao",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "asc",
+        "desc"
+       ],
+       "type": "string",
+       "default": "desc",
+       "title": "Direcao"
+      }
+     },
+     {
+      "name": "medidor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 60
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "numero exato",
+       "title": "Medidor"
+      },
+      "description": "numero exato"
+     },
+     {
+      "name": "lote",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lote"
+      }
+     },
+     {
+      "name": "nota",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Nota"
+      }
+     },
+     {
+      "name": "situacao",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "pendente",
+          "aprovada",
+          "reprovada",
+          "em_processamento"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Situacao"
+      }
+     },
+     {
+      "name": "fila_sugerida",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "$ref": "#/components/schemas/FilaSugerida"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Fila Sugerida"
+      }
+     },
+     {
+      "name": "de",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "date"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "dia de Recife, inclusivo",
+       "title": "De"
+      },
+      "description": "dia de Recife, inclusivo"
+     },
+     {
+      "name": "ate",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "date"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "dia de Recife, inclusivo",
+       "title": "Ate"
+      },
+      "description": "dia de Recife, inclusivo"
+     },
+     {
+      "name": "periodo_por",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "ingestao",
+        "decisao"
+       ],
+       "type": "string",
+       "default": "ingestao",
+       "title": "Periodo Por"
+      }
+     },
+     {
+      "name": "decidido_por",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Decidido Por"
+      }
+     },
+     {
+      "name": "leitura",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "id da leitura",
+       "title": "Leitura"
+      },
+      "description": "id da leitura"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "text/csv": {}
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/leituras/{leitura_id}/linha-do-tempo": {
+   "get": {
+    "tags": [
+     "consulta"
+    ],
+    "summary": "Linha Do Tempo",
+    "description": "Quem fez o que e quando: historico de status, revisoes, auditorias e tratamentos de\ndivergencia. Com auditoria pendente (e quem nao e admin), so os eventos sem decisao.",
+    "operationId": "linha_do_tempo_leituras__leitura_id__linha_do_tempo_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "leitura_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Leitura Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LinhaDoTempoOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/leituras/{leitura_id}/reabrir": {
+   "post": {
+    "tags": [
+     "consulta"
+    ],
+    "summary": "Reabrir",
+    "description": "Supervisor e acima: devolve a leitura decidida para a fila humana, com motivo. Recusa\ncom auditoria pendente ou leitura reservada. O papel auditor so DESFAZ a propria decisao\numa a uma, nos segundos seguintes a ela (`consulta.JANELA_DESFAZER`); qualquer recusa ao\nanalista e o mesmo texto.",
+    "operationId": "reabrir_leituras__leitura_id__reabrir_post",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "leitura_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Leitura Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ReabrirIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ReaberturaOut"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "recusada; `detail` diz o motivo"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/divergencias": {
+   "get": {
+    "tags": [
+     "consulta"
+    ],
+    "summary": "Listar Divergencias",
+    "description": "Decisoes do analista em que o segundo revisor da auditoria amostral decidiu o outro lado.\nSo depois da auditoria decidida: a pendente nao aparece.",
+    "operationId": "listar_divergencias_divergencias_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "situacao",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "pendente",
+        "reaberta",
+        "mantida",
+        "superada",
+        "todas"
+       ],
+       "type": "string",
+       "description": "padrao: so as pendentes",
+       "default": "pendente",
+       "title": "Situacao"
+      },
+      "description": "padrao: so as pendentes"
+     },
+     {
+      "name": "lote",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lote"
+      }
+     },
+     {
+      "name": "pagina",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "default": 1,
+       "title": "Pagina"
+      }
+     },
+     {
+      "name": "por_pagina",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 200,
+       "minimum": 1,
+       "default": 50,
+       "title": "Por Pagina"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Pagina_DivergenciaOut_"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/divergencias/{codigo}/reabrir": {
+   "post": {
+    "tags": [
+     "consulta"
+    ],
+    "summary": "Reabrir Divergencia",
+    "description": "Reabre a leitura da divergencia (como `/leituras/{id}/reabrir`) e registra o\ntratamento `reaberta`.",
+    "operationId": "reabrir_divergencia_divergencias__codigo__reabrir_post",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "codigo",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Codigo"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ReabrirIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ReaberturaOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/divergencias/{codigo}/manter": {
+   "post": {
+    "tags": [
+     "consulta"
+    ],
+    "summary": "Manter Divergencia",
+    "description": "A decisao do analista fica: registra o tratamento `mantida` (quem, quando e o motivo,\nse dado) e a trilha de atividades.",
+    "operationId": "manter_divergencia_divergencias__codigo__manter_post",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "codigo",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Codigo"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ManterDivergenciaIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "204": {
+      "description": "Successful Response"
      },
      "422": {
       "description": "Validation Error",
@@ -926,7 +1779,7 @@
      "fila-humana"
     ],
     "summary": "Listar",
-    "description": "Itens livres para o usuario. Com `fila`, so a fila sugerida pedida, ordenada pelo\nscore (`sugere_reprovar`: maior p_reprovar primeiro; `confirmar_leitura`: menor\nprimeiro); `ordenar` desempata e e a ordem das outras filas.",
+    "description": "Itens livres para o usuario. Com `fila`, so a fila sugerida pedida, ordenada pelo\nscore (`sugere_reprovar`: maior p_reprovar primeiro; `confirmar_leitura`: menor\nprimeiro) e desempatada pela data do lote, salvo `ordenar` explicito. `medidor`: so a\nleitura daquele numero de medidor.",
     "operationId": "listar_fila_humana_get",
     "security": [
      {
@@ -1049,18 +1902,46 @@
       "description": "so leituras com esta cena prevista, de politica com cena (a v3; a v1 grava cena em outro vocabulario e fica de fora)"
      },
      {
+      "name": "medidor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 60
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "so a leitura deste medidor (numero exato)",
+       "title": "Medidor"
+      },
+      "description": "so a leitura deste medidor (numero exato)"
+     },
+     {
       "name": "ordenar",
       "in": "query",
       "required": false,
       "schema": {
-       "enum": [
-        "antigas",
-        "recentes"
+       "anyOf": [
+        {
+         "enum": [
+          "antigas",
+          "recentes",
+          "score"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
        ],
-       "type": "string",
-       "default": "antigas",
+       "description": "`score`: o score da fila (sem `fila`, maior p_reprovar primeiro); `antigas`/`recentes`: so pela data do lote; vazio: score com `fila`, senao antigas",
        "title": "Ordenar"
-      }
+      },
+      "description": "`score`: o score da fila (sem `fila`, maior p_reprovar primeiro); `antigas`/`recentes`: so pela data do lote; vazio: score com `fila`, senao antigas"
      },
      {
       "name": "pagina",
@@ -1314,6 +2195,25 @@
        "title": "Cena"
       },
       "description": "so leituras com esta cena prevista, de politica com cena (a v3; a v1 grava cena em outro vocabulario e fica de fora)"
+     },
+     {
+      "name": "medidor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 60
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "so a leitura deste medidor (numero exato)",
+       "title": "Medidor"
+      },
+      "description": "so a leitura deste medidor (numero exato)"
      }
     ],
     "responses": {
@@ -1693,6 +2593,43 @@
       }
      },
      {
+      "name": "medidor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 60
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "numero exato do medidor",
+       "title": "Medidor"
+      },
+      "description": "numero exato do medidor"
+     },
+     {
+      "name": "leitura",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "id da leitura",
+       "title": "Leitura"
+      },
+      "description": "id da leitura"
+     },
+     {
       "name": "pagina",
       "in": "query",
       "required": false,
@@ -1725,6 +2662,143 @@
          "$ref": "#/components/schemas/PaginaQuarentenaOut"
         }
        }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/quarentena/exportar": {
+   "get": {
+    "tags": [
+     "quarentena"
+    ],
+    "summary": "Exportar",
+    "description": "Os registros do filtro da tela em CSV (`;`, UTF-8 com BOM, protecao de formula).",
+    "operationId": "exportar_quarentena_exportar_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "tipo",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "$ref": "#/components/schemas/TipoInconsistencia"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Tipo"
+      }
+     },
+     {
+      "name": "severidade",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "$ref": "#/components/schemas/Severidade"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Severidade"
+      }
+     },
+     {
+      "name": "resolvido",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": false,
+       "title": "Resolvido"
+      }
+     },
+     {
+      "name": "lote",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lote"
+      }
+     },
+     {
+      "name": "medidor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 60
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "numero exato do medidor",
+       "title": "Medidor"
+      },
+      "description": "numero exato do medidor"
+     },
+     {
+      "name": "leitura",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "id da leitura",
+       "title": "Leitura"
+      },
+      "description": "id da leitura"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "text/csv": {}
       }
      },
      "422": {
@@ -2083,7 +3157,7 @@
      "metricas"
     ],
     "summary": "Concordancia Sugestao",
-    "description": "Por fila sugerida: decisoes do analista, concordancia com o lado sugerido e acerto\ndo motivo sugerido (top-1 e top-2, amplo e no vocabulario do modelo). Unitarias no\nprincipal, lote a parte, e por politica. O topo e de uma politica so: a pedida ou, sem\n`politica`, a vigente (detector configurado; sem ele, 503 com `politicas`, as que tem\ndecisao, para a consulta historica). Definicao em\n`monitoramento.sugestao`.",
+    "description": "Por fila sugerida: decisoes do analista, concordancia com o lado sugerido e acerto\ndo motivo sugerido (top-1 e top-2, amplo e no vocabulario do modelo). Unitarias no\nprincipal, lote a parte, e por politica. O topo e de uma politica so: a pedida ou, sem\n`politica`, a vigente (detector configurado; sem ele, 503 com `politicas`, as que tem\ndecisao, para a consulta historica). Definicao em\n`monitoramento.sugestao`. `de`/`ate` (dias de Recife, inclusivos): so as decisoes do\nperiodo.",
     "operationId": "concordancia_sugestao_metricas_sugestao_get",
     "security": [
      {
@@ -2108,6 +3182,44 @@
        "title": "Politica"
       },
       "description": "so as sugestoes desta politica (ex.: politica@v3)"
+     },
+     {
+      "name": "de",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "date"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "dia de Recife, inclusivo",
+       "title": "De"
+      },
+      "description": "dia de Recife, inclusivo"
+     },
+     {
+      "name": "ate",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "date"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "dia de Recife, inclusivo",
+       "title": "Ate"
+      },
+      "description": "dia de Recife, inclusivo"
      }
     ],
     "responses": {
@@ -2140,7 +3252,7 @@
      "painel"
     ],
     "summary": "Painel Operacao",
-    "description": "`periodo`: `hoje`, `7d` ou `30d` (dias de America/Recife, ate agora). Pendencias e\nprazo sao do momento, nao do periodo.",
+    "description": "`periodo`: `hoje`, `7d` ou `30d` (dias de America/Recife, ate agora), ou `personalizado`\ncom `de` e `ate` (dias de Recife, inclusivos; ate 366 dias). Pendencias e prazo sao do\nmomento, nao do periodo.",
     "operationId": "painel_operacao_painel_operacao_get",
     "security": [
      {
@@ -2156,12 +3268,51 @@
        "enum": [
         "hoje",
         "7d",
-        "30d"
+        "30d",
+        "personalizado"
        ],
        "type": "string",
        "default": "7d",
        "title": "Periodo"
       }
+     },
+     {
+      "name": "de",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "date"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "so com periodo=personalizado",
+       "title": "De"
+      },
+      "description": "so com periodo=personalizado"
+     },
+     {
+      "name": "ate",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "date"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "so com periodo=personalizado",
+       "title": "Ate"
+      },
+      "description": "so com periodo=personalizado"
      }
     ],
     "responses": {
@@ -2176,16 +3327,36 @@
       }
      },
      "422": {
-      "description": "Validation Error",
+      "description": "periodo personalizado sem de/ate, invertido ou longo"
+     }
+    }
+   }
+  },
+  "/painel/prazo": {
+   "get": {
+    "tags": [
+     "painel"
+    ],
+    "summary": "Resumo Do Prazo",
+    "description": "Lotes com pendencia atrasados e em atencao pela regra vigente (aviso do menu Lotes).",
+    "operationId": "resumo_do_prazo_painel_prazo_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
+         "$ref": "#/components/schemas/ResumoPrazoOut"
         }
        }
       }
      }
-    }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ]
    }
   },
   "/rotulagem/proxima": {
@@ -2420,6 +3591,7 @@
      "usuarios"
     ],
     "summary": "Listar",
+    "description": "Todos os usuarios, com o ultimo login (`ultimo_acesso`).",
     "operationId": "listar_usuarios_get",
     "responses": {
      "200": {
@@ -2488,6 +3660,37 @@
     ]
    }
   },
+  "/usuarios/nomes": {
+   "get": {
+    "tags": [
+     "usuarios"
+    ],
+    "summary": "Nomes",
+    "description": "Id, nome e papel de todos (sem e-mail): o filtro \"decidido por\" da Consulta e do\nregistro de atividades.",
+    "operationId": "nomes_usuarios_nomes_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/UsuarioNomeOut"
+         },
+         "type": "array",
+         "title": "Response Nomes Usuarios Nomes Get"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ]
+   }
+  },
   "/usuarios/{usuario_id}": {
    "patch": {
     "tags": [
@@ -2543,6 +3746,428 @@
       }
      }
     }
+   }
+  },
+  "/processamento/saude": {
+   "get": {
+    "tags": [
+     "processamento"
+    ],
+    "summary": "Saude",
+    "description": "Banco, storage, modelo (detector e politica vigente) e worker (pelo ultimo job\nconcluido e pela fila).",
+    "operationId": "saude_processamento_saude_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SaudeOut"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ]
+   }
+  },
+  "/processamento/lotes/{lote_id}/triagem": {
+   "post": {
+    "tags": [
+     "processamento"
+    ],
+    "summary": "Reprocessar Triagem",
+    "description": "O `reprocessar` da CLI: enfileira a triagem das leituras do lote que ainda estao\n`recebida` ou sem resultado do detector atual. Nao reabre decisao humana.",
+    "operationId": "reprocessar_triagem_processamento_lotes__lote_id__triagem_post",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "lote_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Lote Id"
+      }
+     }
+    ],
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/JobOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/processamento/lotes/{lote_id}/recalcular": {
+   "post": {
+    "tags": [
+     "processamento"
+    ],
+    "summary": "Recalcular",
+    "description": "Reaplica uma politica aos resultados gravados do lote, sem reabrir imagem: so muda a\nfila sugerida do que esta pendente. A politica e validada como na CLI\n(`jobs.cli.payload_recalcular`); vazia, vale a do worker que pegar o job.",
+    "operationId": "recalcular_processamento_lotes__lote_id__recalcular_post",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "lote_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Lote Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RecalcularIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/JobOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "politica inexistente ou que nao casa com o detector"
+     }
+    }
+   }
+  },
+  "/processamento/auditoria/sortear": {
+   "post": {
+    "tags": [
+     "processamento"
+    ],
+    "summary": "Sortear Auditoria",
+    "description": "O `auditoria-sortear` da CLI: sorteia para segundo revisor as decisoes ainda sem\nsorteio. Idempotente; contas de teste ficam de fora.",
+    "operationId": "sortear_auditoria_processamento_auditoria_sortear_post",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": {
+          "type": "integer"
+         },
+         "type": "object",
+         "title": "Response Sortear Auditoria Processamento Auditoria Sortear Post"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ]
+   }
+  },
+  "/processamento/prazo": {
+   "get": {
+    "tags": [
+     "processamento"
+    ],
+    "summary": "Obter Prazo",
+    "operationId": "obter_prazo_processamento_prazo_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RegraPrazoOut"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ]
+   },
+   "put": {
+    "tags": [
+     "processamento"
+    ],
+    "summary": "Gravar Prazo",
+    "description": "Muda a regra do prazo para todas as telas (Lotes, Operacao, aviso do menu).",
+    "operationId": "gravar_prazo_processamento_prazo_put",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RegraPrazoIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RegraPrazoOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ]
+   }
+  },
+  "/processamento/retencao": {
+   "get": {
+    "tags": [
+     "processamento"
+    ],
+    "summary": "Obter Retencao",
+    "description": "A configuracao da retencao (do servidor, nao da tela) e quanto ela alcancaria hoje.",
+    "operationId": "obter_retencao_processamento_retencao_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RetencaoOut"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ]
+   }
+  },
+  "/registro-atividades": {
+   "get": {
+    "tags": [
+     "registro-atividades"
+    ],
+    "summary": "Listar",
+    "description": "Do mais recente para o mais antigo. Inclui login, logout, falhas de login e troca de\nsenha (de `log_acesso`); o refresh de token fica de fora.",
+    "operationId": "listar_registro_atividades_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "usuario",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "id do usuario",
+       "title": "Usuario"
+      },
+      "description": "id do usuario"
+     },
+     {
+      "name": "acao",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "uma das acoes de `/acoes`",
+       "title": "Acao"
+      },
+      "description": "uma das acoes de `/acoes`"
+     },
+     {
+      "name": "de",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "date"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "dia de Recife, inclusivo",
+       "title": "De"
+      },
+      "description": "dia de Recife, inclusivo"
+     },
+     {
+      "name": "ate",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "date"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "dia de Recife, inclusivo",
+       "title": "Ate"
+      },
+      "description": "dia de Recife, inclusivo"
+     },
+     {
+      "name": "pagina",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "default": 1,
+       "title": "Pagina"
+      }
+     },
+     {
+      "name": "por_pagina",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 200,
+       "minimum": 1,
+       "default": 50,
+       "title": "Por Pagina"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Pagina_AtividadeOut_"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/registro-atividades/acoes": {
+   "get": {
+    "tags": [
+     "registro-atividades"
+    ],
+    "summary": "Acoes",
+    "description": "As acoes que o filtro aceita.",
+    "operationId": "acoes_registro_atividades_acoes_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "type": "string"
+         },
+         "type": "array",
+         "title": "Response Acoes Registro Atividades Acoes Get"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ]
    }
   }
  },
@@ -2625,6 +4250,113 @@
      "por_fila"
     ],
     "title": "AcertoFilaOut"
+   },
+   "AtividadeOut": {
+    "properties": {
+     "fonte": {
+      "type": "string",
+      "enum": [
+       "atividade",
+       "acesso"
+      ],
+      "title": "Fonte"
+     },
+     "id": {
+      "type": "integer",
+      "title": "Id"
+     },
+     "quando": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Quando"
+     },
+     "usuario_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Usuario Id"
+     },
+     "usuario_nome": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Usuario Nome"
+     },
+     "acao": {
+      "type": "string",
+      "title": "Acao"
+     },
+     "alvo_tipo": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Alvo Tipo"
+     },
+     "alvo_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Alvo Id"
+     },
+     "detalhe": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Detalhe"
+     },
+     "identificador": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Identificador",
+      "description": "e-mail digitado numa tentativa de login sem usuario"
+     }
+    },
+    "type": "object",
+    "required": [
+     "fonte",
+     "id",
+     "quando",
+     "usuario_id",
+     "usuario_nome",
+     "acao",
+     "alvo_tipo",
+     "alvo_id",
+     "detalhe"
+    ],
+    "title": "AtividadeOut",
+    "description": "Uma linha do registro de atividades: `fonte` `atividade` (eventos_admin) ou `acesso`\n(log_acesso: login, logout, falhas e troca de senha)."
    },
    "AuditoriaDecisaoOut": {
     "properties": {
@@ -2995,6 +4727,30 @@
     ],
     "title": "CenaPrevista",
     "description": "Cena prevista pelo detector da v3 (`inference.politica.CENAS_V2`). Em `sem_display`\no motivo sugerido nao tem significado: nao ha display para reflexo, foco etc."
+   },
+   "ComponenteSaudeOut": {
+    "properties": {
+     "ok": {
+      "type": "boolean",
+      "title": "Ok"
+     },
+     "detalhe": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Detalhe"
+     }
+    },
+    "type": "object",
+    "required": [
+     "ok"
+    ],
+    "title": "ComponenteSaudeOut"
    },
    "ConcordanciaAuditoriaOut": {
     "properties": {
@@ -4281,6 +6037,34 @@
     ],
     "title": "DecisoesDetectorOut"
    },
+   "DecisoesHojeOut": {
+    "properties": {
+     "total": {
+      "type": "integer",
+      "title": "Total"
+     },
+     "aprovadas": {
+      "type": "integer",
+      "title": "Aprovadas"
+     },
+     "reprovadas": {
+      "type": "integer",
+      "title": "Reprovadas"
+     },
+     "em_lote": {
+      "type": "integer",
+      "title": "Em Lote"
+     }
+    },
+    "type": "object",
+    "required": [
+     "total",
+     "aprovadas",
+     "reprovadas",
+     "em_lote"
+    ],
+    "title": "DecisoesHojeOut"
+   },
    "DecisoesLoteOut": {
     "properties": {
      "com_foto": {
@@ -4423,6 +6207,154 @@
     "title": "DiagnosticoZonaOut",
     "description": "Erro que a faixa p_ruim <= limiar teria no Lab 2 (dentro da amostra). Nao e limiar."
    },
+   "DivergenciaOut": {
+    "properties": {
+     "auditoria": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Auditoria"
+     },
+     "leitura_id": {
+      "type": "integer",
+      "title": "Leitura Id"
+     },
+     "lote": {
+      "type": "string",
+      "title": "Lote"
+     },
+     "linha_csv": {
+      "type": "integer",
+      "title": "Linha Csv"
+     },
+     "medidores": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Medidores"
+     },
+     "analista_id": {
+      "type": "integer",
+      "title": "Analista Id"
+     },
+     "analista_nome": {
+      "type": "string",
+      "title": "Analista Nome"
+     },
+     "decisao_analista": {
+      "$ref": "#/components/schemas/DecisaoHumana"
+     },
+     "motivo_analista": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/MotivoAnalista"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "decidida_em": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Decidida Em"
+     },
+     "revisor_id": {
+      "type": "integer",
+      "title": "Revisor Id"
+     },
+     "revisor_nome": {
+      "type": "string",
+      "title": "Revisor Nome"
+     },
+     "decisao_revisor": {
+      "$ref": "#/components/schemas/DecisaoHumana"
+     },
+     "motivo_revisor": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/MotivoAnalista"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "conferida_em": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Conferida Em"
+     },
+     "situacao": {
+      "type": "string",
+      "enum": [
+       "pendente",
+       "reaberta",
+       "mantida",
+       "superada"
+      ],
+      "title": "Situacao"
+     },
+     "tratada_por_nome": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Tratada Por Nome"
+     },
+     "tratada_em": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Tratada Em"
+     },
+     "tratamento_motivo": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Tratamento Motivo"
+     }
+    },
+    "type": "object",
+    "required": [
+     "auditoria",
+     "leitura_id",
+     "lote",
+     "linha_csv",
+     "medidores",
+     "analista_id",
+     "analista_nome",
+     "decisao_analista",
+     "motivo_analista",
+     "decidida_em",
+     "revisor_id",
+     "revisor_nome",
+     "decisao_revisor",
+     "motivo_revisor",
+     "conferida_em",
+     "situacao",
+     "tratada_por_nome",
+     "tratada_em",
+     "tratamento_motivo"
+    ],
+    "title": "DivergenciaOut",
+    "description": "Decisao em que o segundo revisor da auditoria amostral decidiu o outro lado do analista.\n`situacao`: `pendente` (ninguem tratou e a decisao do analista e a vigente), `reaberta`,\n`mantida`, ou `superada` (a leitura ja foi reaberta e decidida de novo por outro caminho)."
+   },
    "DriftOut": {
     "properties": {
      "politica": {
@@ -4475,6 +6407,167 @@
      "lotes"
     ],
     "title": "DriftOut"
+   },
+   "EventoLinhaDoTempoOut": {
+    "properties": {
+     "tipo": {
+      "type": "string",
+      "enum": [
+       "status",
+       "decisao",
+       "decisao_registrada",
+       "reaberta",
+       "desfeita",
+       "auditoria_sorteada",
+       "auditoria_decidida",
+       "divergencia_mantida",
+       "divergencia_reaberta"
+      ],
+      "title": "Tipo"
+     },
+     "quando": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Quando"
+     },
+     "status": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Status"
+     },
+     "ator": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ator",
+      "description": "ator nao humano (ingestao, modelo...)"
+     },
+     "usuario_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Usuario Id"
+     },
+     "usuario_nome": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Usuario Nome"
+     },
+     "decisao": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/DecisaoHumana"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "motivo_analista": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/MotivoAnalista"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "observacao": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Observacao"
+     },
+     "em_lote": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Em Lote"
+     },
+     "fila_sugerida": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/FilaSugerida"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "motivo_texto": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Motivo Texto"
+     },
+     "concordou": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Concordou"
+     },
+     "invalidada": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Invalidada"
+     }
+    },
+    "type": "object",
+    "required": [
+     "tipo",
+     "quando"
+    ],
+    "title": "EventoLinhaDoTempoOut",
+    "description": "Um acontecimento da leitura. `tipo`: `status` (a maquina ou a ingestao mudou o estado),\n`decisao` (revisao do analista), `decisao_registrada` (o estado final gravado), `reaberta` /\n`desfeita` (com `motivo_texto`), `auditoria_sorteada`, `auditoria_decidida` (segundo\nrevisor, com `concordou`), `divergencia_mantida` / `divergencia_reaberta`."
    },
    "FilaResumoOut": {
     "properties": {
@@ -5278,6 +7371,155 @@
     ],
     "title": "KappaParOut"
    },
+   "LeituraConsultaOut": {
+    "properties": {
+     "id": {
+      "type": "integer",
+      "title": "Id"
+     },
+     "lote": {
+      "type": "string",
+      "title": "Lote"
+     },
+     "lote_id": {
+      "type": "integer",
+      "title": "Lote Id"
+     },
+     "linha_csv": {
+      "type": "integer",
+      "title": "Linha Csv"
+     },
+     "medidores": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Medidores"
+     },
+     "nota_codigo": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Nota Codigo"
+     },
+     "situacao": {
+      "type": "string",
+      "enum": [
+       "pendente",
+       "aprovada",
+       "reprovada",
+       "em_processamento",
+       "decidida"
+      ],
+      "title": "Situacao"
+     },
+     "decisao_oculta": {
+      "type": "boolean",
+      "title": "Decisao Oculta"
+     },
+     "fila_sugerida": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/FilaSugerida"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "ingerido_em": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Ingerido Em"
+     },
+     "decidido_por_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Decidido Por Id"
+     },
+     "decidido_por_nome": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Decidido Por Nome"
+     },
+     "decidido_em": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Decidido Em"
+     },
+     "motivo_analista": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/MotivoAnalista"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "em_lote": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Em Lote"
+     },
+     "reaberturas": {
+      "type": "integer",
+      "title": "Reaberturas",
+      "description": "quantas vezes a decisao desta leitura foi reaberta"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "lote",
+     "lote_id",
+     "linha_csv",
+     "medidores",
+     "nota_codigo",
+     "situacao",
+     "decisao_oculta",
+     "fila_sugerida",
+     "ingerido_em",
+     "decidido_por_id",
+     "decidido_por_nome",
+     "decidido_em",
+     "motivo_analista",
+     "em_lote",
+     "reaberturas"
+    ],
+    "title": "LeituraConsultaOut",
+    "description": "Linha da Consulta. `situacao` `decidida` com `decisao_oculta`: a leitura tem auditoria\namostral pendente e a decisao so aparece depois dela (admin ve sempre)."
+   },
    "LeituraOut": {
     "properties": {
      "id": {
@@ -5696,6 +7938,32 @@
      "criado_em"
     ],
     "title": "LeituraResumoOut"
+   },
+   "LinhaDoTempoOut": {
+    "properties": {
+     "leitura_id": {
+      "type": "integer",
+      "title": "Leitura Id"
+     },
+     "decisao_oculta": {
+      "type": "boolean",
+      "title": "Decisao Oculta"
+     },
+     "eventos": {
+      "items": {
+       "$ref": "#/components/schemas/EventoLinhaDoTempoOut"
+      },
+      "type": "array",
+      "title": "Eventos"
+     }
+    },
+    "type": "object",
+    "required": [
+     "leitura_id",
+     "decisao_oculta",
+     "eventos"
+    ],
+    "title": "LinhaDoTempoOut"
    },
    "LoginIn": {
     "properties": {
@@ -6211,6 +8479,24 @@
     ],
     "title": "LoteOut"
    },
+   "ManterDivergenciaIn": {
+    "properties": {
+     "motivo": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 1000
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Motivo"
+     }
+    },
+    "type": "object",
+    "title": "ManterDivergenciaIn"
+   },
    "MatrizConcordanciaOut": {
     "properties": {
      "rejeita_ilegivel": {
@@ -6239,6 +8525,36 @@
     ],
     "title": "MatrizConcordanciaOut",
     "description": "maquina_humano: `rejeita` = p_ruim >= limiar_rejeita; `ilegivel` = humano."
+   },
+   "MinhaContaOut": {
+    "properties": {
+     "usuario": {
+      "$ref": "#/components/schemas/UsuarioOut"
+     },
+     "acesso_anterior": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Acesso Anterior",
+      "description": "login anterior ao atual"
+     },
+     "decisoes_hoje": {
+      "$ref": "#/components/schemas/DecisoesHojeOut"
+     }
+    },
+    "type": "object",
+    "required": [
+     "usuario",
+     "acesso_anterior",
+     "decisoes_hoje"
+    ],
+    "title": "MinhaContaOut"
    },
    "MotivoAnalista": {
     "type": "string",
@@ -6418,6 +8734,99 @@
     ],
     "title": "PaginaQuarentenaOut"
    },
+   "Pagina_AtividadeOut_": {
+    "properties": {
+     "itens": {
+      "items": {
+       "$ref": "#/components/schemas/AtividadeOut"
+      },
+      "type": "array",
+      "title": "Itens"
+     },
+     "total": {
+      "type": "integer",
+      "title": "Total"
+     },
+     "pagina": {
+      "type": "integer",
+      "title": "Pagina"
+     },
+     "por_pagina": {
+      "type": "integer",
+      "title": "Por Pagina"
+     }
+    },
+    "type": "object",
+    "required": [
+     "itens",
+     "total",
+     "pagina",
+     "por_pagina"
+    ],
+    "title": "Pagina[AtividadeOut]"
+   },
+   "Pagina_DivergenciaOut_": {
+    "properties": {
+     "itens": {
+      "items": {
+       "$ref": "#/components/schemas/DivergenciaOut"
+      },
+      "type": "array",
+      "title": "Itens"
+     },
+     "total": {
+      "type": "integer",
+      "title": "Total"
+     },
+     "pagina": {
+      "type": "integer",
+      "title": "Pagina"
+     },
+     "por_pagina": {
+      "type": "integer",
+      "title": "Por Pagina"
+     }
+    },
+    "type": "object",
+    "required": [
+     "itens",
+     "total",
+     "pagina",
+     "por_pagina"
+    ],
+    "title": "Pagina[DivergenciaOut]"
+   },
+   "Pagina_LeituraConsultaOut_": {
+    "properties": {
+     "itens": {
+      "items": {
+       "$ref": "#/components/schemas/LeituraConsultaOut"
+      },
+      "type": "array",
+      "title": "Itens"
+     },
+     "total": {
+      "type": "integer",
+      "title": "Total"
+     },
+     "pagina": {
+      "type": "integer",
+      "title": "Pagina"
+     },
+     "por_pagina": {
+      "type": "integer",
+      "title": "Por Pagina"
+     }
+    },
+    "type": "object",
+    "required": [
+     "itens",
+     "total",
+     "pagina",
+     "por_pagina"
+    ],
+    "title": "Pagina[LeituraConsultaOut]"
+   },
    "Pagina_LeituraResumoOut_": {
     "properties": {
      "itens": {
@@ -6456,7 +8865,8 @@
       "enum": [
        "hoje",
        "7d",
-       "30d"
+       "30d",
+       "personalizado"
       ],
       "title": "Periodo"
      },
@@ -6741,6 +9151,16 @@
       "type": "integer",
       "title": "Lotes Sem Data",
       "description": "lotes pendentes sem data de extracao (sem prazo)"
+     },
+     "regra": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/RegraPrazoOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "type": "object",
@@ -7095,6 +9515,36 @@
       "type": "string",
       "format": "date-time",
       "title": "Criado Em"
+     },
+     "resolvido_por_nome": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Resolvido Por Nome",
+      "description": "nome de quem resolveu"
+     },
+     "lote": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Lote"
+     },
+     "medidores": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Medidores"
      }
     },
     "type": "object",
@@ -7140,6 +9590,74 @@
     ],
     "title": "QuarentenaTipoLoteOut"
    },
+   "ReaberturaOut": {
+    "properties": {
+     "leitura_id": {
+      "type": "integer",
+      "title": "Leitura Id"
+     },
+     "status_atual": {
+      "type": "string",
+      "title": "Status Atual"
+     },
+     "fila_sugerida": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/FilaSugerida"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "reaberta_em": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Reaberta Em"
+     }
+    },
+    "type": "object",
+    "required": [
+     "leitura_id",
+     "status_atual",
+     "fila_sugerida",
+     "reaberta_em"
+    ],
+    "title": "ReaberturaOut"
+   },
+   "ReabrirIn": {
+    "properties": {
+     "motivo": {
+      "type": "string",
+      "maxLength": 1000,
+      "minLength": 3,
+      "title": "Motivo"
+     }
+    },
+    "type": "object",
+    "required": [
+     "motivo"
+    ],
+    "title": "ReabrirIn"
+   },
+   "RecalcularIn": {
+    "properties": {
+     "politica": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Politica",
+      "description": "versao da politica (ex.: politica@v3); vazio: a do worker que pegar o job"
+     }
+    },
+    "type": "object",
+    "title": "RecalcularIn"
+   },
    "ReferenciaOut": {
     "properties": {
      "versao": {
@@ -7171,6 +9689,77 @@
      "segundos"
     ],
     "title": "ReferenciaOut"
+   },
+   "RegraPrazoIn": {
+    "properties": {
+     "ancora": {
+      "type": "string",
+      "enum": [
+       "dia_da_extracao",
+       "hora_da_extracao",
+       "importacao"
+      ],
+      "title": "Ancora"
+     },
+     "horas": {
+      "type": "integer",
+      "maximum": 720.0,
+      "minimum": 1.0,
+      "title": "Horas"
+     },
+     "atencao_horas": {
+      "type": "integer",
+      "maximum": 72.0,
+      "minimum": 0.0,
+      "title": "Atencao Horas"
+     },
+     "hipotese": {
+      "type": "boolean",
+      "title": "Hipotese",
+      "default": true
+     }
+    },
+    "type": "object",
+    "required": [
+     "ancora",
+     "horas",
+     "atencao_horas"
+    ],
+    "title": "RegraPrazoIn"
+   },
+   "RegraPrazoOut": {
+    "properties": {
+     "ancora": {
+      "type": "string",
+      "enum": [
+       "dia_da_extracao",
+       "hora_da_extracao",
+       "importacao"
+      ],
+      "title": "Ancora"
+     },
+     "horas": {
+      "type": "integer",
+      "title": "Horas"
+     },
+     "atencao_horas": {
+      "type": "integer",
+      "title": "Atencao Horas"
+     },
+     "hipotese": {
+      "type": "boolean",
+      "title": "Hipotese"
+     }
+    },
+    "type": "object",
+    "required": [
+     "ancora",
+     "horas",
+     "atencao_horas",
+     "hipotese"
+    ],
+    "title": "RegraPrazoOut",
+    "description": "Regra do prazo (`inspecao.configuracao`): `ancora` + `horas`; `atencao_horas` antes de\nvencer o lote fica em atencao. `hipotese`: ainda nao confirmada com a Neoenergia."
    },
    "ReprovacaoMotivoOut": {
     "properties": {
@@ -7482,6 +10071,58 @@
     "title": "ResumoMotivoOut",
     "description": "Leituras da fila cujo motivo sugerido mais provavel (top-1) e `motivo`."
    },
+   "ResumoPrazoOut": {
+    "properties": {
+     "lotes_atrasados": {
+      "type": "integer",
+      "title": "Lotes Atrasados"
+     },
+     "lotes_atencao": {
+      "type": "integer",
+      "title": "Lotes Atencao"
+     },
+     "regra": {
+      "$ref": "#/components/schemas/RegraPrazoOut"
+     }
+    },
+    "type": "object",
+    "required": [
+     "lotes_atrasados",
+     "lotes_atencao",
+     "regra"
+    ],
+    "title": "ResumoPrazoOut",
+    "description": "Para o aviso no menu: lotes com pendencia atrasados e em atencao, pela regra vigente."
+   },
+   "RetencaoOut": {
+    "properties": {
+     "ativa": {
+      "type": "boolean",
+      "title": "Ativa"
+     },
+     "dias": {
+      "type": "integer",
+      "title": "Dias"
+     },
+     "lotes_elegiveis": {
+      "type": "integer",
+      "title": "Lotes Elegiveis"
+     },
+     "fotos_elegiveis": {
+      "type": "integer",
+      "title": "Fotos Elegiveis"
+     }
+    },
+    "type": "object",
+    "required": [
+     "ativa",
+     "dias",
+     "lotes_elegiveis",
+     "fotos_elegiveis"
+    ],
+    "title": "RetencaoOut",
+    "description": "Retencao de fotos e dados pessoais: desligada por padrao (depende da Neoenergia). So\nleitura na tela; liga-se por configuracao do servidor (runbook)."
+   },
    "RevisaoOut": {
     "properties": {
      "id": {
@@ -7782,6 +10423,51 @@
     ],
     "title": "RotuloOut",
     "description": "Devolve so o rotulo do proprio usuario, que ele acabou de gravar."
+   },
+   "SaudeOut": {
+    "properties": {
+     "status": {
+      "type": "string",
+      "enum": [
+       "ok",
+       "degradado"
+      ],
+      "title": "Status"
+     },
+     "banco": {
+      "$ref": "#/components/schemas/ComponenteSaudeOut"
+     },
+     "storage": {
+      "$ref": "#/components/schemas/ComponenteSaudeOut"
+     },
+     "modelo": {
+      "$ref": "#/components/schemas/ComponenteSaudeOut"
+     },
+     "politica_vigente": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Politica Vigente"
+     },
+     "worker": {
+      "$ref": "#/components/schemas/WorkerSaudeOut"
+     }
+    },
+    "type": "object",
+    "required": [
+     "status",
+     "banco",
+     "storage",
+     "modelo",
+     "politica_vigente",
+     "worker"
+    ],
+    "title": "SaudeOut"
    },
    "Severidade": {
     "type": "string",
@@ -8119,6 +10805,33 @@
     ],
     "title": "UsuarioIn"
    },
+   "UsuarioNomeOut": {
+    "properties": {
+     "id": {
+      "type": "integer",
+      "title": "Id"
+     },
+     "nome": {
+      "type": "string",
+      "title": "Nome"
+     },
+     "papel": {
+      "$ref": "#/components/schemas/Papel"
+     },
+     "ativo": {
+      "type": "boolean",
+      "title": "Ativo"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "nome",
+     "papel",
+     "ativo"
+    ],
+    "title": "UsuarioNomeOut"
+   },
    "UsuarioOut": {
     "properties": {
      "id": {
@@ -8149,6 +10862,19 @@
       "type": "string",
       "format": "date-time",
       "title": "Criado Em"
+     },
+     "ultimo_acesso": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ultimo Acesso",
+      "description": "ultimo login (so na lista de usuarios do admin)"
      }
     },
     "type": "object",
@@ -8337,6 +11063,53 @@
      "discordancia"
     ],
     "title": "ValoresBaselineOut"
+   },
+   "WorkerSaudeOut": {
+    "properties": {
+     "ok": {
+      "type": "boolean",
+      "title": "Ok"
+     },
+     "ultimo_concluido_em": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ultimo Concluido Em"
+     },
+     "pendentes": {
+      "type": "integer",
+      "title": "Pendentes"
+     },
+     "processando": {
+      "type": "integer",
+      "title": "Processando"
+     },
+     "com_erro_24h": {
+      "type": "integer",
+      "title": "Com Erro 24H"
+     },
+     "limite_minutos": {
+      "type": "integer",
+      "title": "Limite Minutos"
+     }
+    },
+    "type": "object",
+    "required": [
+     "ok",
+     "ultimo_concluido_em",
+     "pendentes",
+     "processando",
+     "com_erro_24h",
+     "limite_minutos"
+    ],
+    "title": "WorkerSaudeOut",
+    "description": "Worker vivo: concluiu algum job ha menos de `limite_minutos`, ou nao ha job esperando."
    }
   },
   "securitySchemes": {

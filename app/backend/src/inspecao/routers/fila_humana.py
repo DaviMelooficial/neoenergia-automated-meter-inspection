@@ -19,7 +19,17 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import Integer, case, cast, func, literal_column, nulls_last, or_, select
+from sqlalchemy import (
+    Integer,
+    case,
+    cast,
+    exists,
+    func,
+    literal_column,
+    nulls_last,
+    or_,
+    select,
+)
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
@@ -37,7 +47,7 @@ from inspecao.enums import (
 )
 from inspecao.estados import transicionar
 from inspecao.inference.detector import DetectorMalConfigurado
-from inspecao.models import Leitura, Lote, RevisaoHumana, Usuario
+from inspecao.models import Leitura, LeituraMedidor, Lote, RevisaoHumana, Usuario
 from inspecao.monitoramento import sinais
 from inspecao.motivo_sugerido import motivo_tem_significado_sql, politica_tem_cena_sql
 from inspecao.rotulagem import producao
@@ -182,6 +192,19 @@ SemSugestao = Annotated[
     bool,
     Query(description="so leituras sem fila sugerida (dado anterior a solucao v2)"),
 ]
+Medidor = Annotated[
+    str | None,
+    Query(max_length=60, description="so a leitura deste medidor (numero exato)"),
+]
+
+
+def _do_medidor(medidor: str | None):
+    """Condicao do filtro `medidor` (indice `leitura_medidores.numero`), ou None."""
+    if not medidor or not medidor.strip():
+        return None
+    return exists().where(
+        LeituraMedidor.leitura_id == Leitura.id, LeituraMedidor.numero == medidor.strip()
+    )
 
 
 @router.get("", response_model=Pagina[LeituraResumoOut])
@@ -195,13 +218,21 @@ def listar(
     motivo: MotivoTop1 = None,
     sem_sugestao: SemSugestao = False,
     cena: CenaFiltro = None,
-    ordenar: Literal["antigas", "recentes"] = "antigas",
+    medidor: Medidor = None,
+    ordenar: Annotated[
+        Literal["antigas", "recentes", "score"] | None,
+        Query(
+            description="`score`: o score da fila (sem `fila`, maior p_reprovar primeiro); "
+            "`antigas`/`recentes`: so pela data do lote; vazio: score com `fila`, senao antigas"
+        ),
+    ] = None,
     pagina: int = Query(1, ge=1),
     por_pagina: int = Query(50, ge=1, le=200),
 ) -> Pagina[LeituraResumoOut]:
     """Itens livres para o usuario. Com `fila`, so a fila sugerida pedida, ordenada pelo
     score (`sugere_reprovar`: maior p_reprovar primeiro; `confirmar_leitura`: menor
-    primeiro); `ordenar` desempata e e a ordem das outras filas."""
+    primeiro) e desempatada pela data do lote, salvo `ordenar` explicito. `medidor`: so a
+    leitura daquele numero de medidor."""
     # Join com Lote sempre: a ordem "antigas" e por data de extracao do lote,
     # nao por id (os lotes nao foram ingeridos em ordem cronologica).
     base = (
@@ -213,12 +244,20 @@ def listar(
         base = base.where(Lote.nome == lote)
     if nota:
         base = base.where(Leitura.nota_codigo == nota)
+    if (do_medidor := _do_medidor(medidor)) is not None:
+        base = base.where(do_medidor)
 
     total = db.scalar(select(func.count()).select_from(base.subquery()))
-    ordem = _ordem_do_score(fila) + (
-        (Lote.data_extracao.asc(), Leitura.id.asc())
-        if ordenar == "antigas"
-        else (Lote.data_extracao.desc(), Leitura.id.desc())
+    if ordenar == "score" and fila is None:
+        score: tuple = (nulls_last(Leitura.p_reprovar.desc()),)
+    elif ordenar in (None, "score"):
+        score = _ordem_do_score(fila)
+    else:
+        score = ()
+    ordem = score + (
+        (Lote.data_extracao.desc(), Leitura.id.desc())
+        if ordenar == "recentes"
+        else (Lote.data_extracao.asc(), Leitura.id.asc())
     )
     itens = db.scalars(
         base.options(
@@ -314,6 +353,7 @@ def consulta_proxima(
     motivo: str | None = None,
     sem_sugestao: bool = False,
     cena: CenaPrevista | None = None,
+    medidor: str | None = None,
 ):
     """SELECT ... FOR UPDATE OF leituras SKIP LOCKED do proximo item livre.
 
@@ -341,6 +381,8 @@ def consulta_proxima(
     if excluir:
         # Itens que o auditor pulou nesta sessao: ficam na fila para os outros.
         consulta = consulta.where(Leitura.id.not_in(excluir))
+    if (do_medidor := _do_medidor(medidor)) is not None:
+        consulta = consulta.where(do_medidor)
     return consulta
 
 
@@ -355,6 +397,7 @@ def proxima(
     motivo: MotivoTop1 = None,
     sem_sugestao: SemSugestao = False,
     cena: CenaFiltro = None,
+    medidor: Medidor = None,
 ) -> LeituraOut:
     """Reserva o proximo item para este usuario por 10 minutos.
 
@@ -363,7 +406,9 @@ def proxima(
     a uma fila sugerida, na ordem do score dela.
     """
     leitura_id = db.scalar(
-        consulta_proxima(usuario.id, lote, excluir, fila, politica, motivo, sem_sugestao, cena)
+        consulta_proxima(
+            usuario.id, lote, excluir, fila, politica, motivo, sem_sugestao, cena, medidor
+        )
     )
     if leitura_id is None:
         db.rollback()

@@ -64,6 +64,17 @@ DECISOES_AUTOMATICAS_AUDITADAS: frozenset[str] = frozenset(
 )
 
 
+# Leva B (decisao do Davi): o supervisor corrige uma decisao humana REABRINDO a leitura, e o
+# analista desfaz a propria decisao nos segundos seguintes. A leitura volta para a fila humana e
+# um analista decide de novo; nada e decidido aqui. Fica fora de TRANSICOES de proposito: os
+# estados finais continuam finais para a maquina (recalculo, triagem, ingestao), e so
+# `reabrir_decisao_humana`, com ator humano e motivo, anda por estas arestas.
+REABERTURA_HUMANA: dict[StatusLeitura, StatusLeitura] = {
+    StatusLeitura.APROVADA_HUMANO: StatusLeitura.FILA_HUMANA,
+    StatusLeitura.REPROVADA_HUMANO: StatusLeitura.FILA_HUMANA,
+}
+
+
 class TransicaoInvalida(ValueError):
     """Tentativa de mover uma leitura por uma aresta que nao existe."""
 
@@ -131,6 +142,36 @@ def transicionar(
 
         auditoria.registrar_ativacao(sessao, registro)
         auditoria.sortear_decisao_automatica(sessao, leitura.id, registro)
+    return registro
+
+
+def reabrir_decisao_humana(
+    sessao: Session, leitura: Leitura, ator: str, detalhe: dict
+) -> HistoricoStatus:
+    """Devolve uma leitura decidida por humano para a fila humana (append-only: a revisao
+    original fica intacta e esta linha do historico diz quem reabriu e por que).
+
+    So ator humano (`usuario:<id>`) e com o motivo no `detalhe`. A fila sugerida da leitura
+    nao muda. Nao faz commit; trava a linha como `transicionar`.
+    """
+    if not ator.startswith("usuario:"):
+        raise TransicaoInvalida("so um usuario reabre decisao humana")
+    if not (detalhe or {}).get("motivo"):
+        raise TransicaoInvalida("reabrir exige motivo")
+    sessao.refresh(leitura, with_for_update=True)
+    origem = StatusLeitura(leitura.status_atual)
+    destino = REABERTURA_HUMANA.get(origem)
+    if destino is None:
+        raise TransicaoInvalida(f"reabertura nao permitida a partir de {origem.value}")
+    leitura.status_atual = destino.value
+    registro = HistoricoStatus(
+        leitura_id=leitura.id,
+        status=destino.value,
+        ator=ator,
+        detalhe={"reabertura": True, **detalhe},
+    )
+    sessao.add(registro)
+    sessao.flush()
     return registro
 
 

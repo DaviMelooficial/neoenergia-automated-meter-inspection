@@ -12,10 +12,11 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from inspecao import lotes as lotes_mod
+from inspecao import trilha
 from inspecao.auth.deps import Admin, Supervisor
 from inspecao.config import get_settings
 from inspecao.db import get_db
-from inspecao.enums import StatusLote, TipoJob
+from inspecao.enums import AcaoAdmin, StatusLote, TipoJob
 from inspecao.ingest import notas as notas_mod
 from inspecao.ingest import upload as upload_mod
 from inspecao.ingest.batch import _checksum, _data_do_lote, perdas_do_reprocessamento
@@ -115,6 +116,14 @@ def importar_lote(arquivo: Annotated[UploadFile, File()], db: DB, usuario: Super
         job = fila.enfileirar(
             db, TipoJob.INGERIR_LOTE, {"lote": lote_nome, "reprocessar": False}, max_tentativas=1
         )
+        trilha.registrar(
+            db,
+            usuario.id,
+            AcaoAdmin.LOTE_IMPORTADO,
+            "lote",
+            lote_nome,
+            {"job_id": job.id, "leituras": recebido.leituras, "fotos": recebido.fotos},
+        )
         db.commit()
     except BaseException:
         # Sem o registro no banco, a pasta extraida impediria um novo envio do mesmo lote.
@@ -167,12 +176,15 @@ def detalhe(lote_id: int, db: DB, _: Supervisor) -> LoteDetalheOut:
 
 
 @router.post("/{lote_id}/recalcular", response_model=JobOut, status_code=status.HTTP_202_ACCEPTED)
-def recalcular_sugestoes(lote_id: int, db: DB, _: Admin) -> JobOut:
+def recalcular_sugestoes(lote_id: int, db: DB, admin: Admin) -> JobOut:
     """Reaplica a politica do worker aos resultados gravados do lote (sem reabrir imagem):
     so muda a fila sugerida do que esta pendente; decisao humana nao e tocada."""
     lote = db.get(Lote, lote_id)
     if lote is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "lote nao encontrado")
     job = fila.enfileirar(db, TipoJob.RECALCULAR_DECISAO, {"lote_id": lote.id})
+    trilha.registrar(
+        db, admin.id, AcaoAdmin.SUGESTOES_RECALCULADAS, "lote", lote.nome, {"job_id": job.id}
+    )
     db.commit()
     return JobOut.model_validate(job)

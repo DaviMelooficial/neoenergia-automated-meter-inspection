@@ -5,6 +5,7 @@ python -m inspecao.jobs.cli reprocessar --lote PSP_EXTRATLEITIMPL_200526_0352
 python -m inspecao.jobs.cli recalcular --todos --politica politica@v1
 python -m inspecao.jobs.cli resumo
 python -m inspecao.jobs.cli auditoria-sortear
+python -m inspecao.jobs.cli retencao [--executar]
 """
 
 import argparse
@@ -109,6 +110,38 @@ def auditoria_sortear() -> int:
     return 0
 
 
+def retencao(executar: bool) -> int:
+    """Sem `--executar`: so conta o que a retencao alcancaria. Com: aplica, se
+    RETENCAO_ATIVA=true e RETENCAO_DIAS > 0 (desligada por padrao; ver `inspecao.retencao`)."""
+    from datetime import UTC, datetime
+
+    from inspecao import retencao as retencao_mod
+    from inspecao.config import get_settings
+
+    s = get_settings()
+    agora = datetime.now(UTC)
+    with SessionLocal() as sessao:
+        if not executar:
+            n = retencao_mod.contar(sessao, s.retencao_dias, agora)
+            estado = "ativa" if s.retencao_ativa else "desligada"
+            print(
+                f"retencao {estado}, {s.retencao_dias} dias: {n['lotes']} lotes e "
+                f"{n['fotos']} fotos seriam tratados (nada foi removido)"
+            )
+            return 0
+        try:
+            r = retencao_mod.aplicar(sessao, s.retencao_ativa, s.retencao_dias, agora)
+        except retencao_mod.RetencaoDesligada as erro:
+            log.error("%s", erro)
+            return 1
+        sessao.commit()
+    print(
+        f"retencao aplicada: {r.lotes} lotes, {r.fotos} fotos removidas, {r.medidores} "
+        f"medidores anonimizados, {r.acessos} acessos sem IP"
+    )
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     ap = argparse.ArgumentParser(description="Fila de jobs")
@@ -130,7 +163,12 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser(
         "auditoria-sortear", help="sorteia para auditoria amostral as decisoes sem sorteio"
     )
+    rt = sub.add_parser("retencao", help="conta (ou, com --executar, aplica) a retencao LGPD")
+    rt.add_argument("--executar", action="store_true", help="remove de fato (exige ativa)")
     args = ap.parse_args(argv)
+
+    if args.comando == "retencao":
+        return retencao(args.executar)
 
     if args.comando == "auditoria-sortear":
         return auditoria_sortear()

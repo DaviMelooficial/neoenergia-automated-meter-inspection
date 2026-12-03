@@ -24,11 +24,13 @@ from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
+from inspecao import trilha
 from inspecao.auditoria import RECIFE
 from inspecao.auth.deps import Supervisor
 from inspecao.db import get_db
 from inspecao.enums import (
     MOTIVO_REPROVACAO_PARA_ANALISTA,
+    AcaoAdmin,
     FilaSugerida,
     MotivoAnalista,
     MotivoReprovacao,
@@ -258,7 +260,7 @@ def _arquivo(caminho: str) -> Iterator[bytes]:
 )
 def exportar_decisoes(
     db: DB,
-    _: Supervisor,
+    usuario: Supervisor,
     lote: str | None = None,
     de: date | None = None,
     ate: date | None = None,
@@ -280,6 +282,19 @@ def exportar_decisoes(
     if lote and db.scalar(select(Lote.id).where(Lote.nome == lote)) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "lote nao encontrado")
 
+    trilha.registrar(
+        db,
+        usuario.id,
+        AcaoAdmin.EXPORTACAO,
+        "decisoes",
+        lote,
+        {
+            k: str(v)
+            for k, v in {"de": de, "ate": ate, "status": status_, "formato": formato}.items()
+            if v is not None
+        },
+    )
+    db.commit()
     linhas = _linhas(db, _consulta(lote, de, ate, todas))
     sufixo = lote or "_".join(x.isoformat() for x in (de, ate) if x) or "todas"
     nome = f"decisoes_{sufixo}.{formato}"

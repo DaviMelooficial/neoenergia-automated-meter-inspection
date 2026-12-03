@@ -7,8 +7,10 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from inspecao import trilha
 from inspecao.auth.deps import Admin
 from inspecao.db import get_db
+from inspecao.enums import AcaoAdmin
 from inspecao.ingest import notas as notas_mod
 from inspecao.models import NotaOcorrencia
 from inspecao.schemas import NotaOut, PreviaPlanilhaNotasOut
@@ -32,7 +34,7 @@ def listar(db: DB, _: Admin) -> list[NotaOcorrencia]:
 def carregar_planilha(
     arquivo: Annotated[UploadFile, File()],
     db: DB,
-    _: Admin,
+    admin: Admin,
     confirmar: Annotated[bool, Query()] = False,
 ) -> PreviaPlanilhaNotasOut:
     """Planilha NOTA | DESCRICAO | NOTA EXIGE FOTO? (SIM/NAO). Sem `confirmar`: so a previa
@@ -51,5 +53,13 @@ def carregar_planilha(
     previa = notas_mod.comparar(db, lidas)
     if confirmar:
         notas_mod.aplicar(db, lidas)
+        trilha.registrar(
+            db,
+            admin.id,
+            AcaoAdmin.PLANILHA_NOTAS_APLICADA,
+            "planilha",
+            arquivo.filename,
+            {k: len(v) for k, v in previa.items() if isinstance(v, list)},
+        )
         db.commit()
     return PreviaPlanilhaNotasOut(**previa, aplicado=confirmar)

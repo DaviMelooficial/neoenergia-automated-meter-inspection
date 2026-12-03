@@ -9,6 +9,7 @@ fila sugerida pela maquina com a decisao do analista (solucao v2: a maquina nao 
 e esta passa a ser a medida dela). Definicoes em `inspecao.monitoramento`.
 """
 
+from datetime import date, datetime, time, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -17,6 +18,7 @@ from sqlalchemy import case, extract, func, select
 from sqlalchemy.orm import Session, aliased
 
 from inspecao import auditoria
+from inspecao.auditoria import RECIFE
 from inspecao.auth.deps import Supervisor
 from inspecao.config import get_settings
 from inspecao.contas_teste import decidida_por_teste, usuario_real
@@ -251,13 +253,16 @@ def concordancia_sugestao(
     politica: Annotated[
         str | None, Query(description="so as sugestoes desta politica (ex.: politica@v3)")
     ] = None,
+    de: Annotated[date | None, Query(description="dia de Recife, inclusivo")] = None,
+    ate: Annotated[date | None, Query(description="dia de Recife, inclusivo")] = None,
 ) -> ConcordanciaSugestaoOut | JSONResponse:
     """Por fila sugerida: decisoes do analista, concordancia com o lado sugerido e acerto
     do motivo sugerido (top-1 e top-2, amplo e no vocabulario do modelo). Unitarias no
     principal, lote a parte, e por politica. O topo e de uma politica so: a pedida ou, sem
     `politica`, a vigente (detector configurado; sem ele, 503 com `politicas`, as que tem
     decisao, para a consulta historica). Definicao em
-    `monitoramento.sugestao`."""
+    `monitoramento.sugestao`. `de`/`ate` (dias de Recife, inclusivos): so as decisoes do
+    periodo."""
     if politica:
         alvo = politica
     else:
@@ -270,4 +275,10 @@ def concordancia_sugestao(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 content={"detail": str(erro), "politicas": sugestao.politicas_com_decisao(db)},
             )
-    return ConcordanciaSugestaoOut.model_validate(sugestao.concordancia_por_fila(db, alvo))
+    if de and ate and de > ate:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "o inicio vem depois do fim")
+    inicio = datetime.combine(de, time.min, tzinfo=RECIFE) if de else None
+    fim = datetime.combine(ate + timedelta(days=1), time.min, tzinfo=RECIFE) if ate else None
+    return ConcordanciaSugestaoOut.model_validate(
+        sugestao.concordancia_por_fila(db, alvo, inicio, fim)
+    )

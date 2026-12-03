@@ -575,6 +575,10 @@ class Rotulo(Base):
         ForeignKey("auditorias_amostrais.id", ondelete="CASCADE", name="fk_rotulos_auditoria"),
         nullable=True,
     )
+    # Rotulo `producao` de decisao reaberta (supervisor) ou desfeita (o proprio analista): sai
+    # do active learning (`sinais.veredito_producao`) sem ser apagado. A decisao nova grava o
+    # rotulo dela. Migracao e7a3c5b9f142.
+    substituido_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     foto: Mapped["Foto"] = relationship()
 
@@ -715,3 +719,64 @@ class AtivacaoPolitica(Base):
         ForeignKey("historico_status.id", ondelete="SET NULL"), nullable=True
     )
     lotes_anteriores: Mapped[list[str]] = mapped_column(ARRAY(String(120)))
+
+
+# ---------------------------------------------------------------------------
+# Leva B: divergencias, trilha de atividades e configuracao (migracao e7a3c5b9f142)
+# ---------------------------------------------------------------------------
+
+
+class TratamentoDivergencia(Base):
+    """O que o supervisor fez com uma divergencia da auditoria amostral (o segundo revisor
+    discordou do analista): `reaberta` (a leitura voltou para a fila) ou `mantida` (a decisao
+    do analista fica). Uma por auditoria; append-only."""
+
+    __tablename__ = "tratamentos_divergencia"
+    __table_args__ = (
+        CheckConstraint("acao IN ('reaberta', 'mantida')", name="ck_tratamentos_acao"),
+        UniqueConstraint("auditoria_id", name="uq_tratamentos_auditoria"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    auditoria_id: Mapped[int] = mapped_column(
+        ForeignKey("auditorias_amostrais.id", ondelete="CASCADE")
+    )
+    acao: Mapped[str] = mapped_column(String(20))
+    usuario_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id"))
+    motivo: Mapped[str | None] = mapped_column(Text, nullable=True)
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class EventoAdmin(Base):
+    """Trilha de atividades: quem fez o que, quando e sobre o que (usuarios, lotes, quarentena,
+    reabertura, exportacao...). Append-only: o gatilho `trg_eventos_admin_append_only` recusa
+    UPDATE e DELETE. Login e logout ficam em `log_acesso`; o registro de atividades junta os
+    dois (`inspecao.trilha`)."""
+
+    __tablename__ = "eventos_admin"
+    __table_args__ = (
+        Index("ix_eventos_admin_criado_em", "criado_em"),
+        Index("ix_eventos_admin_usuario", "usuario_id", "criado_em"),
+        Index("ix_eventos_admin_acao", "acao", "criado_em"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    usuario_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
+    acao: Mapped[str] = mapped_column(String(40))
+    alvo_tipo: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    alvo_id: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    detalhe: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Configuracao(Base):
+    """Parametro de operacao editavel pelo admin (`inspecao.configuracao`)."""
+
+    __tablename__ = "configuracoes"
+
+    chave: Mapped[str] = mapped_column(String(60), primary_key=True)
+    valor: Mapped[dict] = mapped_column(JSONB)
+    atualizado_por: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
+    atualizado_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

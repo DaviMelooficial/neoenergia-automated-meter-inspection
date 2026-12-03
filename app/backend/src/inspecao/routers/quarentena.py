@@ -1,16 +1,20 @@
+"""Quarentena: inconsistencias da ingestao, resolvidas pelo supervisor (uma a uma ou em lote).
+Leva B: busca por medidor ou leitura, nome de quem resolveu, exportacao em CSV e trilha."""
+
 from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from fastapi.responses import JSONResponse
-from sqlalchemy import case, cast, func, select, update
+from fastapi.responses import JSONResponse, StreamingResponse
+from sqlalchemy import case, cast, exists, func, select, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
+from inspecao import planilha_csv, trilha
 from inspecao.auth.deps import Supervisor
 from inspecao.db import get_db
-from inspecao.enums import Severidade, TipoInconsistencia
-from inspecao.models import Lote, Quarentena
+from inspecao.enums import AcaoAdmin, Severidade, TipoInconsistencia
+from inspecao.models import LeituraMedidor, Lote, Quarentena, Usuario
 from inspecao.schemas import (
     LIMITE_QUARENTENA_FILTRO,
     FiltroQuarentenaIn,
@@ -26,6 +30,81 @@ router = APIRouter(prefix="/quarentena", tags=["quarentena"])
 DB = Annotated[Session, Depends(get_db)]
 
 
+def _filtrar(
+    base,
+    tipo: TipoInconsistencia | None,
+    severidade: Severidade | None,
+    resolvido: bool | None,
+    lote: str | None,
+    medidor: str | None,
+    leitura: int | None,
+):
+    if tipo:
+        base = base.where(Quarentena.tipo == tipo.value)
+    if severidade:
+        base = base.where(Quarentena.severidade == severidade.value)
+    if resolvido is not None:
+        base = base.where(Quarentena.resolvido.is_(resolvido))
+    if lote:
+        base = base.where(Quarentena.lote_id.in_(select(Lote.id).where(Lote.nome == lote)))
+    if leitura is not None:
+        base = base.where(Quarentena.leitura_id == leitura)
+    if medidor and medidor.strip():
+        base = base.where(
+            exists().where(
+                LeituraMedidor.leitura_id == Quarentena.leitura_id,
+                LeituraMedidor.numero == medidor.strip(),
+            )
+        )
+    return base
+
+
+def _usuario_de(resolvido_por: str | None) -> int | None:
+    """`resolvido_por` e texto (`usuario:<id>`): a coluna e anterior a tabela de usuarios."""
+    if resolvido_por and resolvido_por.startswith("usuario:"):
+        try:
+            return int(resolvido_por.split(":", 1)[1])
+        except ValueError:
+            return None
+    return None
+
+
+def _enriquecer(db: Session, itens: list[Quarentena]) -> list[QuarentenaOut]:
+    """Nome de quem resolveu, nome do lote e os medidores da leitura (a busca da tela)."""
+    ids_usuario = {u for q in itens if (u := _usuario_de(q.resolvido_por)) is not None}
+    nomes = (
+        dict(db.execute(select(Usuario.id, Usuario.nome).where(Usuario.id.in_(ids_usuario))).all())
+        if ids_usuario
+        else {}
+    )
+    lotes = dict(
+        db.execute(select(Lote.id, Lote.nome).where(Lote.id.in_({q.lote_id for q in itens}))).all()
+    )
+    medidores: dict[int, list[str]] = {}
+    leituras = {q.leitura_id for q in itens if q.leitura_id is not None}
+    if leituras:
+        for lid, numero in db.execute(
+            select(LeituraMedidor.leitura_id, LeituraMedidor.numero)
+            .where(LeituraMedidor.leitura_id.in_(leituras))
+            .order_by(LeituraMedidor.leitura_id, LeituraMedidor.ordem)
+        ):
+            medidores.setdefault(lid, []).append(numero)
+    return [
+        QuarentenaOut.model_validate(q).model_copy(
+            update={
+                "resolvido_por_nome": nomes.get(_usuario_de(q.resolvido_por)),
+                "lote": lotes.get(q.lote_id),
+                "medidores": medidores.get(q.leitura_id, []),
+            }
+        )
+        for q in itens
+    ]
+
+
+MedidorQ = Annotated[str | None, Query(max_length=60, description="numero exato do medidor")]
+LeituraQ = Annotated[int | None, Query(description="id da leitura")]
+
+
 @router.get("", response_model=PaginaQuarentenaOut)
 def listar(
     db: DB,
@@ -34,26 +113,105 @@ def listar(
     severidade: Severidade | None = None,
     resolvido: bool | None = False,
     lote: str | None = None,
+    medidor: MedidorQ = None,
+    leitura: LeituraQ = None,
     pagina: int = Query(1, ge=1),
     por_pagina: int = Query(50, ge=1, le=200),
 ) -> PaginaQuarentenaOut:
-    base = select(Quarentena)
-    if tipo:
-        base = base.where(Quarentena.tipo == tipo.value)
-    if severidade:
-        base = base.where(Quarentena.severidade == severidade.value)
-    if resolvido is not None:
-        base = base.where(Quarentena.resolvido.is_(resolvido))
-    if lote:
-        base = base.join(Lote).where(Lote.nome == lote)
+    base = _filtrar(select(Quarentena), tipo, severidade, resolvido, lote, medidor, leitura)
     sub = base.subquery()
     total, ate_id = db.execute(select(func.count(), func.max(sub.c.id))).one()
     itens = db.scalars(
         base.order_by(Quarentena.id).offset((pagina - 1) * por_pagina).limit(por_pagina)
     ).all()
     return PaginaQuarentenaOut(
-        itens=itens, total=total, pagina=pagina, por_pagina=por_pagina, ate_id=ate_id
+        itens=_enriquecer(db, list(itens)),
+        total=total,
+        pagina=pagina,
+        por_pagina=por_pagina,
+        ate_id=ate_id,
     )
+
+
+COLUNAS_CSV = [
+    "Registro",
+    "Lote",
+    "Leitura",
+    "Medidor(es)",
+    "Inconsistência",
+    "Severidade",
+    "Situação",
+    "Resolvido por",
+    "Resolvido em (America/Recife)",
+    "Observação da resolução",
+    "Registrado em (America/Recife)",
+]
+# O mesmo texto da tela (frontend `ROTULO_INCONSISTENCIA`).
+ROTULO_TIPO = {
+    "nota_exige_sem_foto": "nota exige foto e não há foto",
+    "foto_referenciada_ausente": "foto citada no registro não chegou",
+    "foto_sem_exigencia": "foto sem exigência da nota",
+    "codigo_nao_mapeado": "código de nota desconhecido",
+    "foto_orfa": "foto sem registro",
+    "medidor_multiplo": "mais de um medidor",
+    "posicao_invalida": "leitura declarada inválida",
+    "posicao_ausente": "leitura declarada ausente",
+}
+
+
+@router.get(
+    "/exportar",
+    response_class=StreamingResponse,
+    responses={200: {"content": {"text/csv": {}}}},
+)
+def exportar(
+    db: DB,
+    usuario: Supervisor,
+    tipo: TipoInconsistencia | None = None,
+    severidade: Severidade | None = None,
+    resolvido: bool | None = False,
+    lote: str | None = None,
+    medidor: MedidorQ = None,
+    leitura: LeituraQ = None,
+) -> StreamingResponse:
+    """Os registros do filtro da tela em CSV (`;`, UTF-8 com BOM, protecao de formula)."""
+    filtro = {
+        "tipo": tipo,
+        "severidade": severidade,
+        "resolvido": resolvido,
+        "lote": lote,
+        "medidor": medidor,
+        "leitura": leitura,
+    }
+    trilha.registrar(
+        db,
+        usuario.id,
+        AcaoAdmin.EXPORTACAO,
+        "quarentena",
+        None,
+        {k: str(v) for k, v in filtro.items() if v is not None},
+    )
+    db.commit()
+    base = _filtrar(select(Quarentena), **filtro).order_by(Quarentena.id)
+
+    def linhas():
+        for parte in db.scalars(base.execution_options(yield_per=500)).partitions():
+            for q in _enriquecer(db, list(parte)):
+                yield [
+                    q.id,
+                    q.lote,
+                    q.leitura_id,
+                    "/".join(q.medidores),
+                    ROTULO_TIPO.get(q.tipo, q.tipo),
+                    q.severidade,
+                    "resolvido" if q.resolvido else "pendente",
+                    q.resolvido_por_nome,
+                    q.resolvido_em,
+                    (q.detalhe or {}).get("resolucao"),
+                    q.criado_em,
+                ]
+
+    return planilha_csv.resposta("quarentena.csv", COLUNAS_CSV, linhas())
 
 
 @router.get("/resumo")
@@ -146,6 +304,14 @@ def resolver_lote(
         aceitos = [i for i in dados.ids if travados.get(i) is False]
         if aceitos:
             _marcar_resolvidos(db, aceitos, usuario.id, dados.observacao)
+            trilha.registrar(
+                db,
+                usuario.id,
+                AcaoAdmin.QUARENTENA_RESOLVIDA_EM_LOTE,
+                "quarentena",
+                None,
+                {"modo": "ids", "resolvidos": len(aceitos), "ids": aceitos[:50]},
+            )
         db.commit()
         itens = [
             ResolverLoteItemOut(id=i, ok=True)
@@ -183,6 +349,19 @@ def resolver_lote(
             content={"detail": CONTAGEM_MUDOU, "atual": atual},
         )
     _marcar_resolvidos(db, ids, usuario.id, dados.observacao)
+    trilha.registrar(
+        db,
+        usuario.id,
+        AcaoAdmin.QUARENTENA_RESOLVIDA_EM_LOTE,
+        "quarentena",
+        None,
+        {
+            "modo": "filtro",
+            "resolvidos": len(ids),
+            "filtro": dados.filtro.model_dump(mode="json", exclude_none=True),
+            "ate_id": dados.ate_id,
+        },
+    )
     db.commit()
     return ResolverLoteQuarentenaOut(resolvidos=len(ids), recusados=0, itens=[])
 
@@ -210,6 +389,7 @@ def resolver(
     item.resolvido_em = datetime.now(UTC)
     if dados.observacao:
         item.detalhe = {**(item.detalhe or {}), "resolucao": dados.observacao}
+    trilha.registrar(db, usuario.id, AcaoAdmin.QUARENTENA_RESOLVIDA, "quarentena", item.id)
     db.commit()
     db.refresh(item)
-    return QuarentenaOut.model_validate(item)
+    return _enriquecer(db, [item])[0]

@@ -49,6 +49,29 @@ ROTAS = [
     ("PATCH", "/usuarios/1", Papel.ADMIN, {"ativo": True}),
     ("POST", "/ingest/batch", Papel.ADMIN, {"lote": "PSP_EXTRATLEITIMPL_010199_0000"}),
     ("POST", "/ingest/webhook", Papel.ADMIN, None),
+    # leva B
+    ("GET", "/leituras", Papel.SUPERVISOR, None),
+    ("GET", "/leituras/exportar", Papel.SUPERVISOR, None),
+    ("GET", "/leituras/1/linha-do-tempo", Papel.SUPERVISOR, None),
+    # o auditor chega a rota (desfazer a propria decisao); a recusa e 404/409, nao 403
+    ("POST", "/leituras/1/reabrir", Papel.AUDITOR, {"motivo": "teste"}),
+    ("GET", "/divergencias", Papel.SUPERVISOR, None),
+    (
+        "POST",
+        "/divergencias/00000000-0000-4000-8000-000000000000/manter",
+        Papel.SUPERVISOR,
+        {},
+    ),
+    ("GET", "/quarentena/exportar", Papel.SUPERVISOR, None),
+    ("GET", "/painel/prazo", Papel.SUPERVISOR, None),
+    ("GET", "/registro-atividades", Papel.ADMIN, None),
+    ("GET", "/processamento/saude", Papel.ADMIN, None),
+    ("GET", "/processamento/prazo", Papel.ADMIN, None),
+    ("GET", "/processamento/retencao", Papel.ADMIN, None),
+    ("POST", "/processamento/lotes/1/triagem", Papel.ADMIN, None),
+    ("POST", "/processamento/auditoria/sortear", Papel.ADMIN, None),
+    ("GET", "/auth/conta", Papel.AUDITOR, None),
+    ("GET", "/usuarios/nomes", Papel.SUPERVISOR, None),
 ]
 ORDEM = {Papel.AUDITOR: 1, Papel.SUPERVISOR: 2, Papel.ADMIN: 3}
 # Excecao a hierarquia: admin ve o kappa das rodadas cegas, entao nao rotula nelas.

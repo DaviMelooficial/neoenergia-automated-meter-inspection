@@ -141,6 +141,8 @@ def veredito_producao(db: Session, incluir_lote: bool = False) -> dict[int, bool
         .where(
             Rotulo.rodada == RodadaRotulagem.PRODUCAO.value,
             Rotulo.legivel.is_not(None),
+            # decisao reaberta ou desfeita (leva B): o rotulo dela sai do active learning
+            Rotulo.substituido_em.is_(None),
             usuario_real(Rotulo.usuario_id),
         )
         .group_by(Rotulo.foto_id)

@@ -33,6 +33,7 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
 from inspecao.auditoria import RECIFE
+from inspecao.configuracao import PRAZO_PADRAO, RegraPrazo, regra_do_prazo
 from inspecao.contas_teste import usuario_real
 from inspecao.enums import (
     MOTIVO_REPROVACAO_PARA_ANALISTA,
@@ -45,8 +46,10 @@ from inspecao.models import Leitura, Lote, RevisaoHumana, Usuario
 from inspecao.monitoramento.sugestao import LADO_SUGERIDO
 from inspecao.tipo_foto import TipoFoto
 
-Periodo = Literal["hoje", "7d", "30d"]
+Periodo = Literal["hoje", "7d", "30d", "personalizado"]
 DIAS_PERIODO: dict[str, int] = {"hoje": 1, "7d": 7, "30d": 30}
+# Periodo personalizado (de/ate): teto de dias, para o painel nao virar consulta historica.
+MAX_DIAS_PERSONALIZADO = 366
 
 
 @dataclass(frozen=True)
@@ -84,10 +87,11 @@ REFERENCIAS_PROCESSO_ANTIGO: tuple[Referencia, ...] = (
 # Concordancia com a fila sugerida: abaixo disso o painel mostra "poucos dados".
 MIN_AMOSTRAS_CONCORDANCIA = 30
 
-# Prazo: HIPOTESE a confirmar com a Neoenergia. A foto e conferida ate o fim do dia seguinte
-# ao da extracao do lote (D+1, contado da `data_extracao`, nao da ingestao). "atencao" quando
-# faltam ate ATENCAO_ANTES_DO_PRAZO para vencer.
-ATENCAO_ANTES_DO_PRAZO = timedelta(hours=6)
+# Prazo: HIPOTESE a confirmar com a Neoenergia. Padrao: a foto e conferida ate o fim do dia
+# seguinte ao da extracao do lote (D+1, contado da `data_extracao`, nao da ingestao). A regra
+# (ancora, horas e a antecedencia da "atencao") vive em `inspecao.configuracao`, editavel pelo
+# admin; o padrao e `PRAZO_PADRAO`.
+ATENCAO_ANTES_DO_PRAZO = timedelta(hours=PRAZO_PADRAO.atencao_horas)
 
 
 def referencia_do_dia(dia: date) -> Referencia:
@@ -103,9 +107,24 @@ class Janela:
     dias: list[date]
 
 
-def janela(periodo: Periodo, agora: datetime) -> Janela:
-    """Do inicio do dia (Recife) de `DIAS_PERIODO - 1` dias atras ate `agora`."""
+def janela(
+    periodo: Periodo, agora: datetime, de: date | None = None, ate: date | None = None
+) -> Janela:
+    """Do inicio do dia (Recife) de `DIAS_PERIODO - 1` dias atras ate `agora`. Periodo
+    `personalizado`: de `de` 00:00 ate o fim de `ate` (dias de Recife), cortado em `agora`."""
     hoje = agora.astimezone(RECIFE).date()
+    if periodo == "personalizado":
+        if de is None or ate is None:
+            raise ValueError("periodo personalizado exige de e ate")
+        if de > ate:
+            raise ValueError("o inicio vem depois do fim")
+        if (ate - de).days + 1 > MAX_DIAS_PERSONALIZADO:
+            raise ValueError(f"periodo maior que {MAX_DIAS_PERSONALIZADO} dias")
+        fim = min(datetime.combine(ate + timedelta(days=1), time.min, tzinfo=RECIFE), agora)
+        dias = [de + timedelta(days=i) for i in range((ate - de).days + 1)]
+        return Janela(
+            periodo=periodo, de=datetime.combine(de, time.min, tzinfo=RECIFE), ate=fim, dias=dias
+        )
     primeiro = hoje - timedelta(days=DIAS_PERIODO[periodo] - 1)
     de = datetime.combine(primeiro, time.min, tzinfo=RECIFE)
     dias = [primeiro + timedelta(days=i) for i in range(DIAS_PERIODO[periodo])]
@@ -233,34 +252,61 @@ def _inicio_do_lote(lote: Lote) -> datetime:
     return datetime.combine(lote.data_extracao, hora, tzinfo=RECIFE)
 
 
-def _vencimento(lote: Lote) -> datetime:
-    """Fim do dia seguinte ao da extracao (D+1): 00:00 de D+2 em Recife."""
-    return datetime.combine(lote.data_extracao + timedelta(days=2), time.min, tzinfo=RECIFE)
+def _ancora(lote: Lote, regra: RegraPrazo) -> datetime | None:
+    """De onde o prazo conta (`RegraPrazo.ancora`); None se o lote nao tem o dado."""
+    if regra.ancora == "importacao":
+        return lote.importado_em or lote.ingerido_em
+    if lote.data_extracao is None:
+        return None
+    if regra.ancora == "hora_da_extracao":
+        return _inicio_do_lote(lote)
+    return datetime.combine(lote.data_extracao, time.min, tzinfo=RECIFE)
 
 
-def _estado_do_prazo(vence: datetime, agora: datetime) -> str:
+def _vencimento(lote: Lote, regra: RegraPrazo = PRAZO_PADRAO) -> datetime | None:
+    """Ancora + horas. Com o padrao (dia da extracao + 48 h): fim do dia seguinte ao da
+    extracao (D+1), 00:00 de D+2 em Recife."""
+    inicio = _ancora(lote, regra)
+    return None if inicio is None else inicio + timedelta(hours=regra.horas)
+
+
+def _estado_do_prazo(vence: datetime, agora: datetime, regra: RegraPrazo = PRAZO_PADRAO) -> str:
     if agora >= vence:
         return "atrasado"
-    if vence - agora <= ATENCAO_ANTES_DO_PRAZO:
+    if vence - agora <= timedelta(hours=regra.atencao_horas):
         return "atencao"
     return "ok"
 
 
-def prazo_do_lote(lote: Lote, pendentes: int, agora: datetime) -> dict[str, Any]:
+def prazo_do_lote(
+    lote: Lote, pendentes: int, agora: datetime, regra: RegraPrazo = PRAZO_PADRAO
+) -> dict[str, Any]:
     """O prazo D+1 de um lote, pela mesma regra do painel: `sem_pendencia` se nada dele
-    esta na fila humana, `sem_data` sem data de extracao, senao ok / atencao / atrasado."""
-    if lote.data_extracao is None:
+    esta na fila humana, `sem_data` sem a ancora (data de extracao), senao ok / atencao /
+    atrasado."""
+    vence = _vencimento(lote, regra)
+    if vence is None:
         return {"status": "sem_pendencia" if not pendentes else "sem_data", "prazo_em": None}
-    vence = _vencimento(lote)
     if not pendentes:
         return {"status": "sem_pendencia", "prazo_em": vence}
-    return {"status": _estado_do_prazo(vence, agora), "prazo_em": vence}
+    return {"status": _estado_do_prazo(vence, agora, regra), "prazo_em": vence}
+
+
+def regra_out(regra: RegraPrazo) -> dict[str, Any]:
+    return {
+        "ancora": regra.ancora,
+        "horas": regra.horas,
+        "atencao_horas": regra.atencao_horas,
+        "hipotese": regra.hipotese,
+    }
 
 
 def prazo(db: Session, agora: datetime) -> dict[str, Any]:
-    """O lote mais antigo com leitura pendente frente ao D+1 (hipotese: fim do dia seguinte
-    ao da extracao, a confirmar com a Neoenergia). Lote sem `data_extracao` nao tem prazo
-    calculavel: e contado em `lotes_sem_data`; so ele pendente da o status `sem_data`."""
+    """O lote mais antigo com leitura pendente frente ao prazo (`inspecao.configuracao`;
+    padrao D+1, hipotese: fim do dia seguinte ao da extracao, a confirmar com a Neoenergia).
+    Lote sem a ancora (data de extracao) nao tem prazo calculavel: e contado em
+    `lotes_sem_data`; so ele pendente da o status `sem_data`."""
+    regra = regra_do_prazo(db)
     pendentes = (
         select(Leitura.lote_id, func.count().label("n"))
         .where(Leitura.status_atual == StatusLeitura.FILA_HUMANA.value)
@@ -270,7 +316,7 @@ def prazo(db: Session, agora: datetime) -> dict[str, Any]:
     lotes = db.execute(
         select(Lote, pendentes.c.n).join(pendentes, pendentes.c.lote_id == Lote.id)
     ).all()
-    datados = [(lt, n) for lt, n in lotes if lt.data_extracao is not None]
+    datados = [(lt, n) for lt, n in lotes if _vencimento(lt, regra) is not None]
     base = {
         "lote": None,
         "extraido_em": None,
@@ -278,22 +324,48 @@ def prazo(db: Session, agora: datetime) -> dict[str, Any]:
         "idade_horas": None,
         "pendentes_no_lote": 0,
         "lotes_pendentes": len(lotes),
-        "lotes_atrasados": sum(1 for lt, _ in datados if agora >= _vencimento(lt)),
+        "lotes_atrasados": sum(1 for lt, _ in datados if agora >= _vencimento(lt, regra)),
         "lotes_sem_data": len(lotes) - len(datados),
+        "regra": regra_out(regra),
     }
     if not lotes:
         return base | {"status": "sem_pendencia"}
     if not datados:
         return base | {"status": "sem_data"}
-    lote, n = min(datados, key=lambda x: (_inicio_do_lote(x[0]), x[0].id))
-    vence = _vencimento(lote)
+
+    def inicio(lt: Lote) -> datetime:
+        return _inicio_do_lote(lt) if lt.data_extracao is not None else _ancora(lt, regra)
+
+    lote, n = min(datados, key=lambda x: (_vencimento(x[0], regra), inicio(x[0]), x[0].id))
+    vence = _vencimento(lote, regra)
     return base | {
-        "status": _estado_do_prazo(vence, agora),
+        "status": _estado_do_prazo(vence, agora, regra),
         "lote": lote.nome,
-        "extraido_em": _inicio_do_lote(lote),
+        "extraido_em": inicio(lote),
         "prazo_em": vence,
-        "idade_horas": (agora - _inicio_do_lote(lote)).total_seconds() / 3600,
+        "idade_horas": (agora - inicio(lote)).total_seconds() / 3600,
         "pendentes_no_lote": int(n),
+    }
+
+
+def resumo_do_prazo(db: Session, agora: datetime) -> dict[str, Any]:
+    """Quantos lotes com leitura pendente estao atrasados e em atencao (regra vigente)."""
+    regra = regra_do_prazo(db)
+    pendentes = (
+        select(Leitura.lote_id)
+        .where(Leitura.status_atual == StatusLeitura.FILA_HUMANA.value)
+        .distinct()
+        .subquery()
+    )
+    estados = [
+        _estado_do_prazo(vence, agora, regra)
+        for lote in db.scalars(select(Lote).where(Lote.id.in_(select(pendentes))))
+        if (vence := _vencimento(lote, regra)) is not None
+    ]
+    return {
+        "lotes_atrasados": estados.count("atrasado"),
+        "lotes_atencao": estados.count("atencao"),
+        "regra": regra_out(regra),
     }
 
 
@@ -385,8 +457,14 @@ def acerto_da_fila(db: Session, j: Janela) -> dict[str, Any]:
     }
 
 
-def painel(db: Session, periodo: Periodo, agora: datetime) -> dict[str, Any]:
-    j = janela(periodo, agora)
+def painel(
+    db: Session,
+    periodo: Periodo,
+    agora: datetime,
+    de: date | None = None,
+    ate: date | None = None,
+) -> dict[str, Any]:
+    j = janela(periodo, agora, de, ate)
     return {
         "periodo": periodo,
         "de": j.de,

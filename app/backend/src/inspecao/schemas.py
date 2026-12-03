@@ -50,6 +50,16 @@ class UsuarioOut(_ORM):
     ativo: bool
     precisa_trocar_senha: bool = False
     criado_em: datetime
+    ultimo_acesso: datetime | None = Field(
+        default=None, description="ultimo login (so na lista de usuarios do admin)"
+    )
+
+
+class UsuarioNomeOut(BaseModel):
+    id: int
+    nome: str
+    papel: Papel
+    ativo: bool
 
 
 class TrocarSenhaIn(BaseModel):
@@ -237,6 +247,10 @@ class QuarentenaOut(_ORM):
     resolvido_por: str | None
     resolvido_em: datetime | None
     criado_em: datetime
+    # Leva B, so na listagem da quarentena (a API preenche; nulo/vazio nos demais usos).
+    resolvido_por_nome: str | None = Field(default=None, description="nome de quem resolveu")
+    lote: str | None = None
+    medidores: list[str] = Field(default_factory=list)
 
 
 class RevisaoOut(_ORM):
@@ -1122,6 +1136,29 @@ class PendenciaFilaOut(BaseModel):
     total: int
 
 
+class RegraPrazoOut(BaseModel):
+    """Regra do prazo (`inspecao.configuracao`): `ancora` + `horas`; `atencao_horas` antes de
+    vencer o lote fica em atencao. `hipotese`: ainda nao confirmada com a Neoenergia."""
+
+    ancora: Literal["dia_da_extracao", "hora_da_extracao", "importacao"]
+    horas: int
+    atencao_horas: int
+    hipotese: bool
+
+
+class RegraPrazoIn(BaseModel):
+    ancora: Literal["dia_da_extracao", "hora_da_extracao", "importacao"]
+    horas: int = Field(ge=1, le=720)
+    atencao_horas: int = Field(ge=0, le=72)
+    hipotese: bool = True
+
+    @model_validator(mode="after")
+    def _atencao_antes_do_prazo(self) -> "RegraPrazoIn":
+        if self.atencao_horas >= self.horas:
+            raise ValueError("a atencao precisa comecar antes do prazo vencer")
+        return self
+
+
 class PrazoOut(BaseModel):
     status: Literal["ok", "atencao", "atrasado", "sem_pendencia", "sem_data"]
     lote: str | None
@@ -1134,6 +1171,7 @@ class PrazoOut(BaseModel):
     lotes_pendentes: int
     lotes_atrasados: int
     lotes_sem_data: int = Field(description="lotes pendentes sem data de extracao (sem prazo)")
+    regra: RegraPrazoOut | None = None
 
 
 class RitmoAnalistaOut(BaseModel):
@@ -1171,7 +1209,7 @@ class AcertoFilaOut(BaseModel):
 
 
 class PainelOperacaoOut(BaseModel):
-    periodo: Literal["hoje", "7d", "30d"]
+    periodo: Literal["hoje", "7d", "30d", "personalizado"]
     de: datetime
     ate: datetime
     horas_economizadas: HorasEconomizadasOut
@@ -1181,3 +1219,191 @@ class PainelOperacaoOut(BaseModel):
     ritmo: RitmoOut
     reprovacoes_por_motivo: list[ReprovacaoMotivoOut]
     acerto_da_fila: AcertoFilaOut
+
+
+# ------------------------------------------------------------------- leva B
+
+
+SituacaoConsulta = Literal["pendente", "aprovada", "reprovada", "em_processamento", "decidida"]
+
+
+class LeituraConsultaOut(BaseModel):
+    """Linha da Consulta. `situacao` `decidida` com `decisao_oculta`: a leitura tem auditoria
+    amostral pendente e a decisao so aparece depois dela (admin ve sempre)."""
+
+    id: int
+    lote: str
+    lote_id: int
+    linha_csv: int
+    medidores: list[str]
+    nota_codigo: str | None
+    situacao: SituacaoConsulta
+    decisao_oculta: bool
+    fila_sugerida: FilaSugerida | None
+    ingerido_em: datetime
+    decidido_por_id: int | None
+    decidido_por_nome: str | None
+    decidido_em: datetime | None
+    motivo_analista: MotivoAnalista | None
+    em_lote: bool | None
+    reaberturas: int = Field(description="quantas vezes a decisao desta leitura foi reaberta")
+
+
+class EventoLinhaDoTempoOut(BaseModel):
+    """Um acontecimento da leitura. `tipo`: `status` (a maquina ou a ingestao mudou o estado),
+    `decisao` (revisao do analista), `decisao_registrada` (o estado final gravado), `reaberta` /
+    `desfeita` (com `motivo_texto`), `auditoria_sorteada`, `auditoria_decidida` (segundo
+    revisor, com `concordou`), `divergencia_mantida` / `divergencia_reaberta`."""
+
+    tipo: Literal[
+        "status",
+        "decisao",
+        "decisao_registrada",
+        "reaberta",
+        "desfeita",
+        "auditoria_sorteada",
+        "auditoria_decidida",
+        "divergencia_mantida",
+        "divergencia_reaberta",
+    ]
+    quando: datetime
+    status: str | None = None
+    ator: str | None = Field(default=None, description="ator nao humano (ingestao, modelo...)")
+    usuario_id: int | None = None
+    usuario_nome: str | None = None
+    decisao: DecisaoHumana | None = None
+    motivo_analista: MotivoAnalista | None = None
+    observacao: str | None = None
+    em_lote: bool | None = None
+    fila_sugerida: FilaSugerida | None = None
+    motivo_texto: str | None = None
+    concordou: bool | None = None
+    invalidada: bool | None = None
+
+
+class LinhaDoTempoOut(BaseModel):
+    leitura_id: int
+    decisao_oculta: bool
+    eventos: list[EventoLinhaDoTempoOut]
+
+
+class ReabrirIn(BaseModel):
+    motivo: str = Field(min_length=3, max_length=1000)
+
+
+class ReaberturaOut(BaseModel):
+    leitura_id: int
+    status_atual: str
+    fila_sugerida: FilaSugerida | None
+    reaberta_em: datetime
+
+
+class ManterDivergenciaIn(BaseModel):
+    motivo: str | None = Field(default=None, max_length=1000)
+
+
+class DivergenciaOut(BaseModel):
+    """Decisao em que o segundo revisor da auditoria amostral decidiu o outro lado do analista.
+    `situacao`: `pendente` (ninguem tratou e a decisao do analista e a vigente), `reaberta`,
+    `mantida`, ou `superada` (a leitura ja foi reaberta e decidida de novo por outro caminho)."""
+
+    auditoria: UUID
+    leitura_id: int
+    lote: str
+    linha_csv: int
+    medidores: list[str]
+    analista_id: int
+    analista_nome: str
+    decisao_analista: DecisaoHumana
+    motivo_analista: MotivoAnalista | None
+    decidida_em: datetime
+    revisor_id: int
+    revisor_nome: str
+    decisao_revisor: DecisaoHumana
+    motivo_revisor: MotivoAnalista | None
+    conferida_em: datetime
+    situacao: Literal["pendente", "reaberta", "mantida", "superada"]
+    tratada_por_nome: str | None
+    tratada_em: datetime | None
+    tratamento_motivo: str | None
+
+
+class AtividadeOut(BaseModel):
+    """Uma linha do registro de atividades: `fonte` `atividade` (eventos_admin) ou `acesso`
+    (log_acesso: login, logout, falhas e troca de senha)."""
+
+    fonte: Literal["atividade", "acesso"]
+    id: int
+    quando: datetime
+    usuario_id: int | None
+    usuario_nome: str | None
+    acao: str
+    alvo_tipo: str | None
+    alvo_id: str | None
+    detalhe: dict[str, Any] | None
+    identificador: str | None = Field(
+        default=None, description="e-mail digitado numa tentativa de login sem usuario"
+    )
+
+
+class ComponenteSaudeOut(BaseModel):
+    ok: bool
+    detalhe: str | None = None
+
+
+class WorkerSaudeOut(BaseModel):
+    """Worker vivo: concluiu algum job ha menos de `limite_minutos`, ou nao ha job esperando."""
+
+    ok: bool
+    ultimo_concluido_em: datetime | None
+    pendentes: int
+    processando: int
+    com_erro_24h: int
+    limite_minutos: int
+
+
+class SaudeOut(BaseModel):
+    status: Literal["ok", "degradado"]
+    banco: ComponenteSaudeOut
+    storage: ComponenteSaudeOut
+    modelo: ComponenteSaudeOut
+    politica_vigente: str | None
+    worker: WorkerSaudeOut
+
+
+class RecalcularIn(BaseModel):
+    politica: str | None = Field(
+        default=None,
+        description="versao da politica (ex.: politica@v3); vazio: a do worker que pegar o job",
+    )
+
+
+class RetencaoOut(BaseModel):
+    """Retencao de fotos e dados pessoais: desligada por padrao (depende da Neoenergia). So
+    leitura na tela; liga-se por configuracao do servidor (runbook)."""
+
+    ativa: bool
+    dias: int
+    lotes_elegiveis: int
+    fotos_elegiveis: int
+
+
+class DecisoesHojeOut(BaseModel):
+    total: int
+    aprovadas: int
+    reprovadas: int
+    em_lote: int
+
+
+class MinhaContaOut(BaseModel):
+    usuario: UsuarioOut
+    acesso_anterior: datetime | None = Field(description="login anterior ao atual")
+    decisoes_hoje: DecisoesHojeOut
+
+
+class ResumoPrazoOut(BaseModel):
+    """Para o aviso no menu: lotes com pendencia atrasados e em atencao, pela regra vigente."""
+
+    lotes_atrasados: int
+    lotes_atencao: int
+    regra: RegraPrazoOut

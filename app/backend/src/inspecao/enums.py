@@ -191,3 +191,26 @@ class Defeito(StrEnum):
     TAMPA_SUJA = "tampa_suja"
     ENQUADRAMENTO = "enquadramento"
     DISPLAY_APAGADO = "display_apagado"
+
+
+class AcaoAdmin(StrEnum):
+    """Acoes da trilha de atividades (`eventos_admin`, leva B). Login, logout e troca de senha
+    ficam em `log_acesso` (`EventoAcesso`) e entram juntos no registro de atividades."""
+
+    USUARIO_CRIADO = "usuario_criado"
+    USUARIO_ALTERADO = "usuario_alterado"  # nome, papel ou ativo; o que mudou vai no detalhe
+    SENHA_REDEFINIDA = "senha_redefinida"
+    LOTE_IMPORTADO = "lote_importado"
+    LOTE_REPROCESSADO = "lote_reprocessado"  # ingestao de novo a partir dos arquivos
+    TRIAGEM_REPROCESSADA = "triagem_reprocessada"
+    SUGESTOES_RECALCULADAS = "sugestoes_recalculadas"
+    AUDITORIA_SORTEADA = "auditoria_sorteada"
+    QUARENTENA_RESOLVIDA = "quarentena_resolvida"
+    QUARENTENA_RESOLVIDA_EM_LOTE = "quarentena_resolvida_em_lote"
+    DECISAO_REABERTA = "decisao_reaberta"
+    DECISAO_DESFEITA = "decisao_desfeita"
+    DIVERGENCIA_MANTIDA = "divergencia_mantida"
+    PLANILHA_NOTAS_APLICADA = "planilha_notas_aplicada"
+    EXPORTACAO = "exportacao"
+    CONFIGURACAO_ALTERADA = "configuracao_alterada"
+    RETENCAO_APLICADA = "retencao_aplicada"

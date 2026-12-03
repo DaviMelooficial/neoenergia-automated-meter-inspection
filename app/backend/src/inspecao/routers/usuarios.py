@@ -4,13 +4,15 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from inspecao import trilha
 from inspecao.auth import security, service
-from inspecao.auth.deps import Admin
+from inspecao.auth.deps import Admin, Supervisor
+from inspecao.consulta import ultimo_acesso
 from inspecao.db import get_db
-from inspecao.enums import Papel
+from inspecao.enums import AcaoAdmin, Papel
 from inspecao.models import Usuario
 from inspecao.routers.auth import para_saida
-from inspecao.schemas import UsuarioIn, UsuarioOut, UsuarioPatch
+from inspecao.schemas import UsuarioIn, UsuarioNomeOut, UsuarioOut, UsuarioPatch
 
 router = APIRouter(prefix="/usuarios", tags=["usuarios"])
 DB = Annotated[Session, Depends(get_db)]
@@ -18,11 +20,29 @@ DB = Annotated[Session, Depends(get_db)]
 
 @router.get("", response_model=list[UsuarioOut])
 def listar(db: DB, _: Admin) -> list[UsuarioOut]:
-    return [para_saida(u) for u in db.scalars(select(Usuario).order_by(Usuario.id)).all()]
+    """Todos os usuarios, com o ultimo login (`ultimo_acesso`)."""
+    usuarios = db.scalars(select(Usuario).order_by(Usuario.id)).all()
+    acessos = ultimo_acesso(db, [u.id for u in usuarios])
+    saida = []
+    for u in usuarios:
+        item = para_saida(u)
+        item.ultimo_acesso = acessos.get(u.id)
+        saida.append(item)
+    return saida
+
+
+@router.get("/nomes", response_model=list[UsuarioNomeOut])
+def nomes(db: DB, _: Supervisor) -> list[UsuarioNomeOut]:
+    """Id, nome e papel de todos (sem e-mail): o filtro "decidido por" da Consulta e do
+    registro de atividades."""
+    return [
+        UsuarioNomeOut(id=u.id, nome=u.nome, papel=u.papel, ativo=u.ativo)
+        for u in db.scalars(select(Usuario).order_by(Usuario.nome)).all()
+    ]
 
 
 @router.post("", response_model=UsuarioOut, status_code=status.HTTP_201_CREATED)
-def criar(dados: UsuarioIn, db: DB, _: Admin) -> UsuarioOut:
+def criar(dados: UsuarioIn, db: DB, admin: Admin) -> UsuarioOut:
     email = service.normalizar_email(dados.email)
     if db.scalar(select(Usuario).where(Usuario.email == email)):
         raise HTTPException(status.HTTP_409_CONFLICT, "email ja cadastrado")
@@ -35,6 +55,15 @@ def criar(dados: UsuarioIn, db: DB, _: Admin) -> UsuarioOut:
         senha_alterada_em=None,  # forca troca no primeiro login
     )
     db.add(usuario)
+    db.flush()
+    trilha.registrar(
+        db,
+        admin.id,
+        AcaoAdmin.USUARIO_CRIADO,
+        "usuario",
+        usuario.id,
+        {"nome": usuario.nome, "papel": usuario.papel},
+    )
     db.commit()
     db.refresh(usuario)
     return para_saida(usuario)
@@ -52,6 +81,15 @@ def atualizar(usuario_id: int, dados: UsuarioPatch, db: DB, admin: Admin) -> Usu
             status.HTTP_409_CONFLICT, "nao e possivel desativar ou rebaixar a si mesmo"
         )
 
+    mudancas = {
+        campo: {"antes": getattr(usuario, campo), "depois": novo}
+        for campo, novo in (
+            ("nome", dados.nome),
+            ("papel", dados.papel.value if dados.papel else None),
+            ("ativo", dados.ativo),
+        )
+        if novo is not None and novo != getattr(usuario, campo)
+    }
     if dados.nome is not None:
         usuario.nome = dados.nome
     if dados.papel is not None:
@@ -75,6 +113,10 @@ def atualizar(usuario_id: int, dados: UsuarioPatch, db: DB, admin: Admin) -> Usu
         raise HTTPException(
             status.HTTP_409_CONFLICT, "a operacao deixaria o sistema sem admin ativo"
         )
+    if mudancas:
+        trilha.registrar(db, admin.id, AcaoAdmin.USUARIO_ALTERADO, "usuario", usuario.id, mudancas)
+    if dados.resetar_senha is not None:
+        trilha.registrar(db, admin.id, AcaoAdmin.SENHA_REDEFINIDA, "usuario", usuario.id)
     db.commit()
     db.refresh(usuario)
     return para_saida(usuario)

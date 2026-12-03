@@ -92,6 +92,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/conta": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Minha Conta
+         * @description Tela Minha conta: o proprio usuario, o login anterior ao atual e as decisoes de hoje.
+         */
+        get: operations["minha_conta_auth_conta_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/senha": {
         parameters: {
             query?: never;
@@ -167,6 +187,156 @@ export interface paths {
          *     so muda a fila sugerida do que esta pendente; decisao humana nao e tocada.
          */
         post: operations["recalcular_sugestoes_lotes__lote_id__recalcular_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/leituras": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Listar Leituras
+         * @description Consulta de leituras com filtros (medidor exato, lote, nota, situacao, fila sugerida,
+         *     periodo pela ingestao ou pela decisao, quem decidiu) e ordenacao. Leitura com auditoria
+         *     amostral pendente sai como `decidida`, sem a decisao, para quem nao e admin.
+         */
+        get: operations["listar_leituras_leituras_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/leituras/exportar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Exportar Leituras
+         * @description O resultado da consulta em CSV (`;`, UTF-8 com BOM, protecao de formula), com a mesma
+         *     regra de visibilidade da tela. Fica na trilha de atividades.
+         */
+        get: operations["exportar_leituras_leituras_exportar_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/leituras/{leitura_id}/linha-do-tempo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Linha Do Tempo
+         * @description Quem fez o que e quando: historico de status, revisoes, auditorias e tratamentos de
+         *     divergencia. Com auditoria pendente (e quem nao e admin), so os eventos sem decisao.
+         */
+        get: operations["linha_do_tempo_leituras__leitura_id__linha_do_tempo_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/leituras/{leitura_id}/reabrir": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reabrir
+         * @description Supervisor e acima: devolve a leitura decidida para a fila humana, com motivo. Recusa
+         *     com auditoria pendente ou leitura reservada. O papel auditor so DESFAZ a propria decisao
+         *     uma a uma, nos segundos seguintes a ela (`consulta.JANELA_DESFAZER`); qualquer recusa ao
+         *     analista e o mesmo texto.
+         */
+        post: operations["reabrir_leituras__leitura_id__reabrir_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/divergencias": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Listar Divergencias
+         * @description Decisoes do analista em que o segundo revisor da auditoria amostral decidiu o outro lado.
+         *     So depois da auditoria decidida: a pendente nao aparece.
+         */
+        get: operations["listar_divergencias_divergencias_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/divergencias/{codigo}/reabrir": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reabrir Divergencia
+         * @description Reabre a leitura da divergencia (como `/leituras/{id}/reabrir`) e registra o
+         *     tratamento `reaberta`.
+         */
+        post: operations["reabrir_divergencia_divergencias__codigo__reabrir_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/divergencias/{codigo}/manter": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Manter Divergencia
+         * @description A decisao do analista fica: registra o tratamento `mantida` (quem, quando e o motivo,
+         *     se dado) e a trilha de atividades.
+         */
+        post: operations["manter_divergencia_divergencias__codigo__manter_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -386,7 +556,8 @@ export interface paths {
          * Listar
          * @description Itens livres para o usuario. Com `fila`, so a fila sugerida pedida, ordenada pelo
          *     score (`sugere_reprovar`: maior p_reprovar primeiro; `confirmar_leitura`: menor
-         *     primeiro); `ordenar` desempata e e a ordem das outras filas.
+         *     primeiro) e desempatada pela data do lote, salvo `ordenar` explicito. `medidor`: so a
+         *     leitura daquele numero de medidor.
          */
         get: operations["listar_fila_humana_get"];
         put?: never;
@@ -612,6 +783,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/quarentena/exportar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Exportar
+         * @description Os registros do filtro da tela em CSV (`;`, UTF-8 com BOM, protecao de formula).
+         */
+        get: operations["exportar_quarentena_exportar_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/quarentena/resumo": {
         parameters: {
             query?: never;
@@ -773,7 +964,8 @@ export interface paths {
          *     principal, lote a parte, e por politica. O topo e de uma politica so: a pedida ou, sem
          *     `politica`, a vigente (detector configurado; sem ele, 503 com `politicas`, as que tem
          *     decisao, para a consulta historica). Definicao em
-         *     `monitoramento.sugestao`.
+         *     `monitoramento.sugestao`. `de`/`ate` (dias de Recife, inclusivos): so as decisoes do
+         *     periodo.
          */
         get: operations["concordancia_sugestao_metricas_sugestao_get"];
         put?: never;
@@ -793,10 +985,31 @@ export interface paths {
         };
         /**
          * Painel Operacao
-         * @description `periodo`: `hoje`, `7d` ou `30d` (dias de America/Recife, ate agora). Pendencias e
-         *     prazo sao do momento, nao do periodo.
+         * @description `periodo`: `hoje`, `7d` ou `30d` (dias de America/Recife, ate agora), ou `personalizado`
+         *     com `de` e `ate` (dias de Recife, inclusivos; ate 366 dias). Pendencias e prazo sao do
+         *     momento, nao do periodo.
          */
         get: operations["painel_operacao_painel_operacao_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/painel/prazo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Resumo Do Prazo
+         * @description Lotes com pendencia atrasados e em atencao pela regra vigente (aviso do menu Lotes).
+         */
+        get: operations["resumo_do_prazo_painel_prazo_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -901,11 +1114,35 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Listar */
+        /**
+         * Listar
+         * @description Todos os usuarios, com o ultimo login (`ultimo_acesso`).
+         */
         get: operations["listar_usuarios_get"];
         put?: never;
         /** Criar */
         post: operations["criar_usuarios_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/usuarios/nomes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Nomes
+         * @description Id, nome e papel de todos (sem e-mail): o filtro "decidido por" da Consulta e do
+         *     registro de atividades.
+         */
+        get: operations["nomes_usuarios_nomes_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -927,6 +1164,173 @@ export interface paths {
         head?: never;
         /** Atualizar */
         patch: operations["atualizar_usuarios__usuario_id__patch"];
+        trace?: never;
+    };
+    "/processamento/saude": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Saude
+         * @description Banco, storage, modelo (detector e politica vigente) e worker (pelo ultimo job
+         *     concluido e pela fila).
+         */
+        get: operations["saude_processamento_saude_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/processamento/lotes/{lote_id}/triagem": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reprocessar Triagem
+         * @description O `reprocessar` da CLI: enfileira a triagem das leituras do lote que ainda estao
+         *     `recebida` ou sem resultado do detector atual. Nao reabre decisao humana.
+         */
+        post: operations["reprocessar_triagem_processamento_lotes__lote_id__triagem_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/processamento/lotes/{lote_id}/recalcular": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Recalcular
+         * @description Reaplica uma politica aos resultados gravados do lote, sem reabrir imagem: so muda a
+         *     fila sugerida do que esta pendente. A politica e validada como na CLI
+         *     (`jobs.cli.payload_recalcular`); vazia, vale a do worker que pegar o job.
+         */
+        post: operations["recalcular_processamento_lotes__lote_id__recalcular_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/processamento/auditoria/sortear": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sortear Auditoria
+         * @description O `auditoria-sortear` da CLI: sorteia para segundo revisor as decisoes ainda sem
+         *     sorteio. Idempotente; contas de teste ficam de fora.
+         */
+        post: operations["sortear_auditoria_processamento_auditoria_sortear_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/processamento/prazo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Obter Prazo */
+        get: operations["obter_prazo_processamento_prazo_get"];
+        /**
+         * Gravar Prazo
+         * @description Muda a regra do prazo para todas as telas (Lotes, Operacao, aviso do menu).
+         */
+        put: operations["gravar_prazo_processamento_prazo_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/processamento/retencao": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Obter Retencao
+         * @description A configuracao da retencao (do servidor, nao da tela) e quanto ela alcancaria hoje.
+         */
+        get: operations["obter_retencao_processamento_retencao_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/registro-atividades": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Listar
+         * @description Do mais recente para o mais antigo. Inclui login, logout, falhas de login e troca de
+         *     senha (de `log_acesso`); o refresh de token fica de fora.
+         */
+        get: operations["listar_registro_atividades_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/registro-atividades/acoes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Acoes
+         * @description As acoes que o filtro aceita.
+         */
+        get: operations["acoes_registro_atividades_acoes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
 }
@@ -958,6 +1362,44 @@ export interface components {
             min_amostras: number;
             /** Por Fila */
             por_fila: components["schemas"]["AcertoFilaItemOut"][];
+        };
+        /**
+         * AtividadeOut
+         * @description Uma linha do registro de atividades: `fonte` `atividade` (eventos_admin) ou `acesso`
+         *     (log_acesso: login, logout, falhas e troca de senha).
+         */
+        AtividadeOut: {
+            /**
+             * Fonte
+             * @enum {string}
+             */
+            fonte: "atividade" | "acesso";
+            /** Id */
+            id: number;
+            /**
+             * Quando
+             * Format: date-time
+             */
+            quando: string;
+            /** Usuario Id */
+            usuario_id: number | null;
+            /** Usuario Nome */
+            usuario_nome: string | null;
+            /** Acao */
+            acao: string;
+            /** Alvo Tipo */
+            alvo_tipo: string | null;
+            /** Alvo Id */
+            alvo_id: string | null;
+            /** Detalhe */
+            detalhe: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Identificador
+             * @description e-mail digitado numa tentativa de login sem usuario
+             */
+            identificador?: string | null;
         };
         /**
          * AuditoriaDecisaoOut
@@ -1084,6 +1526,13 @@ export interface components {
          * @enum {string}
          */
         CenaPrevista: "digital" | "eletromecanico" | "sem_display";
+        /** ComponenteSaudeOut */
+        ComponenteSaudeOut: {
+            /** Ok */
+            ok: boolean;
+            /** Detalhe */
+            detalhe?: string | null;
+        };
         /**
          * ConcordanciaAuditoriaOut
          * @description `detalhe` = admin: contagens, por lote e serie. Supervisor: so totais >= min_pares.
@@ -1479,6 +1928,17 @@ export interface components {
             /** Politica */
             politica: string;
         };
+        /** DecisoesHojeOut */
+        DecisoesHojeOut: {
+            /** Total */
+            total: number;
+            /** Aprovadas */
+            aprovadas: number;
+            /** Reprovadas */
+            reprovadas: number;
+            /** Em Lote */
+            em_lote: number;
+        };
         /** DecisoesLoteOut */
         DecisoesLoteOut: {
             /** Com Foto */
@@ -1523,6 +1983,60 @@ export interface components {
             /** Limite Inferior Erro */
             limite_inferior_erro: number | null;
         };
+        /**
+         * DivergenciaOut
+         * @description Decisao em que o segundo revisor da auditoria amostral decidiu o outro lado do analista.
+         *     `situacao`: `pendente` (ninguem tratou e a decisao do analista e a vigente), `reaberta`,
+         *     `mantida`, ou `superada` (a leitura ja foi reaberta e decidida de novo por outro caminho).
+         */
+        DivergenciaOut: {
+            /**
+             * Auditoria
+             * Format: uuid
+             */
+            auditoria: string;
+            /** Leitura Id */
+            leitura_id: number;
+            /** Lote */
+            lote: string;
+            /** Linha Csv */
+            linha_csv: number;
+            /** Medidores */
+            medidores: string[];
+            /** Analista Id */
+            analista_id: number;
+            /** Analista Nome */
+            analista_nome: string;
+            decisao_analista: components["schemas"]["DecisaoHumana"];
+            motivo_analista: components["schemas"]["MotivoAnalista"] | null;
+            /**
+             * Decidida Em
+             * Format: date-time
+             */
+            decidida_em: string;
+            /** Revisor Id */
+            revisor_id: number;
+            /** Revisor Nome */
+            revisor_nome: string;
+            decisao_revisor: components["schemas"]["DecisaoHumana"];
+            motivo_revisor: components["schemas"]["MotivoAnalista"] | null;
+            /**
+             * Conferida Em
+             * Format: date-time
+             */
+            conferida_em: string;
+            /**
+             * Situacao
+             * @enum {string}
+             */
+            situacao: "pendente" | "reaberta" | "mantida" | "superada";
+            /** Tratada Por Nome */
+            tratada_por_nome: string | null;
+            /** Tratada Em */
+            tratada_em: string | null;
+            /** Tratamento Motivo */
+            tratamento_motivo: string | null;
+        };
         /** DriftOut */
         DriftOut: {
             /** Politica */
@@ -1535,6 +2049,49 @@ export interface components {
             baseline: components["schemas"]["BaselineDriftOut"];
             /** Lotes */
             lotes: components["schemas"]["LoteDriftOut"][];
+        };
+        /**
+         * EventoLinhaDoTempoOut
+         * @description Um acontecimento da leitura. `tipo`: `status` (a maquina ou a ingestao mudou o estado),
+         *     `decisao` (revisao do analista), `decisao_registrada` (o estado final gravado), `reaberta` /
+         *     `desfeita` (com `motivo_texto`), `auditoria_sorteada`, `auditoria_decidida` (segundo
+         *     revisor, com `concordou`), `divergencia_mantida` / `divergencia_reaberta`.
+         */
+        EventoLinhaDoTempoOut: {
+            /**
+             * Tipo
+             * @enum {string}
+             */
+            tipo: "status" | "decisao" | "decisao_registrada" | "reaberta" | "desfeita" | "auditoria_sorteada" | "auditoria_decidida" | "divergencia_mantida" | "divergencia_reaberta";
+            /**
+             * Quando
+             * Format: date-time
+             */
+            quando: string;
+            /** Status */
+            status?: string | null;
+            /**
+             * Ator
+             * @description ator nao humano (ingestao, modelo...)
+             */
+            ator?: string | null;
+            /** Usuario Id */
+            usuario_id?: number | null;
+            /** Usuario Nome */
+            usuario_nome?: string | null;
+            decisao?: components["schemas"]["DecisaoHumana"] | null;
+            motivo_analista?: components["schemas"]["MotivoAnalista"] | null;
+            /** Observacao */
+            observacao?: string | null;
+            /** Em Lote */
+            em_lote?: boolean | null;
+            fila_sugerida?: components["schemas"]["FilaSugerida"] | null;
+            /** Motivo Texto */
+            motivo_texto?: string | null;
+            /** Concordou */
+            concordou?: boolean | null;
+            /** Invalidada */
+            invalidada?: boolean | null;
         };
         /** FilaResumoOut */
         FilaResumoOut: {
@@ -1842,6 +2399,52 @@ export interface components {
                 [key: string]: number | null;
             };
         };
+        /**
+         * LeituraConsultaOut
+         * @description Linha da Consulta. `situacao` `decidida` com `decisao_oculta`: a leitura tem auditoria
+         *     amostral pendente e a decisao so aparece depois dela (admin ve sempre).
+         */
+        LeituraConsultaOut: {
+            /** Id */
+            id: number;
+            /** Lote */
+            lote: string;
+            /** Lote Id */
+            lote_id: number;
+            /** Linha Csv */
+            linha_csv: number;
+            /** Medidores */
+            medidores: string[];
+            /** Nota Codigo */
+            nota_codigo: string | null;
+            /**
+             * Situacao
+             * @enum {string}
+             */
+            situacao: "pendente" | "aprovada" | "reprovada" | "em_processamento" | "decidida";
+            /** Decisao Oculta */
+            decisao_oculta: boolean;
+            fila_sugerida: components["schemas"]["FilaSugerida"] | null;
+            /**
+             * Ingerido Em
+             * Format: date-time
+             */
+            ingerido_em: string;
+            /** Decidido Por Id */
+            decidido_por_id: number | null;
+            /** Decidido Por Nome */
+            decidido_por_nome: string | null;
+            /** Decidido Em */
+            decidido_em: string | null;
+            motivo_analista: components["schemas"]["MotivoAnalista"] | null;
+            /** Em Lote */
+            em_lote: boolean | null;
+            /**
+             * Reaberturas
+             * @description quantas vezes a decisao desta leitura foi reaberta
+             */
+            reaberturas: number;
+        };
         /** LeituraOut */
         LeituraOut: {
             /** Id */
@@ -1950,6 +2553,15 @@ export interface components {
              * @description se `motivo_sugerido` tem significado (inspecao.motivo_sugerido): na v3, so foto com display em sugere_reprovar ou atencao; nas legadas, sempre. Nulo sem sugestao ou com a sugestao oculta
              */
             motivo_com_significado?: boolean | null;
+        };
+        /** LinhaDoTempoOut */
+        LinhaDoTempoOut: {
+            /** Leitura Id */
+            leitura_id: number;
+            /** Decisao Oculta */
+            decisao_oculta: boolean;
+            /** Eventos */
+            eventos: components["schemas"]["EventoLinhaDoTempoOut"][];
         };
         /** LoginIn */
         LoginIn: {
@@ -2157,6 +2769,11 @@ export interface components {
             pct_concluido?: number | null;
             prazo?: components["schemas"]["PrazoLoteOut"] | null;
         };
+        /** ManterDivergenciaIn */
+        ManterDivergenciaIn: {
+            /** Motivo */
+            motivo?: string | null;
+        };
         /**
          * MatrizConcordanciaOut
          * @description maquina_humano: `rejeita` = p_ruim >= limiar_rejeita; `ilegivel` = humano.
@@ -2170,6 +2787,16 @@ export interface components {
             passa_ilegivel: number;
             /** Passa Legivel */
             passa_legivel: number;
+        };
+        /** MinhaContaOut */
+        MinhaContaOut: {
+            usuario: components["schemas"]["UsuarioOut"];
+            /**
+             * Acesso Anterior
+             * @description login anterior ao atual
+             */
+            acesso_anterior: string | null;
+            decisoes_hoje: components["schemas"]["DecisoesHojeOut"];
         };
         /**
          * MotivoAnalista
@@ -2243,6 +2870,39 @@ export interface components {
              */
             ate_id?: number | null;
         };
+        /** Pagina[AtividadeOut] */
+        Pagina_AtividadeOut_: {
+            /** Itens */
+            itens: components["schemas"]["AtividadeOut"][];
+            /** Total */
+            total: number;
+            /** Pagina */
+            pagina: number;
+            /** Por Pagina */
+            por_pagina: number;
+        };
+        /** Pagina[DivergenciaOut] */
+        Pagina_DivergenciaOut_: {
+            /** Itens */
+            itens: components["schemas"]["DivergenciaOut"][];
+            /** Total */
+            total: number;
+            /** Pagina */
+            pagina: number;
+            /** Por Pagina */
+            por_pagina: number;
+        };
+        /** Pagina[LeituraConsultaOut] */
+        Pagina_LeituraConsultaOut_: {
+            /** Itens */
+            itens: components["schemas"]["LeituraConsultaOut"][];
+            /** Total */
+            total: number;
+            /** Pagina */
+            pagina: number;
+            /** Por Pagina */
+            por_pagina: number;
+        };
         /** Pagina[LeituraResumoOut] */
         Pagina_LeituraResumoOut_: {
             /** Itens */
@@ -2260,7 +2920,7 @@ export interface components {
              * Periodo
              * @enum {string}
              */
-            periodo: "hoje" | "7d" | "30d";
+            periodo: "hoje" | "7d" | "30d" | "personalizado";
             /**
              * De
              * Format: date-time
@@ -2361,6 +3021,7 @@ export interface components {
              * @description lotes pendentes sem data de extracao (sem prazo)
              */
             lotes_sem_data: number;
+            regra?: components["schemas"]["RegraPrazoOut"] | null;
         };
         /**
          * PreviaPlanilhaNotasOut
@@ -2493,6 +3154,15 @@ export interface components {
              * Format: date-time
              */
             criado_em: string;
+            /**
+             * Resolvido Por Nome
+             * @description nome de quem resolveu
+             */
+            resolvido_por_nome?: string | null;
+            /** Lote */
+            lote?: string | null;
+            /** Medidores */
+            medidores?: string[];
         };
         /** QuarentenaTipoLoteOut */
         QuarentenaTipoLoteOut: {
@@ -2503,6 +3173,32 @@ export interface components {
             pendentes: number;
             /** Resolvidos */
             resolvidos: number;
+        };
+        /** ReaberturaOut */
+        ReaberturaOut: {
+            /** Leitura Id */
+            leitura_id: number;
+            /** Status Atual */
+            status_atual: string;
+            fila_sugerida: components["schemas"]["FilaSugerida"] | null;
+            /**
+             * Reaberta Em
+             * Format: date-time
+             */
+            reaberta_em: string;
+        };
+        /** ReabrirIn */
+        ReabrirIn: {
+            /** Motivo */
+            motivo: string;
+        };
+        /** RecalcularIn */
+        RecalcularIn: {
+            /**
+             * Politica
+             * @description versao da politica (ex.: politica@v3); vazio: a do worker que pegar o job
+             */
+            politica?: string | null;
         };
         /** ReferenciaOut */
         ReferenciaOut: {
@@ -2519,6 +3215,41 @@ export interface components {
             segundos: {
                 [key: string]: number;
             };
+        };
+        /** RegraPrazoIn */
+        RegraPrazoIn: {
+            /**
+             * Ancora
+             * @enum {string}
+             */
+            ancora: "dia_da_extracao" | "hora_da_extracao" | "importacao";
+            /** Horas */
+            horas: number;
+            /** Atencao Horas */
+            atencao_horas: number;
+            /**
+             * Hipotese
+             * @default true
+             */
+            hipotese: boolean;
+        };
+        /**
+         * RegraPrazoOut
+         * @description Regra do prazo (`inspecao.configuracao`): `ancora` + `horas`; `atencao_horas` antes de
+         *     vencer o lote fica em atencao. `hipotese`: ainda nao confirmada com a Neoenergia.
+         */
+        RegraPrazoOut: {
+            /**
+             * Ancora
+             * @enum {string}
+             */
+            ancora: "dia_da_extracao" | "hora_da_extracao" | "importacao";
+            /** Horas */
+            horas: number;
+            /** Atencao Horas */
+            atencao_horas: number;
+            /** Hipotese */
+            hipotese: boolean;
         };
         /** ReprovacaoMotivoOut */
         ReprovacaoMotivoOut: {
@@ -2630,6 +3361,32 @@ export interface components {
             /** Livres */
             livres: number;
         };
+        /**
+         * ResumoPrazoOut
+         * @description Para o aviso no menu: lotes com pendencia atrasados e em atencao, pela regra vigente.
+         */
+        ResumoPrazoOut: {
+            /** Lotes Atrasados */
+            lotes_atrasados: number;
+            /** Lotes Atencao */
+            lotes_atencao: number;
+            regra: components["schemas"]["RegraPrazoOut"];
+        };
+        /**
+         * RetencaoOut
+         * @description Retencao de fotos e dados pessoais: desligada por padrao (depende da Neoenergia). So
+         *     leitura na tela; liga-se por configuracao do servidor (runbook).
+         */
+        RetencaoOut: {
+            /** Ativa */
+            ativa: boolean;
+            /** Dias */
+            dias: number;
+            /** Lotes Elegiveis */
+            lotes_elegiveis: number;
+            /** Fotos Elegiveis */
+            fotos_elegiveis: number;
+        };
         /** RevisaoOut */
         RevisaoOut: {
             /** Id */
@@ -2733,6 +3490,20 @@ export interface components {
              * Format: date-time
              */
             gravado_em: string;
+        };
+        /** SaudeOut */
+        SaudeOut: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "degradado";
+            banco: components["schemas"]["ComponenteSaudeOut"];
+            storage: components["schemas"]["ComponenteSaudeOut"];
+            modelo: components["schemas"]["ComponenteSaudeOut"];
+            /** Politica Vigente */
+            politica_vigente: string | null;
+            worker: components["schemas"]["WorkerSaudeOut"];
         };
         /**
          * Severidade
@@ -2855,6 +3626,16 @@ export interface components {
             /** @default auditor */
             papel: components["schemas"]["Papel"];
         };
+        /** UsuarioNomeOut */
+        UsuarioNomeOut: {
+            /** Id */
+            id: number;
+            /** Nome */
+            nome: string;
+            papel: components["schemas"]["Papel"];
+            /** Ativo */
+            ativo: boolean;
+        };
         /** UsuarioOut */
         UsuarioOut: {
             /** Id */
@@ -2876,6 +3657,11 @@ export interface components {
              * Format: date-time
              */
             criado_em: string;
+            /**
+             * Ultimo Acesso
+             * @description ultimo login (so na lista de usuarios do admin)
+             */
+            ultimo_acesso?: string | null;
         };
         /** UsuarioPatch */
         UsuarioPatch: {
@@ -2916,6 +3702,24 @@ export interface components {
             confianca_media: number | null;
             /** Discordancia */
             discordancia: number | null;
+        };
+        /**
+         * WorkerSaudeOut
+         * @description Worker vivo: concluiu algum job ha menos de `limite_minutos`, ou nao ha job esperando.
+         */
+        WorkerSaudeOut: {
+            /** Ok */
+            ok: boolean;
+            /** Ultimo Concluido Em */
+            ultimo_concluido_em: string | null;
+            /** Pendentes */
+            pendentes: number;
+            /** Processando */
+            processando: number;
+            /** Com Erro 24H */
+            com_erro_24h: number;
+            /** Limite Minutos */
+            limite_minutos: number;
         };
     };
     responses: never;
@@ -3061,6 +3865,26 @@ export interface operations {
             };
         };
     };
+    minha_conta_auth_conta_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MinhaContaOut"];
+                };
+            };
+        };
+    };
     trocar_senha_auth_senha_post: {
         parameters: {
             query?: never;
@@ -3180,6 +4004,276 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["JobOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listar_leituras_leituras_get: {
+        parameters: {
+            query?: {
+                ordenar?: "ingestao" | "decisao" | "lote" | "situacao" | "nota";
+                direcao?: "asc" | "desc";
+                pagina?: number;
+                por_pagina?: number;
+                /** @description numero exato */
+                medidor?: string | null;
+                lote?: string | null;
+                nota?: string | null;
+                situacao?: ("pendente" | "aprovada" | "reprovada" | "em_processamento") | null;
+                fila_sugerida?: components["schemas"]["FilaSugerida"] | null;
+                /** @description dia de Recife, inclusivo */
+                de?: string | null;
+                /** @description dia de Recife, inclusivo */
+                ate?: string | null;
+                periodo_por?: "ingestao" | "decisao";
+                decidido_por?: number | null;
+                /** @description id da leitura */
+                leitura?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Pagina_LeituraConsultaOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    exportar_leituras_leituras_exportar_get: {
+        parameters: {
+            query?: {
+                ordenar?: "ingestao" | "decisao" | "lote" | "situacao" | "nota";
+                direcao?: "asc" | "desc";
+                /** @description numero exato */
+                medidor?: string | null;
+                lote?: string | null;
+                nota?: string | null;
+                situacao?: ("pendente" | "aprovada" | "reprovada" | "em_processamento") | null;
+                fila_sugerida?: components["schemas"]["FilaSugerida"] | null;
+                /** @description dia de Recife, inclusivo */
+                de?: string | null;
+                /** @description dia de Recife, inclusivo */
+                ate?: string | null;
+                periodo_por?: "ingestao" | "decisao";
+                decidido_por?: number | null;
+                /** @description id da leitura */
+                leitura?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    linha_do_tempo_leituras__leitura_id__linha_do_tempo_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                leitura_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinhaDoTempoOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reabrir_leituras__leitura_id__reabrir_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                leitura_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReabrirIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaberturaOut"];
+                };
+            };
+            /** @description recusada; `detail` diz o motivo */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listar_divergencias_divergencias_get: {
+        parameters: {
+            query?: {
+                /** @description padrao: so as pendentes */
+                situacao?: "pendente" | "reaberta" | "mantida" | "superada" | "todas";
+                lote?: string | null;
+                pagina?: number;
+                por_pagina?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Pagina_DivergenciaOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reabrir_divergencia_divergencias__codigo__reabrir_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                codigo: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReabrirIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaberturaOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    manter_divergencia_divergencias__codigo__manter_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                codigo: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ManterDivergenciaIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -3504,7 +4598,10 @@ export interface operations {
                 sem_sugestao?: boolean;
                 /** @description so leituras com esta cena prevista, de politica com cena (a v3; a v1 grava cena em outro vocabulario e fica de fora) */
                 cena?: components["schemas"]["CenaPrevista"] | null;
-                ordenar?: "antigas" | "recentes";
+                /** @description so a leitura deste medidor (numero exato) */
+                medidor?: string | null;
+                /** @description `score`: o score da fila (sem `fila`, maior p_reprovar primeiro); `antigas`/`recentes`: so pela data do lote; vazio: score com `fila`, senao antigas */
+                ordenar?: ("antigas" | "recentes" | "score") | null;
                 pagina?: number;
                 por_pagina?: number;
             };
@@ -3581,6 +4678,8 @@ export interface operations {
                 sem_sugestao?: boolean;
                 /** @description so leituras com esta cena prevista, de politica com cena (a v3; a v1 grava cena em outro vocabulario e fica de fora) */
                 cena?: components["schemas"]["CenaPrevista"] | null;
+                /** @description so a leitura deste medidor (numero exato) */
+                medidor?: string | null;
             };
             header?: never;
             path?: never;
@@ -3796,6 +4895,10 @@ export interface operations {
                 severidade?: components["schemas"]["Severidade"] | null;
                 resolvido?: boolean | null;
                 lote?: string | null;
+                /** @description numero exato do medidor */
+                medidor?: string | null;
+                /** @description id da leitura */
+                leitura?: number | null;
                 pagina?: number;
                 por_pagina?: number;
             };
@@ -3812,6 +4915,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PaginaQuarentenaOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    exportar_quarentena_exportar_get: {
+        parameters: {
+            query?: {
+                tipo?: components["schemas"]["TipoInconsistencia"] | null;
+                severidade?: components["schemas"]["Severidade"] | null;
+                resolvido?: boolean | null;
+                lote?: string | null;
+                /** @description numero exato do medidor */
+                medidor?: string | null;
+                /** @description id da leitura */
+                leitura?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": unknown;
                 };
             };
             /** @description Validation Error */
@@ -4045,6 +5186,10 @@ export interface operations {
             query?: {
                 /** @description so as sugestoes desta politica (ex.: politica@v3) */
                 politica?: string | null;
+                /** @description dia de Recife, inclusivo */
+                de?: string | null;
+                /** @description dia de Recife, inclusivo */
+                ate?: string | null;
             };
             header?: never;
             path?: never;
@@ -4075,7 +5220,11 @@ export interface operations {
     painel_operacao_painel_operacao_get: {
         parameters: {
             query?: {
-                periodo?: "hoje" | "7d" | "30d";
+                periodo?: "hoje" | "7d" | "30d" | "personalizado";
+                /** @description so com periodo=personalizado */
+                de?: string | null;
+                /** @description so com periodo=personalizado */
+                ate?: string | null;
             };
             header?: never;
             path?: never;
@@ -4092,13 +5241,31 @@ export interface operations {
                     "application/json": components["schemas"]["PainelOperacaoOut"];
                 };
             };
-            /** @description Validation Error */
+            /** @description periodo personalizado sem de/ate, invertido ou longo */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
+                content?: never;
+            };
+        };
+    };
+    resumo_do_prazo_painel_prazo_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ResumoPrazoOut"];
                 };
             };
         };
@@ -4284,6 +5451,26 @@ export interface operations {
             };
         };
     };
+    nomes_usuarios_nomes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsuarioNomeOut"][];
+                };
+            };
+        };
+    };
     atualizar_usuarios__usuario_id__patch: {
         parameters: {
             query?: never;
@@ -4315,6 +5502,245 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    saude_processamento_saude_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SaudeOut"];
+                };
+            };
+        };
+    };
+    reprocessar_triagem_processamento_lotes__lote_id__triagem_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                lote_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    recalcular_processamento_lotes__lote_id__recalcular_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                lote_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecalcularIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobOut"];
+                };
+            };
+            /** @description politica inexistente ou que nao casa com o detector */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sortear_auditoria_processamento_auditoria_sortear_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: number;
+                    };
+                };
+            };
+        };
+    };
+    obter_prazo_processamento_prazo_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegraPrazoOut"];
+                };
+            };
+        };
+    };
+    gravar_prazo_processamento_prazo_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegraPrazoIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegraPrazoOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    obter_retencao_processamento_retencao_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetencaoOut"];
+                };
+            };
+        };
+    };
+    listar_registro_atividades_get: {
+        parameters: {
+            query?: {
+                /** @description id do usuario */
+                usuario?: number | null;
+                /** @description uma das acoes de `/acoes` */
+                acao?: string | null;
+                /** @description dia de Recife, inclusivo */
+                de?: string | null;
+                /** @description dia de Recife, inclusivo */
+                ate?: string | null;
+                pagina?: number;
+                por_pagina?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Pagina_AtividadeOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    acoes_registro_atividades_acoes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string[];
                 };
             };
         };

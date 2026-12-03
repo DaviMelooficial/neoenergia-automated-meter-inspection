@@ -125,19 +125,28 @@ def exportar_leituras(
     direcao: Direcao = "desc",
 ) -> StreamingResponse:
     """O resultado da consulta em CSV (`;`, UTF-8 com BOM, protecao de formula), com a mesma
-    regra de visibilidade da tela. Fica na trilha de atividades."""
+    regra de visibilidade da tela. Fica na trilha de atividades com os filtros e a quantidade
+    de linhas."""
+    ve_tudo = eh_admin(usuario)  # antes do commit: depois dele o usuario expira
+    # Filtros usados e quantas linhas sairam (contadas antes do streaming, na mesma regra).
+    linhas_exportadas = consulta.contar(db, filtro, ve_tudo)
     trilha.registrar(
         db,
         usuario.id,
         AcaoAdmin.EXPORTACAO,
         "consulta",
         None,
-        {k: str(v) for k, v in vars(filtro).items() if v is not None and k != "periodo_por"},
+        {
+            "filtros": {k: str(v) for k, v in vars(filtro).items() if v is not None},
+            "ordenar": ordenar,
+            "direcao": direcao,
+            "linhas": linhas_exportadas,
+        },
     )
     db.commit()
 
     def linhas():
-        for i in consulta.todas(db, filtro, eh_admin(usuario), ordenar, direcao):
+        for i in consulta.todas(db, filtro, ve_tudo, ordenar, direcao):
             yield [
                 i["id"],
                 i["lote"],

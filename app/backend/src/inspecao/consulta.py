@@ -318,6 +318,11 @@ def listar(
     return int(total), [item(r) for r in linhas]
 
 
+def contar(db: Session, filtro: FiltroConsulta, ve_tudo: bool) -> int:
+    consulta, _, _ = consulta_base(filtro, ve_tudo)
+    return int(db.scalar(select(func.count()).select_from(consulta.subquery())) or 0)
+
+
 def todas(db: Session, filtro: FiltroConsulta, ve_tudo: bool, ordem, direcao):
     """Todas as linhas do filtro, em streaming (exportacao)."""
     consulta, oculta, decidido_em = consulta_base(filtro, ve_tudo)

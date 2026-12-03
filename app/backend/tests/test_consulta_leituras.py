@@ -172,6 +172,8 @@ def test_exportar_consulta_csv(client, db_session, reais, lote_b, nunca):
     assert "Reprovada" in linhas[1] and "Reflexo" in linhas[1]
     evento = db_session.scalar(select(EventoAdmin).where(EventoAdmin.acao == "exportacao"))
     assert evento.alvo_tipo == "consulta" and evento.usuario_id == reais["supervisor"].id
+    assert evento.detalhe["linhas"] == 1
+    assert evento.detalhe["filtros"]["lote"] == lote_b.nome
 
 
 # ------------------------------------------------------------------ reabrir
@@ -438,3 +440,45 @@ def test_eventos_admin_e_append_only(db_session, reais):
         )
     with pytest.raises(DBAPIError), db_session.begin_nested():
         db_session.execute(text("DELETE FROM eventos_admin WHERE id = :i"), {"i": evento.id})
+
+
+def test_revisao_reaberta_sai_das_medidas_de_decisao(client, db_session, reais, lote_b, nunca):
+    """A revisao reaberta continua gravada (trabalho feito), mas a decisao vigente e a nova: sai
+    da concordancia com a sugestao, do acerto da fila e dos motivos do painel."""
+    from inspecao.monitoramento import operacao, sugestao
+
+    lei, _ = _leitura(db_session, lote_b, "MED-0121", fila="sugere_reprovar")
+    lei.politica_sugestao = "politica@v1"
+    db_session.commit()
+    antiga = _decidir(client, reais["auditor"], lei, "aprovada")
+    cab = login(client, reais["supervisor"])
+    r = client.post(f"/leituras/{lei.id}/reabrir", json={"motivo": "conferir"}, headers=cab)
+    assert r.status_code == 200
+    nova = _decidir(client, reais["auditor2"], lei, "reprovada", "glare")
+
+    vigentes = set(
+        db_session.scalars(
+            select(RevisaoHumana.id).where(
+                RevisaoHumana.leitura_id == lei.id,
+                ~estados.revisao_substituida(RevisaoHumana.id, RevisaoHumana.leitura_id),
+            )
+        )
+    )
+    assert vigentes == {nova["id"]}
+    fila = sugestao.concordancia_por_fila(db_session, "politica@v1")
+    assert fila["decididas"] == 1  # so a decisao vigente
+    janela = operacao.janela("hoje", datetime.now(UTC))
+    assert operacao.acerto_da_fila(db_session, janela)["total"] == 1
+    assert operacao.decididas(db_session, janela)["total"] == 2  # o trabalho conta duas vezes
+    assert antiga["id"] != nova["id"]
+
+
+def test_detalhe_acha_a_nota_pelo_codigo_normalizado(client, db_session, reais, lote_b):
+    from inspecao.models import NotaOcorrencia
+
+    db_session.merge(NotaOcorrencia(codigo="T991", descricao="nota de teste", exige_foto=False))
+    lei, _ = _leitura(db_session, lote_b, "MED-0131")
+    lei.nota_codigo = " t 991"
+    db_session.commit()
+    r = client.get(f"/leituras/{lei.id}", headers=login(client, reais["supervisor"]))
+    assert r.json()["nota"]["codigo"] == "T991"

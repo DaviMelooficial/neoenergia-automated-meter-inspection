@@ -172,7 +172,8 @@ export interface paths {
          * @description Descarta um lote cuja importacao falhou: apaga o registro e a pasta do staging, para o
          *     mesmo lote poder ser enviado de novo, corrigido. So sem trabalho humano (decisao,
          *     auditoria, rotulo, quarentena resolvida) e sem importacao em andamento. Quem descartou
-         *     fica em `log_acesso` (evento `lote_descartado`, identificador `lote:<nome>`).
+         *     fica em `log_acesso` (evento `lote_descartado`, identificador `lote:<nome>`) e na trilha de
+         *     atividades (`eventos_admin`, acao `lote_descartado`).
          */
         delete: operations["descartar_lotes__lote_id__delete"];
         options?: never;
@@ -233,7 +234,8 @@ export interface paths {
         /**
          * Exportar Leituras
          * @description O resultado da consulta em CSV (`;`, UTF-8 com BOM, protecao de formula), com a mesma
-         *     regra de visibilidade da tela. Fica na trilha de atividades.
+         *     regra de visibilidade da tela. Fica na trilha de atividades com os filtros e a quantidade
+         *     de linhas.
          */
         get: operations["exportar_leituras_leituras_exportar_get"];
         put?: never;
@@ -2607,7 +2609,7 @@ export interface components {
             erro_resumido?: string | null;
             /**
              * Contagens
-             * @description resultado da ingestao: leituras, medidores, fotos, fotos_orfas, fotos_ausentes, sem_foto, para_triagem, quarentena_por_severidade, quarentena_por_tipo
+             * @description resultado da ingestao: leituras, medidores, fotos, fotos_orfas, fotos_ausentes (nomes distintos de foto citados no CSV sem arquivo no lote), sem_foto, para_triagem, quarentena_por_severidade, quarentena_por_tipo
              */
             contagens?: {
                 [key: string]: unknown;
@@ -2727,7 +2729,7 @@ export interface components {
             erro_resumido?: string | null;
             /**
              * Contagens
-             * @description resultado da ingestao: leituras, medidores, fotos, fotos_orfas, fotos_ausentes, sem_foto, para_triagem, quarentena_por_severidade, quarentena_por_tipo
+             * @description resultado da ingestao: leituras, medidores, fotos, fotos_orfas, fotos_ausentes (nomes distintos de foto citados no CSV sem arquivo no lote), sem_foto, para_triagem, quarentena_por_severidade, quarentena_por_tipo
              */
             contagens?: {
                 [key: string]: unknown;
@@ -4732,6 +4734,8 @@ export interface operations {
                 cena?: components["schemas"]["CenaPrevista"] | null;
                 /** @description so a leitura deste medidor (numero exato) */
                 medidor?: string | null;
+                /** @description so leituras desta nota */
+                nota?: string | null;
             };
             header?: never;
             path?: never;

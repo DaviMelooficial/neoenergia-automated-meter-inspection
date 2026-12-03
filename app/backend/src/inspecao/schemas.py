@@ -106,7 +106,8 @@ class LoteOut(_ORM):
     contagens: dict[str, Any] | None = Field(
         default=None,
         description="resultado da ingestao: leituras, medidores, fotos, fotos_orfas, "
-        "fotos_ausentes, sem_foto, para_triagem, quarentena_por_severidade, quarentena_por_tipo",
+        "fotos_ausentes (nomes distintos de foto citados no CSV sem arquivo no lote), sem_foto, "
+        "para_triagem, quarentena_por_severidade, quarentena_por_tipo",
     )
     importado_por_nome: str | None = None
     importado_em: datetime | None = None

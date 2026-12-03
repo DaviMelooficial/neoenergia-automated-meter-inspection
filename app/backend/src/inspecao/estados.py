@@ -8,7 +8,7 @@ ou `transicionar_em_lote`; nenhum deles toca a coluna diretamente. Um teste
 
 from collections.abc import Iterable, Sequence
 
-from sqlalchemy import func, or_, update
+from sqlalchemy import String, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from inspecao.enums import FilaSugerida, StatusLeitura
@@ -173,6 +173,22 @@ def reabrir_decisao_humana(
     sessao.add(registro)
     sessao.flush()
     return registro
+
+
+def revisao_substituida(coluna_revisao_id, coluna_leitura_id):
+    """Condicao SQL: a revisao foi reaberta (supervisor) ou desfeita (o proprio analista), isto
+    e, ha no historico da leitura uma reabertura que aponta para ela. A decisao vigente e a
+    seguinte; medidas de decisao (concordancia com a sugestao, acerto da fila, motivos) usam
+    `~revisao_substituida(...)`. O trabalho feito (decididas, ritmo, horas) continua contando."""
+    return (
+        select(HistoricoStatus.id)
+        .where(
+            HistoricoStatus.leitura_id == coluna_leitura_id,
+            HistoricoStatus.detalhe["reabertura"].astext == "true",
+            HistoricoStatus.detalhe["revisao_id"].astext == func.cast(coluna_revisao_id, String),
+        )
+        .exists()
+    )
 
 
 def transicionar_em_lote(

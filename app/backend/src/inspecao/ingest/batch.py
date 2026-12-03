@@ -381,6 +381,9 @@ def ingerir(
         sessao.bulk_insert_mappings(Foto, pendentes)
 
     resultado.fotos = len(vistos)
+    # Fotos ausentes: NOMES DISTINTOS citados no CSV sem arquivo no lote (`contagens.
+    # fotos_ausentes`). A quarentena `foto_referenciada_ausente` conta por linha e tambem pega o
+    # arquivo que existe mas ja e de outra linha; o backfill da d4e8a2c6f917 segue esta regra.
     resultado.fotos_ausentes = sorted(set(leitura_por_foto) - vistos)
 
     # ------------------------------------------------- historico e validacao

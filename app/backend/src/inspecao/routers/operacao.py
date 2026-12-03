@@ -15,6 +15,7 @@ from inspecao.consulta import tem_auditoria_pendente
 from inspecao.db import get_db
 from inspecao.enums import AcaoAdmin, Papel, StatusJob, StatusLeitura, TipoJob
 from inspecao.ingest.batch import LoteComDecisoes, perdas_do_reprocessamento
+from inspecao.ingest.parser import normalizar_codigo
 from inspecao.jobs import fila
 from inspecao.models import Foto, Job, Leitura, Lote, NotaOcorrencia, Quarentena, Usuario
 from inspecao.motivo_sugerido import motivo_tem_significado
@@ -96,7 +97,12 @@ def carregar_leitura(db: Session, leitura_id: int) -> Leitura:
 
 def leitura_completa(db: Session, leitura: Leitura) -> LeituraOut:
     resumo = leitura_resumo(leitura)
-    nota = db.get(NotaOcorrencia, leitura.nota_codigo) if leitura.nota_codigo else None
+    # O codigo gravado pode ser anterior a normalizacao (" t 111"): busca pela forma canonica.
+    nota = (
+        db.get(NotaOcorrencia, normalizar_codigo(leitura.nota_codigo))
+        if leitura.nota_codigo
+        else None
+    )
     quarentena = db.scalars(
         select(Quarentena).where(Quarentena.leitura_id == leitura.id).order_by(Quarentena.id)
     ).all()

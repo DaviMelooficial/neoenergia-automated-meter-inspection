@@ -90,6 +90,20 @@ def test_upgrade_e_downgrade_com_dados():
                 ),
                 {"l": lote_id, "i": ids[1]},
             )
+            # foto ausente como na ingestao: o mesmo nome citado duas vezes conta uma; o
+            # arquivo que existe mas ja e de outra linha (`motivo`) nao e ausente
+            c.execute(
+                text(
+                    "INSERT INTO quarentena (lote_id, leitura_id, tipo, severidade, detalhe) "
+                    "VALUES (:l, :i, 'foto_referenciada_ausente', 'informativo', "
+                    '\'{"foto_nome": "x.jpg"}\'), '
+                    "(:l, :j, 'foto_referenciada_ausente', 'informativo', "
+                    '\'{"foto_nome": "x.jpg"}\'), '
+                    "(:l, :j, 'foto_referenciada_ausente', 'informativo', "
+                    '\'{"foto_nome": "y.jpg", "motivo": "ligado a outra linha"}\')'
+                ),
+                {"l": lote_id, "i": ids[0], "j": ids[1]},
+            )
 
         command.upgrade(cfg, "head")
         assert COLUNAS <= _colunas(engine)
@@ -111,11 +125,15 @@ def test_upgrade_e_downgrade_com_dados():
             "medidores": 2,
             "fotos": 2,
             "fotos_orfas": 1,
-            "fotos_ausentes": 0,
+            "fotos_ausentes": 1,
             "sem_foto": 1,
             "para_triagem": 1,
-            "quarentena_por_severidade": {"bloqueante": 1, "informativo": 2},
-            "quarentena_por_tipo": {"nota_exige_sem_foto": 1, "foto_orfa": 2},
+            "quarentena_por_severidade": {"bloqueante": 1, "informativo": 5},
+            "quarentena_por_tipo": {
+                "nota_exige_sem_foto": 1,
+                "foto_orfa": 2,
+                "foto_referenciada_ausente": 3,
+            },
         }
         # a CHECK do status vale
         with engine.begin() as c:

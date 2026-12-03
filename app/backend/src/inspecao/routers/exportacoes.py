@@ -181,15 +181,22 @@ def _consulta(lote: str | None, de: date | None, ate: date | None, todas: bool):
     return consulta.order_by(Lote.data_extracao, Lote.nome, Leitura.linha_csv)
 
 
+# Motivos fora do enum ja avisados no log (por processo): numa exportacao de milhares de
+# linhas com o mesmo dado antigo, o aviso sai uma vez por valor, nao uma por linha.
+_MOTIVOS_AVISADOS: set[str] = set()
+
+
 def _rotulo_motivo(motivo: str | None) -> str:
     """Motivo no vocabulario do analista. Valor fora do enum (dado antigo) nao corta o
-    arquivo no meio do streaming: sai cru, com aviso no log."""
+    arquivo no meio do streaming: sai cru, com aviso no log (uma vez por valor)."""
     if not motivo:
         return ""
     try:
         return ROTULO_MOTIVO[MOTIVO_REPROVACAO_PARA_ANALISTA[MotivoReprovacao(motivo)]]
     except (ValueError, KeyError):
-        log.warning("exportacao: motivo fora do vocabulario: %r (sai o valor gravado)", motivo)
+        if motivo not in _MOTIVOS_AVISADOS:
+            _MOTIVOS_AVISADOS.add(motivo)
+            log.warning("exportacao: motivo fora do vocabulario: %r (sai o valor gravado)", motivo)
         return motivo
 
 

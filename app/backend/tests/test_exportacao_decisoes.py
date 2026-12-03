@@ -177,6 +177,7 @@ def test_motivo_fora_do_enum_nao_corta_o_arquivo(
     from inspecao.routers import exportacoes
 
     monkeypatch.setattr(exportacoes.log, "disabled", False)
+    monkeypatch.setattr(exportacoes, "_MOTIVOS_AVISADOS", set())
     # dado antigo fora do vocabulario (a CHECK do banco e contornada so nesta transacao)
     db_session.execute(
         text("ALTER TABLE revisoes_humanas DROP CONSTRAINT IF EXISTS ck_revisoes_motivo")
@@ -189,6 +190,10 @@ def test_motivo_fora_do_enum_nao_corta_o_arquivo(
     assert len(linhas) == 3
     assert next(x for x in linhas[1:] if x[1] == "3")[7] == "antigo_x"
     assert "motivo fora do vocabulario" in caplog.text
+    # o aviso sai uma vez por valor, nao uma por linha nem por exportacao
+    assert caplog.text.count("'antigo_x'") == 1
+    baixar_csv(client, login(client, contas["supervisor"]), lote=ls.LOTE)
+    assert caplog.text.count("'antigo_x'") == 1
 
 
 def test_toda_decidida_tem_data_de_decisao(client, contas, db_session, decididas):

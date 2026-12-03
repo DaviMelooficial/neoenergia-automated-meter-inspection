@@ -44,6 +44,7 @@ from inspecao.enums import (
     FilaSugerida,
     MotivoReprovacao,
 )
+from inspecao.estados import revisao_substituida
 from inspecao.inference import politica as politica_mod
 from inspecao.inference.politica import MOTIVOS_V2
 from inspecao.models import Leitura, RevisaoHumana
@@ -151,6 +152,7 @@ def politicas_com_decisao(db: Session) -> list[str]:
             RevisaoHumana.fila_sugerida.is_not(None),
             RevisaoHumana.politica_sugestao.is_not(None),
             usuario_real(RevisaoHumana.usuario_id),
+            ~revisao_substituida(RevisaoHumana.id, RevisaoHumana.leitura_id),
         )
         .distinct()
     ).all()
@@ -174,7 +176,12 @@ def concordancia_por_fila(
             Leitura.cena_prevista.label("cena"),
         )
         .join(Leitura, Leitura.id == RevisaoHumana.leitura_id)
-        .where(RevisaoHumana.fila_sugerida.is_not(None), usuario_real(RevisaoHumana.usuario_id))
+        .where(
+            RevisaoHumana.fila_sugerida.is_not(None),
+            usuario_real(RevisaoHumana.usuario_id),
+            # decisao reaberta ou desfeita: a vigente e a nova (leva B)
+            ~revisao_substituida(RevisaoHumana.id, RevisaoHumana.leitura_id),
+        )
     )
     if de is not None:
         consulta = consulta.where(RevisaoHumana.criado_em >= de)

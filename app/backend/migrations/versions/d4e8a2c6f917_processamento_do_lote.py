@@ -64,10 +64,15 @@ def upgrade() -> None:
             'fotos', (SELECT count(*) FROM fotos f WHERE f.lote_id = lt.id),
             'fotos_orfas', (SELECT count(*) FROM fotos f
                               WHERE f.lote_id = lt.id AND f.leitura_id IS NULL),
-            -- referencias do CSV sem arquivo: uma quarentena por referencia nao atendida
-            'fotos_ausentes', (SELECT count(*) FROM quarentena q
+            -- a mesma definicao da ingestao (`ingest.batch`): NOMES DISTINTOS de foto citados
+            -- no CSV sem arquivo no lote. A quarentena tem uma linha por referencia e tambem
+            -- marca (com `motivo`) o arquivo que existe mas ja esta ligado a outra linha, que
+            -- nao e ausente: fica de fora
+            'fotos_ausentes', (SELECT count(DISTINCT q.detalhe ->> 'foto_nome')
+                                 FROM quarentena q
                                  WHERE q.lote_id = lt.id
-                                   AND q.tipo = 'foto_referenciada_ausente'),
+                                   AND q.tipo = 'foto_referenciada_ausente'
+                                   AND q.detalhe ->> 'motivo' IS NULL),
             -- sem foto principal: a ingestao manda para sem_foto; com ela, para a triagem
             'sem_foto', (SELECT count(*) FROM leituras l
                            WHERE l.lote_id = lt.id AND NOT EXISTS (

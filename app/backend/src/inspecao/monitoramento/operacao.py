@@ -4,6 +4,10 @@ acompanhamento da fila.
 Tudo sai de decisoes de contas reais (`contas_teste`): conta de teste continua decidindo,
 mas nao vira medida. Dias e periodos em America/Recife.
 
+Decisao reaberta ou desfeita (leva B): a revisao antiga continua contando como TRABALHO
+(decididas, ritmo, horas economizadas), mas sai das medidas de DECISAO (reprovacoes por motivo,
+acerto da fila), em que vale a decisao vigente, a nova (`estados.revisao_substituida`).
+
 Horas economizadas (sistema novo x processo antigo), no periodo:
 
     horas = soma, por tipo de foto T (sem display, ilegivel com display, legivel), de
@@ -42,6 +46,7 @@ from inspecao.enums import (
     MotivoReprovacao,
     StatusLeitura,
 )
+from inspecao.estados import revisao_substituida
 from inspecao.models import Leitura, Lote, RevisaoHumana, Usuario
 from inspecao.monitoramento.sugestao import LADO_SUGERIDO
 from inspecao.tipo_foto import TipoFoto
@@ -411,7 +416,11 @@ def ritmo(db: Session, j: Janela) -> dict[str, Any]:
 def reprovacoes_por_motivo(db: Session, j: Janela) -> list[dict[str, Any]]:
     linhas = db.execute(
         select(RevisaoHumana.motivo, func.count())
-        .where(_no_periodo(j), RevisaoHumana.decisao == DecisaoHumana.REPROVADA.value)
+        .where(
+            _no_periodo(j),
+            RevisaoHumana.decisao == DecisaoHumana.REPROVADA.value,
+            ~revisao_substituida(RevisaoHumana.id, RevisaoHumana.leitura_id),
+        )
         .group_by(RevisaoHumana.motivo)
     ).all()
     saida = [
@@ -433,6 +442,7 @@ def acerto_da_fila(db: Session, j: Janela) -> dict[str, Any]:
             _no_periodo(j),
             RevisaoHumana.em_lote.is_(False),
             RevisaoHumana.fila_sugerida.in_([f.value for f in LADO_SUGERIDO]),
+            ~revisao_substituida(RevisaoHumana.id, RevisaoHumana.leitura_id),
         )
         .group_by(RevisaoHumana.fila_sugerida, RevisaoHumana.decisao)
     ).all()

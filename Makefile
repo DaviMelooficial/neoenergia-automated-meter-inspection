@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 .PHONY: help setup env db-up db-down migrate revision seed-staging ingest ingest-todos triagem-todos recalcular-todos relatorio-heuristicas fila-resumo auditoria-sortear tipos-front \
         rotulos-importar rotulos-importar-inspecao rotulos-importar-inspecao-m7 rotulos-kappa rotulos-exportar \
-        api-dev worker-dev front-dev test lint up down logs reset health lab02 \
+        api-dev worker-dev front-dev test lint up down logs reset health lab02 seed-admin \
         m7-treinar m7-calibrar m7-avaliar m7-exportar m7-paridade m7-amostra-inspecao \
         qualidade-v2-consolidar qualidade-v2-treinar qualidade-v2-relatorio \
         qualidade-v2-modelo qualidade-v2-exportar
@@ -57,8 +57,11 @@ ingest:  ## ingere um lote de data/staging (uso: make ingest LOTE=...)
 	@test -n "$(LOTE)" || (echo 'uso: make ingest LOTE=PSP_EXTRATLEITIMPL_200526_0352'; exit 1)
 	cd app/backend && uv run python -m inspecao.ingest.batch --lote $(LOTE)
 
-ingest-todos:  ## ingere todos os lotes de data/staging (use REPROCESSAR=1 para substituir)
+ingest-todos:  ## ingere todos os lotes de data/staging (REPROCESSAR=1 substitui; lote com decisao humana e recusado)
 	cd app/backend && uv run python -m inspecao.ingest.batch --todos $(if $(REPROCESSAR),--reprocessar,)
+
+seed-admin:  ## recupera o acesso sem admin ativo: cria/reativa o admin com senha temporaria (EMAIL= opcional; padrao ADMIN_EMAIL)
+	cd app/backend && uv run python -m inspecao.auth.cli seed-admin $(if $(EMAIL),--email "$(EMAIL)",)
 
 # ---------------------------------------------------------------------------
 # Desenvolvimento (processos no host, com hot reload)

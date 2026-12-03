@@ -46,6 +46,7 @@ services:
       APP_ROOT: /app
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-inspecao}:${POSTGRES_PASSWORD:-inspecao_dev}@postgres:5432/${POSTGRES_DB:-inspecao}
       STORAGE_LOCAL_ROOT: /app/data/storage
+      INGEST_STAGING_DIR: /app/data/staging   # o mesmo da api: o lote enviado pela tela cai aqui
     volumes:
       - ./data:/app/data
       - ./ml/artifacts:/app/ml/artifacts:ro

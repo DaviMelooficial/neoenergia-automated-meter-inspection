@@ -86,6 +86,8 @@ interface Props {
   /** Contagem da fila inteira por cena prevista (`resumo.filas[].cenas`): o chip "Sem
    * display". Ausente (resumo falhou): o chip aparece sem contagem. */
   cenas?: ResumoCena[] | null;
+  /** So as leituras deste lote (link "Abrir na Fila" da tela Lotes). */
+  lote?: string;
   onDecidiu?: () => void;
 }
 
@@ -248,10 +250,11 @@ export function GradeLote(p: Props) {
   const [aberta, setAberta] = useState<LeituraResumoOut | null>(null);
 
   const consulta = useQuery({
-    queryKey: ["fila-lote", p.fila, filtro, pagina, porPagina],
+    queryKey: ["fila-lote", p.fila, p.lote, filtro, pagina, porPagina],
     queryFn: () =>
       fila.listar({
         fila: p.fila,
+        lote: p.lote,
         motivo: filtro && filtro !== SEM_DISPLAY ? filtro : undefined,
         cena: filtro === SEM_DISPLAY ? SEM_DISPLAY : undefined,
         pagina,

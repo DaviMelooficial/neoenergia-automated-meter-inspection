@@ -48,6 +48,8 @@ interface Props {
   destacarLeitura?: boolean;
   /** Avisado depois de cada decisao, para a tela atualizar as contagens. */
   onDecidiu?: () => void;
+  /** So as leituras deste lote (link "Abrir na Fila" da tela Lotes). */
+  lote?: string;
 }
 
 /**
@@ -55,7 +57,7 @@ interface Props {
  * Reserva o item ao abrir (10 min), pre-carrega as proximas imagens da mesma fila
  * enquanto o auditor decide, e responde a A / R / Espaco / 1-6 / setas.
  */
-export function FilaUmaAUma({ fila: filaSugerida, destacarLeitura = false, onDecidiu }: Props) {
+export function FilaUmaAUma({ fila: filaSugerida, destacarLeitura = false, onDecidiu, lote }: Props) {
   const qc = useQueryClient();
   const [atual, setAtual] = useState<LeituraOut | null>(null);
   const [filaVazia, setFilaVazia] = useState(false);
@@ -69,8 +71,8 @@ export function FilaUmaAUma({ fila: filaSugerida, destacarLeitura = false, onDec
   atualRef.current = atual;
   const montado = useRef(true);
   const filtro = useMemo(
-    () => (filaSugerida ? { fila: filaSugerida } : { sem_sugestao: true }),
-    [filaSugerida],
+    () => ({ ...(filaSugerida ? { fila: filaSugerida } : { sem_sugestao: true }), lote }),
+    [filaSugerida, lote],
   );
 
   const urlFoto = atual?.foto_principal?.url ?? null;

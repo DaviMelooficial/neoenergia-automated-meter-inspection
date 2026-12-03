@@ -232,12 +232,152 @@
     ]
    }
   },
+  "/lotes/upload": {
+   "post": {
+    "tags": [
+     "lotes"
+    ],
+    "summary": "Importar Lote",
+    "description": "Recebe o ZIP da pasta do lote (`<lote>.zip`: 1 CSV e as fotos JPG), confere tudo\n(`ingest.upload`), extrai em `data/staging/<lote>` e enfileira a ingestao. O lote nasce\n`recebido`, com quem importou; a tela acompanha pelo job.",
+    "operationId": "importar_lote_lotes_upload_post",
+    "requestBody": {
+     "content": {
+      "multipart/form-data": {
+       "schema": {
+        "$ref": "#/components/schemas/Body_importar_lote_lotes_upload_post"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/UploadLoteOut"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "o lote ja existe (no servidor ou no banco)"
+     },
+     "422": {
+      "description": "ZIP recusado; `detail` diz o motivo"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ]
+   }
+  },
+  "/lotes/{lote_id}": {
+   "get": {
+    "tags": [
+     "lotes"
+    ],
+    "summary": "Detalhe",
+    "description": "O lote com a quarentena por tipo (pendentes e resolvidos), o que um reprocessamento\napagaria, se os arquivos ainda estao no servidor e o ultimo job de ingestao.",
+    "operationId": "detalhe_lotes__lote_id__get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "lote_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Lote Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LoteDetalheOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/lotes/{lote_id}/recalcular": {
+   "post": {
+    "tags": [
+     "lotes"
+    ],
+    "summary": "Recalcular Sugestoes",
+    "description": "Reaplica a politica do worker aos resultados gravados do lote (sem reabrir imagem):\nso muda a fila sugerida do que esta pendente; decisao humana nao e tocada.",
+    "operationId": "recalcular_sugestoes_lotes__lote_id__recalcular_post",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "lote_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Lote Id"
+      }
+     }
+    ],
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/JobOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/lotes": {
    "get": {
     "tags": [
      "operacao"
     ],
     "summary": "Listar Lotes",
+    "description": "Lotes com o processamento da importacao, o andamento da fila (pendentes por fila,\ndecididas, % concluido) e o prazo D+1 (mesma regra do painel de operacao).",
     "operationId": "listar_lotes_lotes_get",
     "responses": {
      "200": {
@@ -361,7 +501,7 @@
      "operacao"
     ],
     "summary": "Disparar Ingestao",
-    "description": "Enfileira a ingestao; quem executa e o worker.",
+    "description": "Enfileira a ingestao; quem executa e o worker. Reprocessar um lote ja ingerido apaga\nos dados dele: recusado (409) se houver revisao humana, auditoria decidida ou rotulo, e o\nworker confere de novo antes do DELETE.",
     "operationId": "disparar_ingestao_ingest_batch_post",
     "requestBody": {
      "content": {
@@ -383,6 +523,9 @@
         }
        }
       }
+     },
+     "409": {
+      "description": "reprocessamento recusado (o lote tem decisoes humanas; `detail` traz as contagens), arquivos ausentes ou importacao ja em andamento"
      },
      "422": {
       "description": "Validation Error",
@@ -429,6 +572,352 @@
       "HTTPBearer": []
      }
     ]
+   }
+  },
+  "/jobs": {
+   "get": {
+    "tags": [
+     "jobs"
+    ],
+    "summary": "Listar",
+    "description": "Os jobs mais recentes primeiro. `lote` filtra os jobs do lote (ingestao, reprocessar\ne recalcular); triagem e validacao sao por leitura e ficam de fora desse filtro.",
+    "operationId": "listar_jobs_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "tipo",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "$ref": "#/components/schemas/TipoJob"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Tipo"
+      }
+     },
+     {
+      "name": "status",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "$ref": "#/components/schemas/StatusJob"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Status"
+      }
+     },
+     {
+      "name": "lote",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lote"
+      }
+     },
+     {
+      "name": "limite",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 200,
+       "minimum": 1,
+       "default": 50,
+       "title": "Limite"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/JobDetalheOut"
+         },
+         "title": "Response Listar Jobs Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/jobs/{job_id}": {
+   "get": {
+    "tags": [
+     "jobs"
+    ],
+    "summary": "Obter",
+    "operationId": "obter_jobs__job_id__get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "job_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Job Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/JobDetalheOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/notas": {
+   "get": {
+    "tags": [
+     "notas"
+    ],
+    "summary": "Listar",
+    "operationId": "listar_notas_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/NotaOut"
+         },
+         "type": "array",
+         "title": "Response Listar Notas Get"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ]
+   }
+  },
+  "/notas/planilha": {
+   "post": {
+    "tags": [
+     "notas"
+    ],
+    "summary": "Carregar Planilha",
+    "description": "Planilha NOTA | DESCRICAO | NOTA EXIGE FOTO? (SIM/NAO). Sem `confirmar`: so a previa\n(novos, alterados, ausentes), nada e gravado. Com `confirmar=true`: o mesmo arquivo e\naplicado (upsert; codigo ausente da planilha continua no banco) e a previa volta com\n`aplicado`. A ingestao passa a usar o que esta no banco.",
+    "operationId": "carregar_planilha_notas_planilha_post",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "confirmar",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": false,
+       "title": "Confirmar"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "multipart/form-data": {
+       "schema": {
+        "$ref": "#/components/schemas/Body_carregar_planilha_notas_planilha_post"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PreviaPlanilhaNotasOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "planilha recusada; `detail` diz o motivo"
+     }
+    }
+   }
+  },
+  "/exportacoes/decisoes": {
+   "get": {
+    "tags": [
+     "exportacoes"
+    ],
+    "summary": "Exportar Decisoes",
+    "description": "Uma linha por leitura decidida (lote, linha do CSV, medidores, foto, nota, decisao,\nmotivo no vocabulario do analista, observacao, analista, data/hora em America/Recife, se\nfoi em lote, fila sugerida e quarentena bloqueante). `de`/`ate` (dias de Recife) filtram\npela data da decisao. `status=todas` inclui as pendentes, com a decisao vazia, e exige\n`lote`.",
+    "operationId": "exportar_decisoes_exportacoes_decisoes_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "lote",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lote"
+      }
+     },
+     {
+      "name": "de",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "date"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "De"
+      }
+     },
+     {
+      "name": "ate",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "date"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Ate"
+      }
+     },
+     {
+      "name": "status",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "decididas",
+        "todas"
+       ],
+       "type": "string",
+       "default": "decididas",
+       "title": "Status"
+      }
+     },
+     {
+      "name": "formato",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "csv",
+        "xlsx"
+       ],
+       "type": "string",
+       "default": "csv",
+       "title": "Formato"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "text/csv": {},
+       "application/vnd.ms-excel": {}
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
    }
   },
   "/fila-humana": {
@@ -2457,6 +2946,34 @@
      "lotes"
     ],
     "title": "BaselineQualidadeOut"
+   },
+   "Body_carregar_planilha_notas_planilha_post": {
+    "properties": {
+     "arquivo": {
+      "type": "string",
+      "contentMediaType": "application/octet-stream",
+      "title": "Arquivo"
+     }
+    },
+    "type": "object",
+    "required": [
+     "arquivo"
+    ],
+    "title": "Body_carregar_planilha_notas_planilha_post"
+   },
+   "Body_importar_lote_lotes_upload_post": {
+    "properties": {
+     "arquivo": {
+      "type": "string",
+      "contentMediaType": "application/octet-stream",
+      "title": "Arquivo"
+     }
+    },
+    "type": "object",
+    "required": [
+     "arquivo"
+    ],
+    "title": "Body_importar_lote_lotes_upload_post"
    },
    "Cena": {
     "type": "string",
@@ -4532,6 +5049,115 @@
     "title": "ItemAuditoriaOut",
     "description": "O que o segundo revisor recebe, igual para as origens fila, auto_aprovada e\nauto_rejeitada. Lista fechada (extra=\"forbid\"): nada de status, historico, revisao\nanterior, scores da maquina nem id da leitura. O teste de vazamento confere."
    },
+   "JobDetalheOut": {
+    "properties": {
+     "id": {
+      "type": "integer",
+      "title": "Id"
+     },
+     "tipo": {
+      "type": "string",
+      "title": "Tipo"
+     },
+     "status": {
+      "type": "string",
+      "title": "Status"
+     },
+     "payload": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Payload"
+     },
+     "tentativas": {
+      "type": "integer",
+      "title": "Tentativas"
+     },
+     "max_tentativas": {
+      "type": "integer",
+      "title": "Max Tentativas"
+     },
+     "agendado_para": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Agendado Para"
+     },
+     "criado_em": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Criado Em"
+     },
+     "iniciado_em": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Iniciado Em"
+     },
+     "concluido_em": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Concluido Em"
+     },
+     "erro_resumido": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Erro Resumido"
+     },
+     "lote": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Lote"
+     },
+     "progresso": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ProgressoLoteOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "tipo",
+     "status",
+     "payload",
+     "tentativas",
+     "max_tentativas",
+     "agendado_para",
+     "criado_em",
+     "iniciado_em",
+     "concluido_em"
+    ],
+    "title": "JobDetalheOut"
+   },
    "JobOut": {
     "properties": {
      "id": {
@@ -5092,6 +5718,210 @@
     ],
     "title": "LoginIn"
    },
+   "LoteDetalheOut": {
+    "properties": {
+     "id": {
+      "type": "integer",
+      "title": "Id"
+     },
+     "nome": {
+      "type": "string",
+      "title": "Nome"
+     },
+     "data_extracao": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Data Extracao"
+     },
+     "hora_extracao": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Hora Extracao"
+     },
+     "csv_nome": {
+      "type": "string",
+      "title": "Csv Nome"
+     },
+     "total_linhas": {
+      "type": "integer",
+      "title": "Total Linhas"
+     },
+     "total_fotos_disco": {
+      "type": "integer",
+      "title": "Total Fotos Disco"
+     },
+     "ingerido_em": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Ingerido Em"
+     },
+     "por_status": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "title": "Por Status"
+     },
+     "status_processamento": {
+      "$ref": "#/components/schemas/StatusLote",
+      "default": "concluido"
+     },
+     "erro_resumido": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Erro Resumido"
+     },
+     "contagens": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Contagens",
+      "description": "resultado da ingestao: leituras, medidores, fotos, fotos_orfas, fotos_ausentes, sem_foto, para_triagem, quarentena_por_severidade, quarentena_por_tipo"
+     },
+     "importado_por_nome": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Importado Por Nome"
+     },
+     "importado_em": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Importado Em"
+     },
+     "total_leituras": {
+      "type": "integer",
+      "title": "Total Leituras",
+      "default": 0
+     },
+     "pendentes": {
+      "type": "integer",
+      "title": "Pendentes",
+      "description": "leituras na fila humana",
+      "default": 0
+     },
+     "pendentes_por_fila": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "title": "Pendentes Por Fila",
+      "description": "fila sugerida -> pendentes; `outras` = sem sugestao"
+     },
+     "em_processamento": {
+      "type": "integer",
+      "title": "Em Processamento",
+      "description": "leituras ainda na ingestao ou na triagem",
+      "default": 0
+     },
+     "decididas": {
+      "type": "integer",
+      "title": "Decididas",
+      "default": 0
+     },
+     "pct_concluido": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Pct Concluido",
+      "description": "decididas / total de leituras"
+     },
+     "prazo": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/PrazoLoteOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "quarentena": {
+      "items": {
+       "$ref": "#/components/schemas/QuarentenaTipoLoteOut"
+      },
+      "type": "array",
+      "title": "Quarentena"
+     },
+     "perdas_reprocessamento": {
+      "$ref": "#/components/schemas/PerdasReprocessamentoOut"
+     },
+     "pode_reprocessar": {
+      "type": "boolean",
+      "title": "Pode Reprocessar"
+     },
+     "arquivos_no_servidor": {
+      "type": "boolean",
+      "title": "Arquivos No Servidor"
+     },
+     "ultimo_job": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/JobDetalheOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "nome",
+     "data_extracao",
+     "csv_nome",
+     "total_linhas",
+     "total_fotos_disco",
+     "ingerido_em",
+     "perdas_reprocessamento",
+     "pode_reprocessar",
+     "arquivos_no_servidor"
+    ],
+    "title": "LoteDetalheOut"
+   },
    "LoteDriftOut": {
     "properties": {
      "lote_id": {
@@ -5230,6 +6060,17 @@
       ],
       "title": "Data Extracao"
      },
+     "hora_extracao": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Hora Extracao"
+     },
      "csv_nome": {
       "type": "string",
       "title": "Csv Nome"
@@ -5253,6 +6094,109 @@
       },
       "type": "object",
       "title": "Por Status"
+     },
+     "status_processamento": {
+      "$ref": "#/components/schemas/StatusLote",
+      "default": "concluido"
+     },
+     "erro_resumido": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Erro Resumido"
+     },
+     "contagens": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Contagens",
+      "description": "resultado da ingestao: leituras, medidores, fotos, fotos_orfas, fotos_ausentes, sem_foto, para_triagem, quarentena_por_severidade, quarentena_por_tipo"
+     },
+     "importado_por_nome": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Importado Por Nome"
+     },
+     "importado_em": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Importado Em"
+     },
+     "total_leituras": {
+      "type": "integer",
+      "title": "Total Leituras",
+      "default": 0
+     },
+     "pendentes": {
+      "type": "integer",
+      "title": "Pendentes",
+      "description": "leituras na fila humana",
+      "default": 0
+     },
+     "pendentes_por_fila": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "title": "Pendentes Por Fila",
+      "description": "fila sugerida -> pendentes; `outras` = sem sugestao"
+     },
+     "em_processamento": {
+      "type": "integer",
+      "title": "Em Processamento",
+      "description": "leituras ainda na ingestao ou na triagem",
+      "default": 0
+     },
+     "decididas": {
+      "type": "integer",
+      "title": "Decididas",
+      "default": 0
+     },
+     "pct_concluido": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Pct Concluido",
+      "description": "decididas / total de leituras"
+     },
+     "prazo": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/PrazoLoteOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "type": "object",
@@ -5340,6 +6284,39 @@
     "title": "MotivoSugeridoOut",
     "description": "Um dos 2 motivos (v2.2) mais provaveis segundo a maquina, com a probabilidade."
    },
+   "NotaAlteradaOut": {
+    "properties": {
+     "codigo": {
+      "type": "string",
+      "title": "Codigo"
+     },
+     "descricao_antes": {
+      "type": "string",
+      "title": "Descricao Antes"
+     },
+     "descricao": {
+      "type": "string",
+      "title": "Descricao"
+     },
+     "exige_foto_antes": {
+      "type": "boolean",
+      "title": "Exige Foto Antes"
+     },
+     "exige_foto": {
+      "type": "boolean",
+      "title": "Exige Foto"
+     }
+    },
+    "type": "object",
+    "required": [
+     "codigo",
+     "descricao_antes",
+     "descricao",
+     "exige_foto_antes",
+     "exige_foto"
+    ],
+    "title": "NotaAlteradaOut"
+   },
    "NotaOut": {
     "properties": {
      "codigo": {
@@ -5374,6 +6351,29 @@
      "cena_esperada"
     ],
     "title": "NotaOut"
+   },
+   "NotaPlanilhaOut": {
+    "properties": {
+     "codigo": {
+      "type": "string",
+      "title": "Codigo"
+     },
+     "descricao": {
+      "type": "string",
+      "title": "Descricao"
+     },
+     "exige_foto": {
+      "type": "boolean",
+      "title": "Exige Foto"
+     }
+    },
+    "type": "object",
+    "required": [
+     "codigo",
+     "descricao",
+     "exige_foto"
+    ],
+    "title": "NotaPlanilhaOut"
    },
    "PaginaQuarentenaOut": {
     "properties": {
@@ -5549,6 +6549,30 @@
     ],
     "title": "PendenciaFilaOut"
    },
+   "PerdasReprocessamentoOut": {
+    "properties": {
+     "revisoes": {
+      "type": "integer",
+      "title": "Revisoes"
+     },
+     "auditorias": {
+      "type": "integer",
+      "title": "Auditorias"
+     },
+     "rotulos": {
+      "type": "integer",
+      "title": "Rotulos"
+     }
+    },
+    "type": "object",
+    "required": [
+     "revisoes",
+     "auditorias",
+     "rotulos"
+    ],
+    "title": "PerdasReprocessamentoOut",
+    "description": "Trabalho humano que o reprocessamento apagaria. Qualquer um > 0: recusado."
+   },
    "PeriodoOut": {
     "properties": {
      "de": {
@@ -5606,6 +6630,40 @@
      "versao"
     ],
     "title": "PoliticaVigenteOut"
+   },
+   "PrazoLoteOut": {
+    "properties": {
+     "status": {
+      "type": "string",
+      "enum": [
+       "ok",
+       "atencao",
+       "atrasado",
+       "sem_pendencia",
+       "sem_data"
+      ],
+      "title": "Status"
+     },
+     "prazo_em": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Prazo Em"
+     }
+    },
+    "type": "object",
+    "required": [
+     "status",
+     "prazo_em"
+    ],
+    "title": "PrazoLoteOut",
+    "description": "Prazo D+1 do lote, a mesma regra do painel de operacao (hipotese a confirmar)."
    },
    "PrazoOut": {
     "properties": {
@@ -5699,6 +6757,54 @@
     ],
     "title": "PrazoOut"
    },
+   "PreviaPlanilhaNotasOut": {
+    "properties": {
+     "total_planilha": {
+      "type": "integer",
+      "title": "Total Planilha"
+     },
+     "novos": {
+      "items": {
+       "$ref": "#/components/schemas/NotaPlanilhaOut"
+      },
+      "type": "array",
+      "title": "Novos"
+     },
+     "alterados": {
+      "items": {
+       "$ref": "#/components/schemas/NotaAlteradaOut"
+      },
+      "type": "array",
+      "title": "Alterados"
+     },
+     "sem_mudanca": {
+      "type": "integer",
+      "title": "Sem Mudanca"
+     },
+     "ausentes_na_planilha": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Ausentes Na Planilha"
+     },
+     "aplicado": {
+      "type": "boolean",
+      "title": "Aplicado"
+     }
+    },
+    "type": "object",
+    "required": [
+     "total_planilha",
+     "novos",
+     "alterados",
+     "sem_mudanca",
+     "ausentes_na_planilha",
+     "aplicado"
+    ],
+    "title": "PreviaPlanilhaNotasOut",
+    "description": "Diferenca entre a planilha enviada e o banco. Codigo do banco ausente da planilha NAO\ne apagado (leituras antigas o citam)."
+   },
    "ProdutividadeOut": {
     "properties": {
      "usuario_id": {
@@ -5716,6 +6822,30 @@
      "decisoes"
     ],
     "title": "ProdutividadeOut"
+   },
+   "ProgressoLoteOut": {
+    "properties": {
+     "total": {
+      "type": "integer",
+      "title": "Total"
+     },
+     "triagem_pendente": {
+      "type": "integer",
+      "title": "Triagem Pendente"
+     },
+     "triagem_concluida": {
+      "type": "integer",
+      "title": "Triagem Concluida"
+     }
+    },
+    "type": "object",
+    "required": [
+     "total",
+     "triagem_pendente",
+     "triagem_concluida"
+    ],
+    "title": "ProgressoLoteOut",
+    "description": "Triagem do lote: leituras ainda com a maquina (pendentes) e as que ja sairam dela."
    },
    "QualidadeOut": {
     "properties": {
@@ -5982,6 +7112,33 @@
      "criado_em"
     ],
     "title": "QuarentenaOut"
+   },
+   "QuarentenaTipoLoteOut": {
+    "properties": {
+     "tipo": {
+      "type": "string",
+      "title": "Tipo"
+     },
+     "severidade": {
+      "$ref": "#/components/schemas/Severidade"
+     },
+     "pendentes": {
+      "type": "integer",
+      "title": "Pendentes"
+     },
+     "resolvidos": {
+      "type": "integer",
+      "title": "Resolvidos"
+     }
+    },
+    "type": "object",
+    "required": [
+     "tipo",
+     "severidade",
+     "pendentes",
+     "resolvidos"
+    ],
+    "title": "QuarentenaTipoLoteOut"
    },
    "ReferenciaOut": {
     "properties": {
@@ -6733,6 +7890,27 @@
     "title": "SinalOut",
     "description": "`desvio` = valor - baseline. `n` = denominador do valor no lote. `z`: carta p com\nsobredispersao (so nas fracoes: classes, auto-rejeicao e zona cinzenta)."
    },
+   "StatusJob": {
+    "type": "string",
+    "enum": [
+     "pendente",
+     "processando",
+     "concluido",
+     "erro"
+    ],
+    "title": "StatusJob"
+   },
+   "StatusLote": {
+    "type": "string",
+    "enum": [
+     "recebido",
+     "processando",
+     "concluido",
+     "falhou"
+    ],
+    "title": "StatusLote",
+    "description": "Processamento da importacao de um lote (`lotes.status_processamento`)."
+   },
    "TipoInconsistencia": {
     "type": "string",
     "enum": [
@@ -6747,6 +7925,17 @@
     ],
     "title": "TipoInconsistencia",
     "description": "Tipos de registro em quarentena. Usados a partir do marco M2."
+   },
+   "TipoJob": {
+    "type": "string",
+    "enum": [
+     "triagem_qualidade",
+     "validacao_leitura",
+     "reprocessar_lote",
+     "ingerir_lote",
+     "recalcular_decisao"
+    ],
+    "title": "TipoJob"
    },
    "TokenOut": {
     "properties": {
@@ -6864,6 +8053,39 @@
      "senha_nova"
     ],
     "title": "TrocarSenhaIn"
+   },
+   "UploadLoteOut": {
+    "properties": {
+     "lote": {
+      "type": "string",
+      "title": "Lote"
+     },
+     "lote_id": {
+      "type": "integer",
+      "title": "Lote Id"
+     },
+     "job_id": {
+      "type": "integer",
+      "title": "Job Id"
+     },
+     "leituras": {
+      "type": "integer",
+      "title": "Leituras"
+     },
+     "fotos": {
+      "type": "integer",
+      "title": "Fotos"
+     }
+    },
+    "type": "object",
+    "required": [
+     "lote",
+     "lote_id",
+     "job_id",
+     "leituras",
+     "fotos"
+    ],
+    "title": "UploadLoteOut"
    },
    "UsuarioIn": {
     "properties": {

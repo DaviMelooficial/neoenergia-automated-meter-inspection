@@ -7,6 +7,7 @@ import { Notifications } from "@mantine/notifications";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AxiosError, type AxiosResponse } from "axios";
+import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { QuarentenaOut } from "../api/servicos";
@@ -40,13 +41,15 @@ function registro(id: number): QuarentenaOut {
   };
 }
 
-function renderizar() {
+function renderizar(rota = "/") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <MantineProvider>
       <Notifications />
       <QueryClientProvider client={client}>
-        <Quarentena />
+        <MemoryRouter initialEntries={[rota]}>
+          <Quarentena />
+        </MemoryRouter>
       </QueryClientProvider>
     </MantineProvider>,
   );
@@ -183,5 +186,34 @@ describe("Quarentena em lote", () => {
     expect(screen.getByTestId("confirmar-lote")).toBeDisabled();
     fireEvent.click(screen.getByTestId("confirmar-lote"));
     expect(q.resolverLote).not.toHaveBeenCalled();
+  });
+
+  it("vindo do lote: filtra por lote e tipo, e o lote vai junto no 'todos do filtro'", async () => {
+    q.resolverLote.mockResolvedValue({ resolvidos: 137, recusados: 0, itens: [] });
+    renderizar("/quarentena?lote=PSP_EXTRATLEITIMPL_010199_0000&tipo=foto_orfa&severidade=informativo");
+    expect(await screen.findByTestId("filtro-lote")).toHaveTextContent("PSP_EXTRATLEITIMPL_010199_0000");
+    expect(q.listar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        lote: "PSP_EXTRATLEITIMPL_010199_0000",
+        tipo: "foto_orfa",
+        severidade: "informativo",
+      }),
+    );
+    await screen.findByTestId("sel-filtro");
+    fireEvent.click(screen.getByTestId("sel-filtro"));
+    fireEvent.click(screen.getByTestId("btn-resolver-lote"));
+    fireEvent.click(await screen.findByTestId("confirmar-lote"));
+    await waitFor(() =>
+      expect(q.resolverLote).toHaveBeenCalledWith(
+        expect.objectContaining({
+          filtro: { tipo: "foto_orfa", severidade: "informativo", lote: "PSP_EXTRATLEITIMPL_010199_0000" },
+        }),
+      ),
+    );
+    fireEvent.click(screen.getByLabelText("remover o filtro do lote"));
+    await waitFor(() => expect(screen.queryByTestId("filtro-lote")).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(q.listar).toHaveBeenLastCalledWith(expect.objectContaining({ lote: undefined })),
+    );
   });
 });

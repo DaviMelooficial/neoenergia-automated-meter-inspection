@@ -7,6 +7,7 @@ import { MantineProvider } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { LeituraOut, ResumoFilaHumana } from "../api/servicos";
@@ -70,13 +71,15 @@ function leitura(id: number): LeituraOut {
   };
 }
 
-function renderizar() {
+function renderizar(rota = "/") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <MantineProvider>
       <Notifications />
       <QueryClientProvider client={client}>
-        <Fila />
+        <MemoryRouter initialEntries={[rota]}>
+          <Fila />
+        </MemoryRouter>
       </QueryClientProvider>
     </MantineProvider>,
   );
@@ -187,5 +190,25 @@ describe("Fila (abas v2)", () => {
     expect(screen.queryByText(/legado/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/politica@v1/)).not.toBeInTheDocument();
     expect(screen.queryByText(/quem decide/i)).not.toBeInTheDocument();
+  });
+
+  it("?lote= filtra resumo, grade e uma a uma pelo lote e permite voltar a todos", async () => {
+    f.resumo.mockResolvedValue(resumo([0, 2, 0, 0]));
+    renderizar("/fila?lote=PSP_EXTRATLEITIMPL_010199_0000");
+    await screen.findByText("leitura #7");
+    expect(screen.getByTestId("filtro-lote")).toHaveTextContent("PSP_EXTRATLEITIMPL_010199_0000");
+    expect(f.resumo).toHaveBeenCalledWith({ lote: "PSP_EXTRATLEITIMPL_010199_0000" });
+    expect(f.proxima).toHaveBeenCalledWith([], {
+      fila: "atencao",
+      lote: "PSP_EXTRATLEITIMPL_010199_0000",
+    });
+    fireEvent.click(screen.getByTestId("aba-sugere_reprovar"));
+    await screen.findByTestId("sel-todas");
+    expect(f.listar).toHaveBeenCalledWith(
+      expect.objectContaining({ fila: "sugere_reprovar", lote: "PSP_EXTRATLEITIMPL_010199_0000" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Ver todos os lotes" }));
+    await waitFor(() => expect(screen.queryByTestId("filtro-lote")).not.toBeInTheDocument());
+    await waitFor(() => expect(f.resumo).toHaveBeenLastCalledWith({ lote: undefined }));
   });
 });

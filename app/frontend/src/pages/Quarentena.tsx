@@ -4,6 +4,7 @@ import {
   Button,
   Card,
   Checkbox,
+  CloseButton,
   Group,
   Modal,
   Pagination,
@@ -19,6 +20,7 @@ import { notifications } from "@mantine/notifications";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "axios";
 import { useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 
 import { mensagemDeErro } from "../api/client";
 import {
@@ -66,8 +68,16 @@ type Resultado =
  */
 export function Quarentena() {
   const qc = useQueryClient();
-  const [aba, setAba] = useState<Aba>("bloqueantes");
-  const [tipo, setTipo] = useState<string | null>(null);
+  // ?lote=&tipo=&severidade=: vindo do detalhe do lote, ja filtrado.
+  const [busca, setBusca] = useSearchParams();
+  const lote = busca.get("lote") ?? undefined;
+  const [aba, setAba] = useState<Aba>(() =>
+    busca.get("severidade") === "informativo" ? "informativas" : "bloqueantes",
+  );
+  const [tipo, setTipo] = useState<string | null>(() => {
+    const t = busca.get("tipo");
+    return t && TIPOS.includes(t) ? t : null;
+  });
   const [pagina, setPagina] = useState(1);
   const [resolvendo, setResolvendo] = useState<QuarentenaOut | null>(null);
   const [observacao, setObservacao] = useState("");
@@ -86,6 +96,7 @@ export function Quarentena() {
     tipo: tipo ?? undefined,
     severidade,
     resolvido: aba === "resolvidas",
+    lote,
     pagina,
     por_pagina: POR_PAGINA,
   };
@@ -138,7 +149,11 @@ export function Quarentena() {
     const obs = obsLote.trim() || null;
     const pedido: ResolverLoteQuarentenaIn = todosDoFiltro
       ? {
-          filtro: { tipo: (tipo as TipoInconsistencia | null) ?? null, severidade: severidade ?? null },
+          filtro: {
+            tipo: (tipo as TipoInconsistencia | null) ?? null,
+            severidade: severidade ?? null,
+            ...(lote ? { lote } : {}),
+          },
           // o recorte visto: os pendentes do filtro ate o maior id da consulta, que eram `total`
           ate_id: lista.data?.ate_id ?? null,
           esperado: total,
@@ -208,6 +223,27 @@ export function Quarentena() {
           }}
           w={260}
         />
+        {lote && (
+          <Badge
+            variant="light"
+            color="gray"
+            size="lg"
+            data-testid="filtro-lote"
+            rightSection={
+              <CloseButton
+                size="xs"
+                aria-label="remover o filtro do lote"
+                onClick={() => {
+                  setBusca({});
+                  setPagina(1);
+                  limparSelecao();
+                }}
+              />
+            }
+          >
+            Lote {lote}
+          </Badge>
+        )}
         <Text size="sm" c="dimmed" data-testid="total-quarentena">
           {lista.data ? registros(total) : "…"}
         </Text>

@@ -1,6 +1,7 @@
 import {
   Alert,
   Badge,
+  Button,
   Center,
   Group,
   Loader,
@@ -12,6 +13,7 @@ import {
 } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 
 import { mensagemDeErro } from "../api/client";
 import { fila, FILAS, type FilaSugerida, type ResumoFilaHumana } from "../api/servicos";
@@ -41,9 +43,12 @@ function primeiraComItens(r: ResumoFilaHumana | undefined): FilaSugerida | undef
 export function Fila() {
   useRevogarFotos();
   const qc = useQueryClient();
+  // ?lote=: so as leituras de um lote (link "Abrir na Fila" da tela Lotes).
+  const [busca, setBusca] = useSearchParams();
+  const lote = busca.get("lote") ?? undefined;
   const resumo = useQuery({
-    queryKey: ["fila-resumo"],
-    queryFn: () => fila.resumo(),
+    queryKey: ["fila-resumo", lote],
+    queryFn: () => fila.resumo({ lote }),
     refetchInterval: 60_000,
   });
   const [escolhida, setEscolhida] = useState<Aba | null>(null);
@@ -85,6 +90,18 @@ export function Fila() {
           </Text>
         )}
       </Group>
+      {lote && (
+        <Alert color="gray" variant="light" data-testid="filtro-lote">
+          <Group justify="space-between" wrap="nowrap">
+            <Text size="sm">
+              Mostrando só o lote <b>{lote}</b>.
+            </Text>
+            <Button size="xs" variant="default" onClick={() => setBusca({})}>
+              Ver todos os lotes
+            </Button>
+          </Group>
+        </Alert>
+      )}
       {resumo.isError && (
         <Alert color="yellow" role="alert">
           Não foi possível carregar as contagens das filas (
@@ -92,7 +109,13 @@ export function Fila() {
         </Alert>
       )}
 
-      <Tabs value={aba} onChange={(v) => v && setEscolhida(v as Aba)} keepMounted={false}>
+      {/* key: trocar de lote remonta as filas (a reserva e a carga inicial sao por filtro) */}
+      <Tabs
+        key={lote ?? ""}
+        value={aba}
+        onChange={(v) => v && setEscolhida(v as Aba)}
+        keepMounted={false}
+      >
         <Tabs.List>
           {FILAS.map((f) => {
             const c = contagem(f.valor);
@@ -154,6 +177,7 @@ export function Fila() {
             />
             {modoReprovar === "lote" ? (
               <GradeLote
+                lote={lote}
                 fila="sugere_reprovar"
                 modo="miniaturas"
                 acoes={{ reprovar: true, aprovar: true }}
@@ -162,13 +186,13 @@ export function Fila() {
                 onDecidiu={atualizarResumo}
               />
             ) : (
-              <FilaUmaAUma fila="sugere_reprovar" onDecidiu={atualizarResumo} />
+              <FilaUmaAUma lote={lote} fila="sugere_reprovar" onDecidiu={atualizarResumo} />
             )}
           </Stack>
         </Tabs.Panel>
 
         <Tabs.Panel value="atencao" pt="sm">
-          <FilaUmaAUma fila="atencao" onDecidiu={atualizarResumo} />
+          <FilaUmaAUma lote={lote} fila="atencao" onDecidiu={atualizarResumo} />
         </Tabs.Panel>
 
         <Tabs.Panel value="confirmar_leitura" pt="sm">
@@ -183,9 +207,10 @@ export function Fila() {
               w="fit-content"
             />
             {modoConfirmar === "uma" ? (
-              <FilaUmaAUma fila="confirmar_leitura" destacarLeitura onDecidiu={atualizarResumo} />
+              <FilaUmaAUma lote={lote} fila="confirmar_leitura" destacarLeitura onDecidiu={atualizarResumo} />
             ) : (
               <GradeLote
+                lote={lote}
                 fila="confirmar_leitura"
                 modo="miniaturas"
                 acoes={{ reprovar: false, aprovar: true }}
@@ -197,6 +222,7 @@ export function Fila() {
 
         <Tabs.Panel value="sem_foto" pt="sm">
           <GradeLote
+            lote={lote}
             fila="sem_foto"
             modo="lista"
             acoes={{ reprovar: true, aprovar: true }}
@@ -207,7 +233,7 @@ export function Fila() {
         </Tabs.Panel>
 
         <Tabs.Panel value={OUTRAS} pt="sm">
-          <FilaUmaAUma fila={null} onDecidiu={atualizarResumo} />
+          <FilaUmaAUma lote={lote} fila={null} onDecidiu={atualizarResumo} />
         </Tabs.Panel>
       </Tabs>
     </Stack>

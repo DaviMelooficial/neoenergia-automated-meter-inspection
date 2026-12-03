@@ -52,12 +52,18 @@ export function Layout() {
                     <NavLink to="/quarentena" className="k-nav">
                       Quarentena
                     </NavLink>
+                    <NavLink to="/lotes" className="k-nav">
+                      Lotes
+                    </NavLink>
                   </>
                 )}
                 {temPapel("admin") && (
                   <>
                     <NavLink to="/usuarios" className="k-nav">
                       Usuários
+                    </NavLink>
+                    <NavLink to="/codigos-ocorrencia" className="k-nav">
+                      Códigos de ocorrência
                     </NavLink>
                     <NavLink to="/tecnico" className="k-nav">
                       Técnico

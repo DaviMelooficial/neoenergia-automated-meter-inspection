@@ -16,6 +16,14 @@ export type ResolverLoteQuarentenaOut = S["ResolverLoteQuarentenaOut"];
 export const LIMITE_QUARENTENA_FILTRO = 20_000;
 export type RevisaoOut = S["RevisaoOut"];
 export type LoteOut = S["LoteOut"];
+export type LoteDetalheOut = S["LoteDetalheOut"];
+export type UploadLoteOut = S["UploadLoteOut"];
+export type JobOut = S["JobOut"];
+export type JobDetalheOut = S["JobDetalheOut"];
+export type NotaOut = S["NotaOut"];
+export type PreviaPlanilhaNotas = S["PreviaPlanilhaNotasOut"];
+export type StatusLote = S["StatusLote"];
+export type PrazoLote = S["PrazoLoteOut"];
 export type DecisaoIn = S["DecisaoIn"];
 export type DecisaoFilaIn = S["DecisaoFilaIn"];
 export type MotivoReprovacao = S["MotivoReprovacao"];
@@ -179,6 +187,27 @@ export const fila = {
 // ------------------------------------------------------------------ operacao
 export const operacao = {
   lotes: () => api.get<LoteOut[]>("/lotes").then((r) => r.data),
+  /** Detalhe do lote (supervisor+): quarentena por tipo, o que um reprocessamento apagaria e
+   * o ultimo job de ingestao. */
+  lote: (id: number) => api.get<LoteDetalheOut>(`/lotes/${id}`).then((r) => r.data),
+  /** ZIP da pasta do lote, `<lote>.zip`. `aoProgredir` recebe de 0 a 1 do envio. */
+  importarLote: (arquivo: File, aoProgredir?: (fracao: number) => void) => {
+    const corpo = new FormData();
+    corpo.append("arquivo", arquivo, arquivo.name);
+    return api
+      .post<UploadLoteOut>("/lotes/upload", corpo, {
+        onUploadProgress: (e) => {
+          if (aoProgredir && e.total) aoProgredir(e.loaded / e.total);
+        },
+      })
+      .then((r) => r.data);
+  },
+  /** Admin: ingere de novo a partir dos arquivos do servidor. Lote com decisao humana: 409. */
+  reprocessarLote: (lote: string) =>
+    api.post<JobOut>("/ingest/batch", { lote, reprocessar: true }).then((r) => r.data),
+  /** Admin: reaplica a politica aos resultados gravados (so a fila sugerida das pendentes). */
+  recalcularSugestoes: (id: number) =>
+    api.post<JobOut>(`/lotes/${id}/recalcular`).then((r) => r.data),
   leitura: (id: number) => api.get<LeituraOut>(`/leituras/${id}`).then((r) => r.data),
   /** A rota exige token, entao <img src> nao serve: baixa o binario e cria um object URL. */
   fotoBlob: (url: string) =>
@@ -187,12 +216,65 @@ export const operacao = {
       .then((r) => URL.createObjectURL(r.data)),
 };
 
+// ------------------------------------------------------------------ jobs
+export const jobs = {
+  listar: (params: { tipo?: string; status?: string; lote?: string; limite?: number } = {}) =>
+    api.get<JobDetalheOut[]>("/jobs", { params }).then((r) => r.data),
+  obter: (id: number) => api.get<JobDetalheOut>(`/jobs/${id}`).then((r) => r.data),
+};
+
+// ------------------------------------------------------------------ codigos de ocorrencia
+export const notas = {
+  listar: () => api.get<NotaOut[]>("/notas").then((r) => r.data),
+  /** Sem `confirmar`: so a previa. Com `confirmar`: aplica o mesmo arquivo. */
+  enviarPlanilha: (arquivo: File, confirmar: boolean) => {
+    const corpo = new FormData();
+    corpo.append("arquivo", arquivo, arquivo.name);
+    return api
+      .post<PreviaPlanilhaNotas>("/notas/planilha", corpo, { params: { confirmar } })
+      .then((r) => r.data);
+  },
+};
+
+// ------------------------------------------------------------------ exportacao
+export type FiltroExportacao = {
+  lote?: string;
+  de?: string;
+  ate?: string;
+  status?: "decididas" | "todas";
+  formato: "csv" | "xlsx";
+};
+
+/** Nome do arquivo no Content-Disposition, com um padrao se nao vier. */
+function nomeDoArquivo(disposicao: string | undefined, padrao: string): string {
+  const m = /filename="?([^";]+)"?/.exec(disposicao ?? "");
+  return m?.[1] ?? padrao;
+}
+
+export const exportacoes = {
+  /** Baixa o arquivo (a rota exige token, entao nao serve um link direto). */
+  decisoes: async (filtro: FiltroExportacao) => {
+    const r = await api.get<Blob>("/exportacoes/decisoes", { params: filtro, responseType: "blob" });
+    const nome = nomeDoArquivo(r.headers["content-disposition"], `decisoes.${filtro.formato}`);
+    const url = URL.createObjectURL(r.data);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = nome;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return nome;
+  },
+};
+
 // ------------------------------------------------------------------ quarentena
 export const quarentena = {
   listar: (params: {
     tipo?: string;
     severidade?: string;
     resolvido?: boolean;
+    lote?: string;
     pagina?: number;
     por_pagina?: number;
   }) => api.get<PaginaQuarentena>("/quarentena", { params }).then((r) => r.data),

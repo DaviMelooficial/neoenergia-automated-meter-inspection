@@ -109,6 +109,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/lotes/upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Importar Lote
+         * @description Recebe o ZIP da pasta do lote (`<lote>.zip`: 1 CSV e as fotos JPG), confere tudo
+         *     (`ingest.upload`), extrai em `data/staging/<lote>` e enfileira a ingestao. O lote nasce
+         *     `recebido`, com quem importou; a tela acompanha pelo job.
+         */
+        post: operations["importar_lote_lotes_upload_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/lotes/{lote_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Detalhe
+         * @description O lote com a quarentena por tipo (pendentes e resolvidos), o que um reprocessamento
+         *     apagaria, se os arquivos ainda estao no servidor e o ultimo job de ingestao.
+         */
+        get: operations["detalhe_lotes__lote_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/lotes/{lote_id}/recalcular": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Recalcular Sugestoes
+         * @description Reaplica a politica do worker aos resultados gravados do lote (sem reabrir imagem):
+         *     so muda a fila sugerida do que esta pendente; decisao humana nao e tocada.
+         */
+        post: operations["recalcular_sugestoes_lotes__lote_id__recalcular_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/lotes": {
         parameters: {
             query?: never;
@@ -116,7 +180,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Listar Lotes */
+        /**
+         * Listar Lotes
+         * @description Lotes com o processamento da importacao, o andamento da fila (pendentes por fila,
+         *     decididas, % concluido) e o prazo D+1 (mesma regra do painel de operacao).
+         */
         get: operations["listar_lotes_lotes_get"];
         put?: never;
         post?: never;
@@ -174,7 +242,9 @@ export interface paths {
         put?: never;
         /**
          * Disparar Ingestao
-         * @description Enfileira a ingestao; quem executa e o worker.
+         * @description Enfileira a ingestao; quem executa e o worker. Reprocessar um lote ja ingerido apaga
+         *     os dados dele: recusado (409) se houver revisao humana, auditoria decidida ou rotulo, e o
+         *     worker confere de novo antes do DELETE.
          */
         post: operations["disparar_ingestao_ingest_batch_post"];
         delete?: never;
@@ -197,6 +267,108 @@ export interface paths {
          * @description Endpoint reservado. Fica desativado ate a integracao com o sistema de campo.
          */
         post: operations["webhook_desativado_ingest_webhook_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Listar
+         * @description Os jobs mais recentes primeiro. `lote` filtra os jobs do lote (ingestao, reprocessar
+         *     e recalcular); triagem e validacao sao por leitura e ficam de fora desse filtro.
+         */
+        get: operations["listar_jobs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/jobs/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Obter */
+        get: operations["obter_jobs__job_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Listar */
+        get: operations["listar_notas_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notas/planilha": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Carregar Planilha
+         * @description Planilha NOTA | DESCRICAO | NOTA EXIGE FOTO? (SIM/NAO). Sem `confirmar`: so a previa
+         *     (novos, alterados, ausentes), nada e gravado. Com `confirmar=true`: o mesmo arquivo e
+         *     aplicado (upsert; codigo ausente da planilha continua no banco) e a previa volta com
+         *     `aplicado`. A ingestao passa a usar o que esta no banco.
+         */
+        post: operations["carregar_planilha_notas_planilha_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/exportacoes/decisoes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Exportar Decisoes
+         * @description Uma linha por leitura decidida (lote, linha do CSV, medidores, foto, nota, decisao,
+         *     motivo no vocabulario do analista, observacao, analista, data/hora em America/Recife, se
+         *     foi em lote, fila sugerida e quarentena bloqueante). `de`/`ate` (dias de Recife) filtram
+         *     pela data da decisao. `status=todas` inclui as pendentes, com a decisao vazia, e exige
+         *     `lote`.
+         */
+        get: operations["exportar_decisoes_exportacoes_decisoes_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -889,6 +1061,16 @@ export interface components {
             /** Lotes */
             lotes: string[];
         };
+        /** Body_carregar_planilha_notas_planilha_post */
+        Body_carregar_planilha_notas_planilha_post: {
+            /** Arquivo */
+            arquivo: string;
+        };
+        /** Body_importar_lote_lotes_upload_post */
+        Body_importar_lote_lotes_upload_post: {
+            /** Arquivo */
+            arquivo: string;
+        };
         /**
          * Cena
          * @description Exclusiva: uma cena por foto.
@@ -1572,6 +1754,42 @@ export interface components {
             /** Ha Mais */
             ha_mais: boolean;
         };
+        /** JobDetalheOut */
+        JobDetalheOut: {
+            /** Id */
+            id: number;
+            /** Tipo */
+            tipo: string;
+            /** Status */
+            status: string;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Tentativas */
+            tentativas: number;
+            /** Max Tentativas */
+            max_tentativas: number;
+            /**
+             * Agendado Para
+             * Format: date-time
+             */
+            agendado_para: string;
+            /**
+             * Criado Em
+             * Format: date-time
+             */
+            criado_em: string;
+            /** Iniciado Em */
+            iniciado_em: string | null;
+            /** Concluido Em */
+            concluido_em: string | null;
+            /** Erro Resumido */
+            erro_resumido?: string | null;
+            /** Lote */
+            lote?: string | null;
+            progresso?: components["schemas"]["ProgressoLoteOut"] | null;
+        };
         /** JobOut */
         JobOut: {
             /** Id */
@@ -1743,6 +1961,90 @@ export interface components {
             /** Senha */
             senha: string;
         };
+        /** LoteDetalheOut */
+        LoteDetalheOut: {
+            /** Id */
+            id: number;
+            /** Nome */
+            nome: string;
+            /** Data Extracao */
+            data_extracao: string | null;
+            /** Hora Extracao */
+            hora_extracao?: string | null;
+            /** Csv Nome */
+            csv_nome: string;
+            /** Total Linhas */
+            total_linhas: number;
+            /** Total Fotos Disco */
+            total_fotos_disco: number;
+            /**
+             * Ingerido Em
+             * Format: date-time
+             */
+            ingerido_em: string;
+            /** Por Status */
+            por_status?: {
+                [key: string]: number;
+            };
+            /** @default concluido */
+            status_processamento: components["schemas"]["StatusLote"];
+            /** Erro Resumido */
+            erro_resumido?: string | null;
+            /**
+             * Contagens
+             * @description resultado da ingestao: leituras, medidores, fotos, fotos_orfas, fotos_ausentes, sem_foto, para_triagem, quarentena_por_severidade, quarentena_por_tipo
+             */
+            contagens?: {
+                [key: string]: unknown;
+            } | null;
+            /** Importado Por Nome */
+            importado_por_nome?: string | null;
+            /** Importado Em */
+            importado_em?: string | null;
+            /**
+             * Total Leituras
+             * @default 0
+             */
+            total_leituras: number;
+            /**
+             * Pendentes
+             * @description leituras na fila humana
+             * @default 0
+             */
+            pendentes: number;
+            /**
+             * Pendentes Por Fila
+             * @description fila sugerida -> pendentes; `outras` = sem sugestao
+             */
+            pendentes_por_fila?: {
+                [key: string]: number;
+            };
+            /**
+             * Em Processamento
+             * @description leituras ainda na ingestao ou na triagem
+             * @default 0
+             */
+            em_processamento: number;
+            /**
+             * Decididas
+             * @default 0
+             */
+            decididas: number;
+            /**
+             * Pct Concluido
+             * @description decididas / total de leituras
+             */
+            pct_concluido?: number | null;
+            prazo?: components["schemas"]["PrazoLoteOut"] | null;
+            /** Quarentena */
+            quarentena?: components["schemas"]["QuarentenaTipoLoteOut"][];
+            perdas_reprocessamento: components["schemas"]["PerdasReprocessamentoOut"];
+            /** Pode Reprocessar */
+            pode_reprocessar: boolean;
+            /** Arquivos No Servidor */
+            arquivos_no_servidor: boolean;
+            ultimo_job?: components["schemas"]["JobDetalheOut"] | null;
+        };
         /** LoteDriftOut */
         LoteDriftOut: {
             /** Lote Id */
@@ -1787,6 +2089,8 @@ export interface components {
             nome: string;
             /** Data Extracao */
             data_extracao: string | null;
+            /** Hora Extracao */
+            hora_extracao?: string | null;
             /** Csv Nome */
             csv_nome: string;
             /** Total Linhas */
@@ -1802,6 +2106,56 @@ export interface components {
             por_status?: {
                 [key: string]: number;
             };
+            /** @default concluido */
+            status_processamento: components["schemas"]["StatusLote"];
+            /** Erro Resumido */
+            erro_resumido?: string | null;
+            /**
+             * Contagens
+             * @description resultado da ingestao: leituras, medidores, fotos, fotos_orfas, fotos_ausentes, sem_foto, para_triagem, quarentena_por_severidade, quarentena_por_tipo
+             */
+            contagens?: {
+                [key: string]: unknown;
+            } | null;
+            /** Importado Por Nome */
+            importado_por_nome?: string | null;
+            /** Importado Em */
+            importado_em?: string | null;
+            /**
+             * Total Leituras
+             * @default 0
+             */
+            total_leituras: number;
+            /**
+             * Pendentes
+             * @description leituras na fila humana
+             * @default 0
+             */
+            pendentes: number;
+            /**
+             * Pendentes Por Fila
+             * @description fila sugerida -> pendentes; `outras` = sem sugestao
+             */
+            pendentes_por_fila?: {
+                [key: string]: number;
+            };
+            /**
+             * Em Processamento
+             * @description leituras ainda na ingestao ou na triagem
+             * @default 0
+             */
+            em_processamento: number;
+            /**
+             * Decididas
+             * @default 0
+             */
+            decididas: number;
+            /**
+             * Pct Concluido
+             * @description decididas / total de leituras
+             */
+            pct_concluido?: number | null;
+            prazo?: components["schemas"]["PrazoLoteOut"] | null;
         };
         /**
          * MatrizConcordanciaOut
@@ -1840,6 +2194,19 @@ export interface components {
             /** P */
             p: number;
         };
+        /** NotaAlteradaOut */
+        NotaAlteradaOut: {
+            /** Codigo */
+            codigo: string;
+            /** Descricao Antes */
+            descricao_antes: string;
+            /** Descricao */
+            descricao: string;
+            /** Exige Foto Antes */
+            exige_foto_antes: boolean;
+            /** Exige Foto */
+            exige_foto: boolean;
+        };
         /** NotaOut */
         NotaOut: {
             /** Codigo */
@@ -1850,6 +2217,15 @@ export interface components {
             exige_foto: boolean;
             /** Cena Esperada */
             cena_esperada: string | null;
+        };
+        /** NotaPlanilhaOut */
+        NotaPlanilhaOut: {
+            /** Codigo */
+            codigo: string;
+            /** Descricao */
+            descricao: string;
+            /** Exige Foto */
+            exige_foto: boolean;
         };
         /** PaginaQuarentenaOut */
         PaginaQuarentenaOut: {
@@ -1917,6 +2293,18 @@ export interface components {
             /** Total */
             total: number;
         };
+        /**
+         * PerdasReprocessamentoOut
+         * @description Trabalho humano que o reprocessamento apagaria. Qualquer um > 0: recusado.
+         */
+        PerdasReprocessamentoOut: {
+            /** Revisoes */
+            revisoes: number;
+            /** Auditorias */
+            auditorias: number;
+            /** Rotulos */
+            rotulos: number;
+        };
         /** PeriodoOut */
         PeriodoOut: {
             /** De */
@@ -1930,6 +2318,19 @@ export interface components {
             versao: string;
             /** Rodada */
             rodada?: string | null;
+        };
+        /**
+         * PrazoLoteOut
+         * @description Prazo D+1 do lote, a mesma regra do painel de operacao (hipotese a confirmar).
+         */
+        PrazoLoteOut: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "atencao" | "atrasado" | "sem_pendencia" | "sem_data";
+            /** Prazo Em */
+            prazo_em: string | null;
         };
         /** PrazoOut */
         PrazoOut: {
@@ -1961,12 +2362,43 @@ export interface components {
              */
             lotes_sem_data: number;
         };
+        /**
+         * PreviaPlanilhaNotasOut
+         * @description Diferenca entre a planilha enviada e o banco. Codigo do banco ausente da planilha NAO
+         *     e apagado (leituras antigas o citam).
+         */
+        PreviaPlanilhaNotasOut: {
+            /** Total Planilha */
+            total_planilha: number;
+            /** Novos */
+            novos: components["schemas"]["NotaPlanilhaOut"][];
+            /** Alterados */
+            alterados: components["schemas"]["NotaAlteradaOut"][];
+            /** Sem Mudanca */
+            sem_mudanca: number;
+            /** Ausentes Na Planilha */
+            ausentes_na_planilha: string[];
+            /** Aplicado */
+            aplicado: boolean;
+        };
         /** ProdutividadeOut */
         ProdutividadeOut: {
             /** Usuario Id */
             usuario_id: number;
             /** Decisoes */
             decisoes: number;
+        };
+        /**
+         * ProgressoLoteOut
+         * @description Triagem do lote: leituras ainda com a maquina (pendentes) e as que ja sairam dela.
+         */
+        ProgressoLoteOut: {
+            /** Total */
+            total: number;
+            /** Triagem Pendente */
+            triagem_pendente: number;
+            /** Triagem Concluida */
+            triagem_concluida: number;
         };
         /** QualidadeOut */
         QualidadeOut: {
@@ -2061,6 +2493,16 @@ export interface components {
              * Format: date-time
              */
             criado_em: string;
+        };
+        /** QuarentenaTipoLoteOut */
+        QuarentenaTipoLoteOut: {
+            /** Tipo */
+            tipo: string;
+            severidade: components["schemas"]["Severidade"];
+            /** Pendentes */
+            pendentes: number;
+            /** Resolvidos */
+            resolvidos: number;
         };
         /** ReferenciaOut */
         ReferenciaOut: {
@@ -2328,11 +2770,27 @@ export interface components {
             z: number | null;
         };
         /**
+         * StatusJob
+         * @enum {string}
+         */
+        StatusJob: "pendente" | "processando" | "concluido" | "erro";
+        /**
+         * StatusLote
+         * @description Processamento da importacao de um lote (`lotes.status_processamento`).
+         * @enum {string}
+         */
+        StatusLote: "recebido" | "processando" | "concluido" | "falhou";
+        /**
          * TipoInconsistencia
          * @description Tipos de registro em quarentena. Usados a partir do marco M2.
          * @enum {string}
          */
         TipoInconsistencia: "nota_exige_sem_foto" | "foto_sem_exigencia" | "codigo_nao_mapeado" | "foto_orfa" | "medidor_multiplo" | "posicao_invalida" | "posicao_ausente" | "foto_referenciada_ausente";
+        /**
+         * TipoJob
+         * @enum {string}
+         */
+        TipoJob: "triagem_qualidade" | "validacao_leitura" | "reprocessar_lote" | "ingerir_lote" | "recalcular_decisao";
         /** TokenOut */
         TokenOut: {
             /** Access Token */
@@ -2369,6 +2827,19 @@ export interface components {
             senha_atual: string;
             /** Senha Nova */
             senha_nova: string;
+        };
+        /** UploadLoteOut */
+        UploadLoteOut: {
+            /** Lote */
+            lote: string;
+            /** Lote Id */
+            lote_id: number;
+            /** Job Id */
+            job_id: number;
+            /** Leituras */
+            leituras: number;
+            /** Fotos */
+            fotos: number;
         };
         /** UsuarioIn */
         UsuarioIn: {
@@ -2621,6 +3092,106 @@ export interface operations {
             };
         };
     };
+    importar_lote_lotes_upload_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_importar_lote_lotes_upload_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadLoteOut"];
+                };
+            };
+            /** @description o lote ja existe (no servidor ou no banco) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ZIP recusado; `detail` diz o motivo */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    detalhe_lotes__lote_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                lote_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoteDetalheOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    recalcular_sugestoes_lotes__lote_id__recalcular_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                lote_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     listar_lotes_lotes_get: {
         parameters: {
             query?: never;
@@ -2725,6 +3296,13 @@ export interface operations {
                     "application/json": components["schemas"]["JobOut"];
                 };
             };
+            /** @description reprocessamento recusado (o lote tem decisoes humanas; `detail` traz as contagens), arquivos ausentes ou importacao ja em andamento */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -2754,6 +3332,160 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    listar_jobs_get: {
+        parameters: {
+            query?: {
+                tipo?: components["schemas"]["TipoJob"] | null;
+                status?: components["schemas"]["StatusJob"] | null;
+                lote?: string | null;
+                limite?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobDetalheOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    obter_jobs__job_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobDetalheOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listar_notas_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotaOut"][];
+                };
+            };
+        };
+    };
+    carregar_planilha_notas_planilha_post: {
+        parameters: {
+            query?: {
+                confirmar?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_carregar_planilha_notas_planilha_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviaPlanilhaNotasOut"];
+                };
+            };
+            /** @description planilha recusada; `detail` diz o motivo */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    exportar_decisoes_exportacoes_decisoes_get: {
+        parameters: {
+            query?: {
+                lote?: string | null;
+                de?: string | null;
+                ate?: string | null;
+                status?: "decididas" | "todas";
+                formato?: "csv" | "xlsx";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": unknown;
+                    "application/vnd.ms-excel": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

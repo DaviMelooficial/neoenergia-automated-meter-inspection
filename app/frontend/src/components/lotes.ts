@@ -3,7 +3,7 @@ import type { LoteOut, PrazoLote, StatusLote } from "../api/servicos";
 import type { Estado } from "./Status";
 
 /** Mesmo padrao da API (`ingest.parser.PADRAO_LOTE`), com a extensao do ZIP. */
-export const PADRAO_ZIP_LOTE = /^PSP_EXTRATLEITIMPL_\d{6}_\d{4}\.zip$/i;
+export const PADRAO_ZIP_LOTE = /^PSP_EXTRATLEITIMPL_[0-9]{6}_[0-9]{4}\.zip$/i;
 export const MB = 1024 * 1024;
 /** Teto do ZIP, o mesmo da API (`ingest.upload.MAX_ZIP`). */
 export const MAX_ZIP_MB = 300;

@@ -10,6 +10,8 @@ import {
   api,
   definirToken,
   encerrarSessao,
+  EnvioInterrompido,
+  mensagemDeErro,
   obterToken,
   registrarPerdaDeSessao,
   renovarToken,
@@ -52,6 +54,27 @@ describe("interceptor de refresh", () => {
     registrarPerdaDeSessao(null);
     definirToken(null);
     api.defaults.adapter = adapterOriginal;
+  });
+
+  it("arquivo enviado (Blob ou FormData) nao e reenviado depois do 401", async () => {
+    const zip = new Blob([new Uint8Array(10)], { type: "application/zip" });
+    await expect(api.post("/lotes/upload", zip)).rejects.toBeInstanceOf(EnvioInterrompido);
+    expect(obterToken()).toBe("novo"); // a sessao foi renovada para o proximo pedido
+    definirToken("antigo"); // e vence de novo no envio da planilha
+    const corpo = new FormData();
+    corpo.append("arquivo", zip, "notas.xlsx");
+    const erro = await api.post("/notas/planilha", corpo).catch((e) => e);
+    expect(erro).toBeInstanceOf(EnvioInterrompido);
+    expect(mensagemDeErro(erro)).toMatch("envie o arquivo de novo");
+    // uma tentativa so de cada envio
+    expect(requisicoes.filter((r) => r.startsWith("/lotes/upload"))).toHaveLength(1);
+    expect(requisicoes.filter((r) => r.startsWith("/notas/planilha"))).toHaveLength(1);
+    expect(obterToken()).toBe("novo");
+  });
+
+  it("envio que estoura o tempo tem mensagem propria", () => {
+    const erro = new axios.AxiosError("timeout", "ECONNABORTED");
+    expect(mensagemDeErro(erro)).toMatch("demorou demais");
   });
 
   it("deduplica o refresh quando varias requisicoes recebem 401 ao mesmo tempo", async () => {

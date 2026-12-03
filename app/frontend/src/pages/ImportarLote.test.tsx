@@ -72,4 +72,25 @@ describe("ImportarLote", () => {
       expect(screen.getByTestId("erro-importacao")).toHaveTextContent("nao e uma imagem JPEG"),
     );
   });
+
+  it("sem espaco no servidor (507) mostra a mensagem da API", async () => {
+    op.importarLote.mockRejectedValue(
+      new AxiosError("507", "ERR", undefined, undefined, {
+        status: 507,
+        data: { detail: "sem espaco no servidor para receber o lote; avise o administrador" },
+      } as AxiosResponse),
+    );
+    renderizarTela(<ImportarLote />);
+    escolher(zip(`${NOME}.zip`));
+    fireEvent.click(screen.getByTestId("importar"));
+    await waitFor(() =>
+      expect(screen.getByTestId("erro-importacao")).toHaveTextContent("sem espaco no servidor"),
+    );
+  });
+
+  it("recusa no cliente nome com digitos nao ASCII", () => {
+    renderizarTela(<ImportarLote />);
+    escolher(zip("PSP_EXTRATLEITIMPL_\uff10\uff11\uff10\uff11\uff19\uff19_0000.zip"));
+    expect(screen.getByTestId("aviso-nome")).toBeInTheDocument();
+  });
 });

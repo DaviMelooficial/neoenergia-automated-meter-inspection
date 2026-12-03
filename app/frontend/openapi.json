@@ -238,18 +238,27 @@
      "lotes"
     ],
     "summary": "Importar Lote",
-    "description": "Recebe o ZIP da pasta do lote (`<lote>.zip`: 1 CSV e as fotos JPG), confere tudo\n(`ingest.upload`), extrai em `data/staging/<lote>` e enfileira a ingestao. O lote nasce\n`recebido`, com quem importou; a tela acompanha pelo job.",
+    "description": "Recebe o ZIP da pasta do lote (`<lote>.zip`: 1 CSV e as fotos JPG) como corpo bruto,\nem streaming (a autenticacao vem antes de qualquer byte do corpo), confere tudo\n(`ingest.upload`), extrai em `data/staging/<lote>` e enfileira a ingestao. O lote nasce\n`recebido`, com quem importou; a tela acompanha pelo job.",
     "operationId": "importar_lote_lotes_upload_post",
-    "requestBody": {
-     "content": {
-      "multipart/form-data": {
-       "schema": {
-        "$ref": "#/components/schemas/Body_importar_lote_lotes_upload_post"
-       }
-      }
-     },
-     "required": true
-    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "nome",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "maxLength": 200,
+       "description": "nome do arquivo: <lote>.zip",
+       "title": "Nome"
+      },
+      "description": "nome do arquivo: <lote>.zip"
+     }
+    ],
     "responses": {
      "202": {
       "description": "Successful Response",
@@ -264,15 +273,28 @@
      "409": {
       "description": "o lote ja existe (no servidor ou no banco)"
      },
+     "413": {
+      "description": "o ZIP passa de 300 MB"
+     },
      "422": {
       "description": "ZIP recusado; `detail` diz o motivo"
+     },
+     "507": {
+      "description": "sem espaco no servidor"
      }
     },
-    "security": [
-     {
-      "HTTPBearer": []
+    "requestBody": {
+     "required": true,
+     "description": "o ZIP da pasta do lote, como corpo bruto (nao multipart)",
+     "content": {
+      "application/zip": {
+       "schema": {
+        "type": "string",
+        "format": "binary"
+       }
+      }
      }
-    ]
+    }
    }
   },
   "/lotes/{lote_id}": {
@@ -309,6 +331,45 @@
         }
        }
       }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "lotes"
+    ],
+    "summary": "Descartar",
+    "description": "Descarta um lote cuja importacao falhou: apaga o registro e a pasta do staging, para o\nmesmo lote poder ser enviado de novo, corrigido. So sem trabalho humano (decisao,\nauditoria, rotulo, quarentena resolvida) e sem importacao em andamento. Quem descartou\nfica em `log_acesso` (evento `lote_descartado`, identificador `lote:<nome>`).",
+    "operationId": "descartar_lotes__lote_id__delete",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "lote_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Lote Id"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
      },
      "422": {
       "description": "Validation Error",
@@ -2961,20 +3022,6 @@
     ],
     "title": "Body_carregar_planilha_notas_planilha_post"
    },
-   "Body_importar_lote_lotes_upload_post": {
-    "properties": {
-     "arquivo": {
-      "type": "string",
-      "contentMediaType": "application/octet-stream",
-      "title": "Arquivo"
-     }
-    },
-    "type": "object",
-    "required": [
-     "arquivo"
-    ],
-    "title": "Body_importar_lote_lotes_upload_post"
-   },
    "Cena": {
     "type": "string",
     "enum": [
@@ -4920,7 +4967,7 @@
     "properties": {
      "lote": {
       "type": "string",
-      "pattern": "^PSP_EXTRATLEITIMPL_\\d{6}_\\d{4}$",
+      "pattern": "^PSP_EXTRATLEITIMPL_[0-9]{6}_[0-9]{4}$",
       "title": "Lote"
      },
      "reprocessar": {
@@ -6562,13 +6609,18 @@
      "rotulos": {
       "type": "integer",
       "title": "Rotulos"
+     },
+     "quarentena_resolvida": {
+      "type": "integer",
+      "title": "Quarentena Resolvida"
      }
     },
     "type": "object",
     "required": [
      "revisoes",
      "auditorias",
-     "rotulos"
+     "rotulos",
+     "quarentena_resolvida"
     ],
     "title": "PerdasReprocessamentoOut",
     "description": "Trabalho humano que o reprocessamento apagaria. Qualquer um > 0: recusado."

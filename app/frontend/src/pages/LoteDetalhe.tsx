@@ -19,7 +19,7 @@ import {
 import { notifications } from "@mantine/notifications";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { mensagemDeErro } from "../api/client";
 import { operacao, rotuloFila, rotuloInconsistencia, type LoteDetalheOut } from "../api/servicos";
@@ -100,7 +100,8 @@ function DialogoReprocessar({
           <Alert color="red" role="alert" data-testid="reprocessar-recusado">
             Este lote já tem trabalho dos analistas e não pode ser reprocessado: reprocessar
             apagaria {numero(perdas.revisoes)} decisões, {numero(perdas.auditorias)} conferências de
-            auditoria e {numero(perdas.rotulos)} rótulos.
+            auditoria, {numero(perdas.rotulos)} rótulos e {numero(perdas.quarentena_resolvida)}{" "}
+            registros de quarentena já resolvidos.
           </Alert>
           <Group justify="flex-end">
             <Button variant="default" onClick={fechar}>
@@ -118,7 +119,7 @@ function DialogoReprocessar({
           {!falhou && (
             <List size="sm" data-testid="reprocessar-perdas">
               <List.Item>{numero(lote.total_leituras)} leituras com o histórico e as sugestões</List.Item>
-              <List.Item>os registros de quarentena e o que já foi resolvido neles</List.Item>
+              <List.Item>os registros de quarentena (nenhum foi resolvido ainda)</List.Item>
               <List.Item>nenhuma decisão de analista (o lote não tem nenhuma)</List.Item>
             </List>
           )}
@@ -162,6 +163,47 @@ function DialogoReprocessar({
   );
 }
 
+/** Descartar o lote cuja importacao falhou: apaga o registro e os arquivos para reenviar. */
+function DialogoDescartar({
+  lote,
+  aberto,
+  aoFechar,
+}: {
+  lote: LoteDetalheOut;
+  aberto: boolean;
+  aoFechar: () => void;
+}) {
+  const qc = useQueryClient();
+  const navegar = useNavigate();
+  const descartar = useMutation({
+    mutationFn: () => operacao.descartarLote(lote.id),
+    onSuccess: () => {
+      notifications.show({ color: "green", message: `Lote ${lote.nome} descartado. Pode enviar de novo.` });
+      void qc.invalidateQueries({ queryKey: ["lotes"] });
+      navegar("/lotes");
+    },
+    onError: (e) => notifications.show({ color: "red", message: mensagemDeErro(e) }),
+  });
+  return (
+    <Modal opened={aberto} onClose={aoFechar} title={<Text fw={700}>Descartar lote</Text>}>
+      <Stack>
+        <Text size="sm">
+          O lote <b>{lote.nome}</b> e os arquivos enviados serão apagados. Depois disso, o mesmo lote
+          pode ser enviado de novo, corrigido.
+        </Text>
+        <Group justify="flex-end">
+          <Button variant="default" onClick={aoFechar}>
+            Cancelar
+          </Button>
+          <Button color="red" loading={descartar.isPending} onClick={() => descartar.mutate()} data-testid="descartar-confirmar">
+            Descartar
+          </Button>
+        </Group>
+      </Stack>
+    </Modal>
+  );
+}
+
 /**
  * Detalhe do lote: processamento da importacao, contagens, andamento da fila, quarentena por
  * tipo (com link para a Quarentena filtrada) e exportacao. Admin: reprocessar e recalcular
@@ -182,6 +224,7 @@ export function LoteDetalhe() {
   const [exportar, setExportar] = useState(false);
   const [reprocessar, setReprocessar] = useState(false);
   const [recalcular, setRecalcular] = useState(false);
+  const [descartar, setDescartar] = useState(false);
   const recalculo = useMutation({
     mutationFn: () => operacao.recalcularSugestoes(loteId),
     onSuccess: () => {
@@ -248,6 +291,11 @@ export function LoteDetalhe() {
               >
                 {l.status_processamento === "falhou" ? "Tentar de novo" : "Reprocessar"}
               </Button>
+              {l.status_processamento === "falhou" && (
+                <Button color="red" variant="light" onClick={() => setDescartar(true)} data-testid="btn-descartar">
+                  Descartar lote
+                </Button>
+              )}
             </>
           )}
         </Group>
@@ -366,6 +414,7 @@ export function LoteDetalhe() {
 
       <DialogoExportar aberto={exportar} aoFechar={() => setExportar(false)} lote={l.nome} />
       {admin && <DialogoReprocessar lote={l} aberto={reprocessar} aoFechar={() => setReprocessar(false)} />}
+      {admin && <DialogoDescartar lote={l} aberto={descartar} aoFechar={() => setDescartar(false)} />}
       <Modal opened={recalcular} onClose={() => setRecalcular(false)} title={<Text fw={700}>Recalcular sugestões</Text>}>
         <Stack>
           <Text size="sm">

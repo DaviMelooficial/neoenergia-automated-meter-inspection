@@ -73,6 +73,15 @@ class StatusJob(StrEnum):
     ERRO = "erro"
 
 
+class StatusLote(StrEnum):
+    """Processamento da importacao de um lote (`lotes.status_processamento`)."""
+
+    RECEBIDO = "recebido"
+    PROCESSANDO = "processando"
+    CONCLUIDO = "concluido"
+    FALHOU = "falhou"
+
+
 class TipoJob(StrEnum):
     TRIAGEM_QUALIDADE = "triagem_qualidade"
     VALIDACAO_LEITURA = "validacao_leitura"

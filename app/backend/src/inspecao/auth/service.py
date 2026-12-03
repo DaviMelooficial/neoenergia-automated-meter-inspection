@@ -6,6 +6,7 @@ rate limit) continua igual.
 """
 
 import logging
+import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
@@ -260,7 +261,10 @@ def garantir_admin(sessao: Session) -> Usuario | None:
         return None
     s = get_settings()
     if sessao.scalar(select(Usuario).where(Usuario.email == normalizar_email(s.admin_email))):
-        log.error("nenhum admin ativo e o e-mail %s ja existe: reative-o por SQL", s.admin_email)
+        log.error(
+            "nenhum admin ativo e o e-mail %s ja existe: recupere com `make seed-admin`",
+            s.admin_email,
+        )
         return None
     admin = Usuario(
         nome="Administrador",
@@ -274,3 +278,37 @@ def garantir_admin(sessao: Session) -> Usuario | None:
     sessao.flush()
     log.warning("usuario admin inicial criado (%s): troque a senha no primeiro login", admin.email)
     return admin
+
+
+class HaAdminAtivo(Exception):
+    """`recuperar_admin` so age sem nenhum admin ativo: com um, o caminho e a tela Usuarios."""
+
+
+def recuperar_admin(
+    sessao: Session, email: str, nome: str = "Administrador"
+) -> tuple[Usuario, str]:
+    """Recuperacao de acesso (`make seed-admin`) quando nao ha admin ativo: cria o admin com
+    `email` ou, se a conta ja existe, a reativa como admin. Em ambos os casos com uma senha
+    temporaria gerada aqui (devolvida para ser mostrada UMA vez), troca obrigatoria no
+    proximo login e as sessoes antigas da conta derrubadas."""
+    ha_admin = sessao.scalar(
+        select(func.count())
+        .select_from(Usuario)
+        .where(Usuario.papel == Papel.ADMIN.value, Usuario.ativo.is_(True))
+    )
+    if ha_admin:
+        raise HaAdminAtivo("ja existe admin ativo: redefina a senha pela tela Usuarios")
+    senha = secrets.token_urlsafe(12)
+    email = normalizar_email(email)
+    usuario = sessao.scalar(select(Usuario).where(Usuario.email == email))
+    if usuario is None:
+        usuario = Usuario(nome=nome, email=email)
+        sessao.add(usuario)
+    usuario.papel = Papel.ADMIN.value
+    usuario.ativo = True
+    usuario.senha_hash = security.hash_senha(senha)
+    usuario.senha_alterada_em = None
+    sessao.flush()
+    revogar_tokens_do_usuario(sessao, usuario.id)
+    log.warning("acesso de admin recuperado para %s: troca de senha no proximo login", email)
+    return usuario, senha

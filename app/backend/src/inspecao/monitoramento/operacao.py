@@ -238,6 +238,25 @@ def _vencimento(lote: Lote) -> datetime:
     return datetime.combine(lote.data_extracao + timedelta(days=2), time.min, tzinfo=RECIFE)
 
 
+def _estado_do_prazo(vence: datetime, agora: datetime) -> str:
+    if agora >= vence:
+        return "atrasado"
+    if vence - agora <= ATENCAO_ANTES_DO_PRAZO:
+        return "atencao"
+    return "ok"
+
+
+def prazo_do_lote(lote: Lote, pendentes: int, agora: datetime) -> dict[str, Any]:
+    """O prazo D+1 de um lote, pela mesma regra do painel: `sem_pendencia` se nada dele
+    esta na fila humana, `sem_data` sem data de extracao, senao ok / atencao / atrasado."""
+    if lote.data_extracao is None:
+        return {"status": "sem_pendencia" if not pendentes else "sem_data", "prazo_em": None}
+    vence = _vencimento(lote)
+    if not pendentes:
+        return {"status": "sem_pendencia", "prazo_em": vence}
+    return {"status": _estado_do_prazo(vence, agora), "prazo_em": vence}
+
+
 def prazo(db: Session, agora: datetime) -> dict[str, Any]:
     """O lote mais antigo com leitura pendente frente ao D+1 (hipotese: fim do dia seguinte
     ao da extracao, a confirmar com a Neoenergia). Lote sem `data_extracao` nao tem prazo
@@ -268,14 +287,8 @@ def prazo(db: Session, agora: datetime) -> dict[str, Any]:
         return base | {"status": "sem_data"}
     lote, n = min(datados, key=lambda x: (_inicio_do_lote(x[0]), x[0].id))
     vence = _vencimento(lote)
-    if agora >= vence:
-        estado = "atrasado"
-    elif vence - agora <= ATENCAO_ANTES_DO_PRAZO:
-        estado = "atencao"
-    else:
-        estado = "ok"
     return base | {
-        "status": estado,
+        "status": _estado_do_prazo(vence, agora),
         "lote": lote.nome,
         "extraido_em": _inicio_do_lote(lote),
         "prazo_em": vence,

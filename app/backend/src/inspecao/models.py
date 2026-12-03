@@ -60,6 +60,25 @@ class Lote(Base):
     ingerido_em: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+    # Processamento da importacao (`StatusLote`). O lote enviado pela tela nasce `recebido`
+    # (sem leituras) e o job de ingestao o leva a `processando` e `concluido` ou `falhou`.
+    status_processamento: Mapped[str] = mapped_column(
+        String(20), default="concluido", server_default="concluido"
+    )
+    erro_resumido: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Resultado da ingestao: leituras, fotos, sem foto, quarentena por severidade e por tipo.
+    contagens: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    importado_por: Mapped[int | None] = mapped_column(
+        ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True
+    )
+    importado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "status_processamento IN ('recebido', 'processando', 'concluido', 'falhou')",
+            name="ck_lotes_status_processamento",
+        ),
+    )
 
     leituras: Mapped[list["Leitura"]] = relationship(
         back_populates="lote", cascade="all, delete-orphan", passive_deletes=True

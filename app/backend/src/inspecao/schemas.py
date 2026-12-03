@@ -19,6 +19,7 @@ from inspecao.enums import (
     Papel,
     RodadaRotulagem,
     Severidade,
+    StatusLote,
     TipoInconsistencia,
 )
 
@@ -73,15 +74,122 @@ class UsuarioPatch(BaseModel):
 # ---------------------------------------------------------------- dominio
 
 
+class PrazoLoteOut(BaseModel):
+    """Prazo D+1 do lote, a mesma regra do painel de operacao (hipotese a confirmar)."""
+
+    status: Literal["ok", "atencao", "atrasado", "sem_pendencia", "sem_data"]
+    prazo_em: datetime | None
+
+
 class LoteOut(_ORM):
     id: int
     nome: str
     data_extracao: datetime | None
+    hora_extracao: str | None = None
     csv_nome: str
     total_linhas: int
     total_fotos_disco: int
     ingerido_em: datetime
     por_status: dict[str, int] = Field(default_factory=dict)
+    status_processamento: StatusLote = StatusLote.CONCLUIDO
+    erro_resumido: str | None = None
+    contagens: dict[str, Any] | None = Field(
+        default=None,
+        description="resultado da ingestao: leituras, medidores, fotos, fotos_orfas, "
+        "fotos_ausentes, sem_foto, para_triagem, quarentena_por_severidade, quarentena_por_tipo",
+    )
+    importado_por_nome: str | None = None
+    importado_em: datetime | None = None
+    total_leituras: int = 0
+    pendentes: int = Field(0, description="leituras na fila humana")
+    pendentes_por_fila: dict[str, int] = Field(
+        default_factory=dict, description="fila sugerida -> pendentes; `outras` = sem sugestao"
+    )
+    em_processamento: int = Field(0, description="leituras ainda na ingestao ou na triagem")
+    decididas: int = 0
+    pct_concluido: float | None = Field(None, description="decididas / total de leituras")
+    prazo: PrazoLoteOut | None = None
+
+
+class ProgressoLoteOut(BaseModel):
+    """Triagem do lote: leituras ainda com a maquina (pendentes) e as que ja sairam dela."""
+
+    total: int
+    triagem_pendente: int
+    triagem_concluida: int
+
+
+class JobDetalheOut(_ORM):
+    id: int
+    tipo: str
+    status: str
+    payload: dict[str, Any]
+    tentativas: int
+    max_tentativas: int
+    agendado_para: datetime
+    criado_em: datetime
+    iniciado_em: datetime | None
+    concluido_em: datetime | None
+    erro_resumido: str | None = None
+    lote: str | None = None
+    progresso: ProgressoLoteOut | None = None
+
+
+class QuarentenaTipoLoteOut(BaseModel):
+    tipo: str
+    severidade: Severidade
+    pendentes: int
+    resolvidos: int
+
+
+class PerdasReprocessamentoOut(BaseModel):
+    """Trabalho humano que o reprocessamento apagaria. Qualquer um > 0: recusado."""
+
+    revisoes: int
+    auditorias: int
+    rotulos: int
+
+
+class LoteDetalheOut(LoteOut):
+    quarentena: list[QuarentenaTipoLoteOut] = Field(default_factory=list)
+    perdas_reprocessamento: PerdasReprocessamentoOut
+    pode_reprocessar: bool
+    arquivos_no_servidor: bool
+    ultimo_job: JobDetalheOut | None = None
+
+
+class UploadLoteOut(BaseModel):
+    lote: str
+    lote_id: int
+    job_id: int
+    leituras: int
+    fotos: int
+
+
+class NotaPlanilhaOut(BaseModel):
+    codigo: str
+    descricao: str
+    exige_foto: bool
+
+
+class NotaAlteradaOut(BaseModel):
+    codigo: str
+    descricao_antes: str
+    descricao: str
+    exige_foto_antes: bool
+    exige_foto: bool
+
+
+class PreviaPlanilhaNotasOut(BaseModel):
+    """Diferenca entre a planilha enviada e o banco. Codigo do banco ausente da planilha NAO
+    e apagado (leituras antigas o citam)."""
+
+    total_planilha: int
+    novos: list[NotaPlanilhaOut]
+    alterados: list[NotaAlteradaOut]
+    sem_mudanca: int
+    ausentes_na_planilha: list[str]
+    aplicado: bool
 
 
 class NotaOut(_ORM):

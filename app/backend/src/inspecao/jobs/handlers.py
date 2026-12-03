@@ -11,7 +11,7 @@ from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from inspecao.config import Settings
-from inspecao.enums import FilaSugerida, StatusLeitura, TipoJob
+from inspecao.enums import FilaSugerida, StatusLeitura, StatusLote, TipoJob
 from inspecao.estados import ESTADOS_REDECIDIVEIS, transicionar
 from inspecao.inference import politica as politica_mod
 from inspecao.inference.detector import Detector, decodificar
@@ -492,14 +492,18 @@ def _decididas_por_outro_detector(sessao: Session, lote_id: int, modelo: str) ->
     )
 
 
-def ingerir_lote(ctx: Contexto, sessao: Session, payload: dict) -> None:
-    """Ingestao assincrona disparada por POST /ingest/batch."""
+def ingerir_lote(ctx: Contexto, sessao: Session, payload: dict):
+    """Ingestao assincrona disparada por POST /ingest/batch ou POST /lotes/upload.
+
+    Os codigos de ocorrencia vem do banco; a planilha so e lida se o banco ainda nao tem
+    nenhum (`notas.garantir_carregadas`). Devolve a limpeza do storage do lote substituido,
+    que o worker roda depois do commit."""
     from inspecao.ingest import notas as notas_mod
-    from inspecao.ingest.batch import BatchFolderSource, ingerir
+    from inspecao.ingest.batch import BatchFolderSource, ingerir, limpar_storage
 
     s = ctx.settings
     origem = BatchFolderSource(s.caminho_absoluto(s.ingest_staging_dir))
-    notas_mod.sincronizar(sessao, s.caminho_absoluto(s.ingest_notas_xlsx))
+    notas_mod.garantir_carregadas(sessao, s.caminho_absoluto(s.ingest_notas_xlsx))
     r = ingerir(
         sessao, origem, payload["lote"], ctx.storage, reprocessar=bool(payload.get("reprocessar"))
     )
@@ -510,6 +514,57 @@ def ingerir_lote(ctx: Contexto, sessao: Session, payload: dict) -> None:
         r.fotos,
         r.pulado,
     )
+    storage, orfas = ctx.storage, r.chaves_orfas
+    return lambda: limpar_storage(storage, orfas)
+
+
+def _lote_em_importacao(sessao: Session, nome: str) -> Lote | None:
+    """O lote ainda sem dados (recebido, processando ou falhou). Lote concluido nao muda de
+    status por aqui: um reprocessamento recusado deixa os dados dele como estavam."""
+    return sessao.scalar(
+        select(Lote).where(
+            Lote.nome == nome, Lote.status_processamento != StatusLote.CONCLUIDO.value
+        )
+    )
+
+
+def iniciar_ingestao(sessao: Session, payload: dict) -> None:
+    """Antes do handler, com commit proprio: a tela Lotes ve `processando` enquanto roda."""
+    lote = _lote_em_importacao(sessao, payload["lote"])
+    if lote is not None:
+        lote.status_processamento = StatusLote.PROCESSANDO.value
+        lote.erro_resumido = None
+
+
+def resumo_do_erro(erro: BaseException) -> str:
+    """Motivo da falha em texto para a tela (o traceback fica em `jobs.erro`)."""
+    from inspecao.ingest.batch import LoteComDecisoes
+    from inspecao.ingest.notas import NotasNaoCarregadas
+    from inspecao.ingest.parser import CabecalhoInesperado
+
+    if isinstance(erro, LoteComDecisoes | NotasNaoCarregadas):
+        return str(erro)
+    if isinstance(erro, CabecalhoInesperado):
+        return "o CSV do lote nao tem o cabecalho esperado"
+    if isinstance(erro, FileNotFoundError):
+        return "os arquivos do lote nao foram encontrados no servidor"
+    if isinstance(erro, RuntimeError) and "checksum" in str(erro):
+        return "o lote ja existe com outro CSV; use Reprocessar para substituir"
+    return "falha inesperada na importacao; o detalhe tecnico fica no registro do job"
+
+
+def falhar_ingestao(sessao: Session, payload: dict, erro: BaseException) -> None:
+    """Depois do rollback do handler: o lote ainda sem dados fica `falhou`, com o motivo."""
+    lote = _lote_em_importacao(sessao, payload["lote"])
+    if lote is not None:
+        lote.status_processamento = StatusLote.FALHOU.value
+        lote.erro_resumido = resumo_do_erro(erro)
+
+
+# Ganchos por tipo de job, chamados pelo worker: antes do handler (com commit proprio) e
+# depois da falha definitiva (na transacao que grava o erro do job).
+AO_INICIAR = {TipoJob.INGERIR_LOTE.value: iniciar_ingestao}
+AO_FALHAR = {TipoJob.INGERIR_LOTE.value: falhar_ingestao}
 
 
 REGISTRY = {

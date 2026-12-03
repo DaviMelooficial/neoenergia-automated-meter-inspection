@@ -1,16 +1,20 @@
 """Lotes, leituras, fotos e ingestao."""
 
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from inspecao import lotes as lotes_mod
 from inspecao.auth.deps import Admin, Auditor
+from inspecao.config import get_settings
 from inspecao.db import get_db
-from inspecao.enums import StatusLeitura, TipoJob
+from inspecao.enums import StatusJob, StatusLeitura, TipoJob
+from inspecao.ingest.batch import LoteComDecisoes, perdas_do_reprocessamento
 from inspecao.jobs import fila
-from inspecao.models import Foto, Leitura, Lote, NotaOcorrencia, Quarentena, Usuario
+from inspecao.models import Foto, Job, Leitura, Lote, NotaOcorrencia, Quarentena, Usuario
 from inspecao.motivo_sugerido import motivo_tem_significado
 from inspecao.rotulagem.servico import eh_admin
 from inspecao.schemas import (
@@ -107,23 +111,21 @@ def leitura_completa(db: Session, leitura: Leitura) -> LeituraOut:
 
 @router.get("/lotes", response_model=list[LoteOut])
 def listar_lotes(db: DB, usuario: Auditor) -> list[LoteOut]:
+    """Lotes com o processamento da importacao, o andamento da fila (pendentes por fila,
+    decididas, % concluido) e o prazo D+1 (mesma regra do painel de operacao)."""
     lotes = db.scalars(select(Lote).order_by(Lote.data_extracao, Lote.nome)).all()
-    contagens = db.execute(
-        select(Leitura.lote_id, Leitura.status_atual, func.count()).group_by(
-            Leitura.lote_id, Leitura.status_atual
-        )
-    ).all()
-    por_lote: dict[int, dict[str, int]] = {}
-    for lote_id, st, n in contagens:
-        por_lote.setdefault(lote_id, {})[st] = n
     saida = []
-    for lote in lotes:
-        item = LoteOut.model_validate(lote)
-        item.por_status = por_lote.get(lote.id, {})
+    for lote, calculado in zip(lotes, lotes_mod.resumir(db, lotes, datetime.now(UTC)), strict=True):
+        item = lote_out(lote, calculado)
         if not eh_admin(usuario):
             item.por_status = juntar_decididas(item.por_status)
         saida.append(item)
     return saida
+
+
+def lote_out(lote: Lote, calculado: dict, modelo: type[LoteOut] = LoteOut, **extra) -> LoteOut:
+    """O lote do banco com os campos calculados (`lotes.resumir`), validados."""
+    return modelo.model_validate(LoteOut.model_validate(lote).model_dump() | calculado | extra)
 
 
 def juntar_decididas(por_status: dict[str, int]) -> dict[str, int]:
@@ -201,9 +203,49 @@ def arquivo_da_foto(foto_id: int, db: DB, _: Auditor) -> Response:
     )
 
 
-@router.post("/ingest/batch", response_model=JobOut, status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "/ingest/batch",
+    response_model=JobOut,
+    status_code=status.HTTP_202_ACCEPTED,
+    responses={
+        409: {
+            "description": "reprocessamento recusado (o lote tem decisoes humanas; `detail` "
+            "traz as contagens), arquivos ausentes ou importacao ja em andamento"
+        }
+    },
+)
 def disparar_ingestao(dados: IngestBatchIn, db: DB, _: Admin) -> JobOut:
-    """Enfileira a ingestao; quem executa e o worker."""
+    """Enfileira a ingestao; quem executa e o worker. Reprocessar um lote ja ingerido apaga
+    os dados dele: recusado (409) se houver revisao humana, auditoria decidida ou rotulo, e o
+    worker confere de novo antes do DELETE."""
+    s = get_settings()
+    if not (s.caminho_absoluto(s.ingest_staging_dir) / dados.lote).is_dir():
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "os arquivos do lote nao estao no servidor; importe o ZIP"
+        )
+    lote = db.scalar(select(Lote).where(Lote.nome == dados.lote))
+    if lote is not None and dados.reprocessar:
+        perdas = perdas_do_reprocessamento(db, lote.id)
+        if any(perdas.values()):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                {
+                    "codigo": "lote_com_decisoes",
+                    "mensagem": str(LoteComDecisoes(lote.nome, perdas)),
+                    **perdas,
+                },
+            )
+    em_andamento = db.scalar(
+        select(Job.id).where(
+            Job.tipo == TipoJob.INGERIR_LOTE.value,
+            Job.payload["lote"].astext == dados.lote,
+            Job.status.in_([StatusJob.PENDENTE.value, StatusJob.PROCESSANDO.value]),
+        )
+    )
+    if em_andamento:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "ja ha uma importacao deste lote em andamento"
+        )
     job = fila.enfileirar(
         db,
         TipoJob.INGERIR_LOTE,

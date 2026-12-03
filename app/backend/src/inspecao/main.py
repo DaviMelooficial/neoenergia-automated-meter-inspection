@@ -17,8 +17,12 @@ from inspecao.inference.detector import DetectorMalConfigurado
 from inspecao.routers import (
     auditoria,
     auth,
+    exportacoes,
     fila_humana,
+    jobs,
+    lotes,
     metricas,
+    notas,
     operacao,
     painel,
     quarentena,
@@ -140,7 +144,11 @@ def health() -> dict:
 
 for roteador in (
     auth,
+    lotes,  # antes de operacao: /lotes/upload e /lotes/{id} ao lado de GET /lotes
     operacao,
+    jobs,
+    notas,
+    exportacoes,
     fila_humana,
     auditoria,
     quarentena,

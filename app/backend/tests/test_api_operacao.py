@@ -307,7 +307,12 @@ def test_admin_gerencia_usuarios(client, contas, db_session):
 # ------------------------------------------------------------------- ingestao
 
 
-def test_ingest_batch_enfileira_job_e_lotes_lista(client, contas, db_session):
+def test_ingest_batch_enfileira_job_e_lotes_lista(
+    client, contas, db_session, tmp_path, monkeypatch
+):
+    # A API so enfileira com os arquivos do lote no servidor (leva A).
+    (tmp_path / ls.LOTE).mkdir()
+    monkeypatch.setattr(get_settings(), "ingest_staging_dir", tmp_path)
     cab = login(client, contas["admin"])
     r = client.post("/ingest/batch", headers=cab, json={"lote": ls.LOTE, "reprocessar": True})
     assert r.status_code == 202

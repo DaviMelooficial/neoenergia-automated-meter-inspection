@@ -17,10 +17,11 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from inspecao.config import Settings, get_settings
 from inspecao.db import SessionLocal
+from inspecao.enums import StatusJob
 from inspecao.inference.detector import carregar_detector
 from inspecao.inference.politica import politica_para
 from inspecao.jobs import fila
-from inspecao.jobs.handlers import REGISTRY, Contexto
+from inspecao.jobs.handlers import AO_FALHAR, AO_INICIAR, REGISTRY, Contexto
 from inspecao.models import Job
 from inspecao.storage.local import LocalFileStorage
 
@@ -28,23 +29,44 @@ log = logging.getLogger("inspecao.worker")
 
 
 def processar_um(ctx: Contexto, sessao: Session, job: Job) -> bool:
-    """Executa um job ja reivindicado. Devolve True se concluiu."""
+    """Executa um job ja reivindicado. Devolve True se concluiu.
+
+    Ganchos opcionais por tipo (`handlers.AO_INICIAR` / `AO_FALHAR`): o de inicio roda antes
+    do handler com commit proprio; o de falha, so na falha definitiva, junto com o erro do
+    job. Se o handler devolver uma funcao, ela roda depois do commit (limpeza de arquivos,
+    que nao pode acontecer antes: um rollback deixaria o banco apontando para o que sumiu).
+    """
     handler: Callable | None = REGISTRY.get(job.tipo)
+    payload = dict(job.payload)
     try:
         if handler is None:
             raise LookupError(f"tipo de job desconhecido: {job.tipo}")
+        if (iniciar := AO_INICIAR.get(job.tipo)) is not None:
+            iniciar(sessao, payload)
+            sessao.commit()
         with sessao.begin_nested():
-            handler(ctx, sessao, dict(job.payload))
+            depois = handler(ctx, sessao, payload)
         fila.concluir(sessao, job)
         sessao.commit()
-        return True
     except Exception as erro:
         sessao.rollback()
         # O job precisa ser relido: o rollback expirou o objeto.
         job = sessao.get(Job, job.id)
         fila.falhar(sessao, job, erro)
+        if job.status == StatusJob.ERRO.value and (falha := AO_FALHAR.get(job.tipo)):
+            try:
+                with sessao.begin_nested():
+                    falha(sessao, payload, erro)
+            except Exception:
+                log.exception("job %s: gancho de falha nao gravou", job.id)
         sessao.commit()
         return False
+    if callable(depois):
+        try:
+            depois()
+        except Exception:
+            log.exception("job %s concluido; a etapa depois do commit falhou", job.id)
+    return True
 
 
 def uma_volta(ctx: Contexto, fabrica: sessionmaker, worker_id: str, lote: int) -> int:

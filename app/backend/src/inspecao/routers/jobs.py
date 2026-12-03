@@ -11,16 +11,28 @@ from inspecao.auth.deps import Supervisor
 from inspecao.db import get_db
 from inspecao.enums import StatusJob, TipoJob
 from inspecao.models import Job, Lote
+from inspecao.rotulagem.servico import eh_admin
 from inspecao.schemas import JobDetalheOut
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 DB = Annotated[Session, Depends(get_db)]
 
 
-def job_detalhe(db: Session, job: Job) -> JobDetalheOut:
+# Jobs do lote inteiro: o payload e so o lote (e a politica). Os de uma leitura (triagem,
+# validacao) dizem qual leitura a maquina reabriu; para quem nao e admin o payload sai vazio,
+# como a decisao alheia em `ocultar_decisao`, para nao virar pista de leitura em auditoria.
+PAYLOAD_VISIVEL = {
+    TipoJob.INGERIR_LOTE.value,
+    TipoJob.REPROCESSAR_LOTE.value,
+    TipoJob.RECALCULAR_DECISAO.value,
+}
+
+
+def job_detalhe(db: Session, job: Job, admin: bool = True) -> JobDetalheOut:
     lote = lotes_mod.lote_do_job(db, job)
     return JobDetalheOut.model_validate(
         JobDetalheOut.model_validate(job).model_dump()
+        | ({} if admin or job.tipo in PAYLOAD_VISIVEL else {"payload": {}})
         | {
             "erro_resumido": lotes_mod.resumo_do_erro_do_job(job, lote),
             "lote": lote.nome if lote else job.payload.get("lote"),
@@ -36,7 +48,7 @@ def job_detalhe(db: Session, job: Job) -> JobDetalheOut:
 @router.get("", response_model=list[JobDetalheOut])
 def listar(
     db: DB,
-    _: Supervisor,
+    usuario: Supervisor,
     tipo: TipoJob | None = None,
     status_: Annotated[StatusJob | None, Query(alias="status")] = None,
     lote: str | None = None,
@@ -56,12 +68,12 @@ def listar(
             condicoes.append(Job.payload["lote_id"].astext == str(lote_id))
         consulta = consulta.where(or_(*condicoes))
     jobs = db.scalars(consulta.order_by(Job.id.desc()).limit(limite)).all()
-    return [job_detalhe(db, j) for j in jobs]
+    return [job_detalhe(db, j, eh_admin(usuario)) for j in jobs]
 
 
 @router.get("/{job_id}", response_model=JobDetalheOut)
-def obter(job_id: int, db: DB, _: Supervisor) -> JobDetalheOut:
+def obter(job_id: int, db: DB, usuario: Supervisor) -> JobDetalheOut:
     job = db.get(Job, job_id)
     if job is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "job nao encontrado")
-    return job_detalhe(db, job)
+    return job_detalhe(db, job, eh_admin(usuario))

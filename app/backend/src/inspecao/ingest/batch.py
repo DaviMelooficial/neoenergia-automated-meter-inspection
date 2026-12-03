@@ -131,13 +131,15 @@ class LoteComDecisoes(RuntimeError):
         super().__init__(
             f"o lote {lote} tem trabalho humano que o reprocessamento apagaria: "
             f"{perdas['revisoes']} decisoes da fila, {perdas['auditorias']} auditorias "
-            f"decididas e {perdas['rotulos']} rotulos. Reprocessamento recusado."
+            f"decididas, {perdas['rotulos']} rotulos e {perdas['quarentena_resolvida']} "
+            "registros de quarentena resolvidos. Reprocessamento recusado."
         )
 
 
 def perdas_do_reprocessamento(sessao: Session, lote_id: int) -> dict[str, int]:
     """O que o DELETE do lote apagaria de trabalho humano: revisoes da fila, auditorias
-    amostrais decididas e rotulos (rotulagem ou producao) das fotos do lote."""
+    amostrais decididas, rotulos (rotulagem ou producao) das fotos do lote e quarentena ja
+    resolvida por supervisor."""
     leituras = select(Leitura.id).where(Leitura.lote_id == lote_id)
     return {
         "revisoes": sessao.scalar(
@@ -161,10 +163,45 @@ def perdas_do_reprocessamento(sessao: Session, lote_id: int) -> dict[str, int]:
             .where(Rotulo.foto_id.in_(select(Foto.id).where(Foto.lote_id == lote_id)))
         )
         or 0,
+        "quarentena_resolvida": sessao.scalar(
+            select(func.count())
+            .select_from(Quarentena)
+            .where(Quarentena.lote_id == lote_id, Quarentena.resolvido.is_(True))
+        )
+        or 0,
     }
 
 
+def travar_lote(sessao: Session, lote_id: int) -> None:
+    """Trava (FOR UPDATE, ate o fim da transacao) as linhas do lote que o trabalho humano
+    toca, para a contagem das perdas valer ate o DELETE (sem janela entre os dois):
+    - leituras e fotos: inserir revisao, auditoria ou rotulo pede FOR KEY SHARE nelas pela
+      chave estrangeira, e isso espera o FOR UPDATE;
+    - auditorias e quarentena: decidir a auditoria e resolver a quarentena sao UPDATE delas.
+    Ordem fixa (leituras, fotos, auditorias, quarentena), a mesma em todo chamador."""
+    leituras = select(Leitura.id).where(Leitura.lote_id == lote_id)
+    sessao.execute(leituras.order_by(Leitura.id).with_for_update())
+    sessao.execute(
+        select(Foto.id).where(Foto.lote_id == lote_id).order_by(Foto.id).with_for_update()
+    )
+    sessao.execute(
+        select(AuditoriaAmostral.id)
+        .where(AuditoriaAmostral.leitura_id.in_(leituras))
+        .order_by(AuditoriaAmostral.id)
+        .with_for_update()
+    )
+    sessao.execute(
+        select(Quarentena.id)
+        .where(Quarentena.lote_id == lote_id)
+        .order_by(Quarentena.id)
+        .with_for_update()
+    )
+
+
 def garantir_sem_decisoes(sessao: Session, lote: Lote) -> None:
+    """Trava o lote e confere que nao ha trabalho humano. Chamar na mesma transacao do
+    DELETE: a trava segura ate o commit."""
+    travar_lote(sessao, lote.id)
     perdas = perdas_do_reprocessamento(sessao, lote.id)
     if any(perdas.values()):
         raise LoteComDecisoes(lote.nome, perdas)

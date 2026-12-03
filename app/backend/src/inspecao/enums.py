@@ -64,6 +64,8 @@ class EventoAcesso(StrEnum):
     REFRESH = "refresh"
     REFRESH_REUSO = "refresh_reuso"
     SENHA_ALTERADA = "senha_alterada"
+    # Trilha administrativa (sem migracao: a mesma tabela append-only do acesso).
+    LOTE_DESCARTADO = "lote_descartado"
 
 
 class StatusJob(StrEnum):

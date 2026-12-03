@@ -129,8 +129,14 @@ def test_xlsx(client, contas, decididas):
     assert isinstance(linhas[1][10], datetime)
     agora_recife = datetime.now(RECIFE).replace(tzinfo=None)
     assert abs(linhas[1][10] - agora_recife) < timedelta(minutes=5)
-    assert linhas[1][8] == '\'=HYPERLINK("x")'
-    assert aba.cell(row=2, column=9).data_type == "s"  # texto, nao formula
+    # sem o prefixo do CSV: a celula e texto, nao formula
+    assert linhas[1][8] == '=HYPERLINK("x")'
+    assert aba.cell(row=2, column=9).data_type == "s"
+    import zipfile
+
+    with zipfile.ZipFile(io.BytesIO(r.content)) as z:
+        planilha = z.read("xl/worksheets/sheet1.xml").decode()
+    assert "<f>" not in planilha
 
 
 def test_validacoes_e_permissao(client, contas, decididas):
@@ -147,3 +153,55 @@ def test_validacoes_e_permissao(client, contas, decididas):
     assert r.status_code == 404
     r = client.get("/exportacoes/decisoes", headers=login(client, contas["auditor"]))
     assert r.status_code == 403
+
+
+def test_quarentena_bloqueante_so_pendente(client, contas, db_session, decididas):
+    from inspecao.models import Quarentena
+
+    leitura = db_session.scalar(
+        select(Leitura).where(Leitura.lote_id == decididas.id, Leitura.linha_csv == 3)
+    )
+    for q in db_session.scalars(select(Quarentena).where(Quarentena.leitura_id == leitura.id)):
+        q.resolvido = True
+    db_session.flush()
+    linhas = baixar_csv(client, login(client, contas["supervisor"]), lote=ls.LOTE)
+    linha3 = next(x for x in linhas[1:] if x[1] == "3")
+    assert linha3[13] == "não"
+
+
+def test_motivo_fora_do_enum_nao_corta_o_arquivo(
+    client, contas, db_session, decididas, caplog, monkeypatch
+):
+    from sqlalchemy import text
+
+    from inspecao.routers import exportacoes
+
+    monkeypatch.setattr(exportacoes.log, "disabled", False)
+    # dado antigo fora do vocabulario (a CHECK do banco e contornada so nesta transacao)
+    db_session.execute(
+        text("ALTER TABLE revisoes_humanas DROP CONSTRAINT IF EXISTS ck_revisoes_motivo")
+    )
+    db_session.execute(
+        update(RevisaoHumana).where(RevisaoHumana.motivo.is_not(None)).values(motivo="antigo_x")
+    )
+    db_session.flush()
+    linhas = baixar_csv(client, login(client, contas["supervisor"]), lote=ls.LOTE)
+    assert len(linhas) == 3
+    assert next(x for x in linhas[1:] if x[1] == "3")[7] == "antigo_x"
+    assert "motivo fora do vocabulario" in caplog.text
+
+
+def test_toda_decidida_tem_data_de_decisao(client, contas, db_session, decididas):
+    """Humana (revisao) e automatica (historico): nenhuma linha decidida sai sem data."""
+    leitura = db_session.scalar(
+        select(Leitura).where(Leitura.lote_id == decididas.id, Leitura.linha_csv == 9)
+    )
+    leitura.status_atual = StatusLeitura.AUTO_APROVADA.value
+    db_session.add(HistoricoStatus(leitura_id=leitura.id, status="auto_aprovada", ator="modelo:x"))
+    db_session.flush()
+    linhas = baixar_csv(client, login(client, contas["supervisor"]), status="todas", lote=ls.LOTE)
+    decididas_csv = [x for x in linhas[1:] if x[6]]
+    assert len(decididas_csv) == 3
+    assert all(x[10] for x in decididas_csv)
+    pendentes = [x for x in linhas[1:] if not x[6]]
+    assert all(not x[10] for x in pendentes)

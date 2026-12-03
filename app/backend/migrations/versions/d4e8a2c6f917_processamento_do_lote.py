@@ -9,7 +9,8 @@ Aditiva. Em `lotes`:
   todo lote que ja existe foi ingerido por inteiro (a ingestao e uma transacao so);
 - `erro_resumido`: o motivo da falha, em texto para a tela;
 - `contagens` (JSONB): o resultado da ingestao. Os lotes que ja existem recebem as contagens
-  do que esta no banco: leituras, medidores, fotos, fotos orfas e quarentena por severidade e
+  do que esta no banco, com as mesmas chaves da ingestao: leituras, medidores, fotos, fotos
+  orfas, fotos ausentes, sem foto, para triagem e quarentena por severidade (0 explicito) e
   por tipo (resolvida ou nao, como na ingestao);
 - `importado_por` (FK usuarios, SET NULL) e `importado_em`: so o lote enviado pela tela.
 
@@ -63,11 +64,24 @@ def upgrade() -> None:
             'fotos', (SELECT count(*) FROM fotos f WHERE f.lote_id = lt.id),
             'fotos_orfas', (SELECT count(*) FROM fotos f
                               WHERE f.lote_id = lt.id AND f.leitura_id IS NULL),
-            'quarentena_por_severidade', COALESCE(
-                (SELECT jsonb_object_agg(severidade, n) FROM (
-                    SELECT q.severidade, count(*) AS n FROM quarentena q
-                     WHERE q.lote_id = lt.id GROUP BY q.severidade) s),
-                '{}'::jsonb),
+            -- referencias do CSV sem arquivo: uma quarentena por referencia nao atendida
+            'fotos_ausentes', (SELECT count(*) FROM quarentena q
+                                 WHERE q.lote_id = lt.id
+                                   AND q.tipo = 'foto_referenciada_ausente'),
+            -- sem foto principal: a ingestao manda para sem_foto; com ela, para a triagem
+            'sem_foto', (SELECT count(*) FROM leituras l
+                           WHERE l.lote_id = lt.id AND NOT EXISTS (
+                               SELECT 1 FROM fotos f
+                                WHERE f.leitura_id = l.id AND f.principal)),
+            'para_triagem', (SELECT count(*) FROM leituras l
+                               WHERE l.lote_id = lt.id AND EXISTS (
+                                   SELECT 1 FROM fotos f
+                                    WHERE f.leitura_id = l.id AND f.principal)),
+            'quarentena_por_severidade', jsonb_build_object(
+                'bloqueante', (SELECT count(*) FROM quarentena q
+                                 WHERE q.lote_id = lt.id AND q.severidade = 'bloqueante'),
+                'informativo', (SELECT count(*) FROM quarentena q
+                                  WHERE q.lote_id = lt.id AND q.severidade = 'informativo')),
             'quarentena_por_tipo', COALESCE(
                 (SELECT jsonb_object_agg(tipo, n) FROM (
                     SELECT q.tipo, count(*) AS n FROM quarentena q

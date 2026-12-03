@@ -20,11 +20,13 @@ CABECALHO_ESPERADO = [
     "Foto do medidor",
 ]
 
+# [0-9] e \Z, nao \d e $: \d aceita digitos de outros alfabetos (arabe, fullwidth), o que
+# daria dois nomes diferentes para o mesmo lote, e $ aceita um \n no fim.
 PADRAO_FOTO = re.compile(
-    r"^PSP_EXTRATLEITIMPL_(?P<data>\d{6})_(?P<hora>\d{4})_(?P<id>\d{20})_(?P<seq>\d{3})\.jpg$"
+    r"^PSP_EXTRATLEITIMPL_(?P<data>[0-9]{6})_(?P<hora>[0-9]{4})_(?P<id>[0-9]{20})_(?P<seq>[0-9]{3})\.jpg\Z"
 )
 
-PADRAO_LOTE = re.compile(r"^PSP_EXTRATLEITIMPL_(?P<data>\d{6})_(?P<hora>\d{4})$")
+PADRAO_LOTE = re.compile(r"^PSP_EXTRATLEITIMPL_(?P<data>[0-9]{6})_(?P<hora>[0-9]{4})\Z")
 
 
 class CabecalhoInesperado(ValueError):

@@ -48,7 +48,8 @@ def test_lista_enriquecida(client, contas, db_session, lote):
     [item] = [x for x in r.json() if x["nome"] == ls.LOTE]
     total = len(ls.LINHAS)
     assert item["total_leituras"] == total
-    assert item["status_processamento"] == "concluido"
+    # ingerido, mas com leituras ainda na triagem: para a tela, processando
+    assert item["status_processamento"] == "processando"
     assert item["decididas"] == 1
     assert item["pendentes"] == len(ls.LINHAS_SEM_FOTO) - 1
     assert item["pendentes_por_fila"] == {"sem_foto": len(ls.LINHAS_SEM_FOTO) - 1}
@@ -91,7 +92,12 @@ def test_detalhe_e_jobs(client, contas, db_session, lote):
     det = client.get(f"/lotes/{lote.id}", headers=cab).json()
     assert det["arquivos_no_servidor"] is True
     assert det["pode_reprocessar"] is True
-    assert det["perdas_reprocessamento"] == {"revisoes": 0, "auditorias": 0, "rotulos": 0}
+    assert det["perdas_reprocessamento"] == {
+        "revisoes": 0,
+        "auditorias": 0,
+        "rotulos": 0,
+        "quarentena_resolvida": 0,
+    }
     tipos = {(q["tipo"], q["severidade"]) for q in det["quarentena"]}
     assert ("nota_exige_sem_foto", "bloqueante") in tipos
     assert all(q["resolvidos"] == 0 for q in det["quarentena"])
@@ -158,3 +164,33 @@ def test_recalcular_sugestoes_so_admin(client, contas, db_session, lote):
         client.post("/lotes/999999/recalcular", headers=login(client, contas["admin"])).status_code
         == 404
     )
+
+
+def test_lote_sem_triagem_pendente_e_concluido(client, contas, db_session, lote):
+    from sqlalchemy import update
+
+    db_session.execute(
+        update(Leitura)
+        .where(Leitura.lote_id == lote.id, Leitura.status_atual == StatusLeitura.RECEBIDA.value)
+        .values(status_atual=StatusLeitura.FILA_HUMANA.value)
+    )
+    db_session.flush()
+    det = client.get(f"/lotes/{lote.id}", headers=login(client, contas["supervisor"])).json()
+    assert det["status_processamento"] == "concluido"
+    assert det["em_processamento"] == 0
+
+
+def test_payload_de_job_por_leitura_so_para_admin(client, contas, db_session, lote):
+    fila.enfileirar(db_session, TipoJob.TRIAGEM_QUALIDADE, {"leitura_id": 123})
+    fila.enfileirar(db_session, TipoJob.RECALCULAR_DECISAO, {"lote_id": lote.id})
+    db_session.flush()
+    sup = client.get(
+        "/jobs", params={"limite": 200}, headers=login(client, contas["supervisor"])
+    ).json()
+    triagens = [j for j in sup if j["tipo"] == "triagem_qualidade"]
+    assert triagens and all(j["payload"] == {} for j in triagens)
+    assert next(j for j in sup if j["tipo"] == "recalcular_decisao")["payload"] == {
+        "lote_id": lote.id
+    }
+    adm = client.get("/jobs", params={"limite": 200}, headers=login(client, contas["admin"])).json()
+    assert {"leitura_id": 123} in [j["payload"] for j in adm]

@@ -65,8 +65,9 @@ def com_notas(db_session):
 def enviar(client, cabecalhos, dados: bytes, nome: str = NOME_ZIP):
     return client.post(
         "/lotes/upload",
-        files={"arquivo": (nome, dados, "application/zip")},
-        headers=cabecalhos,
+        params={"nome": nome},
+        content=dados,
+        headers=cabecalhos | {"Content-Type": "application/zip"},
     )
 
 
@@ -342,3 +343,180 @@ def test_upload_nome_errado_e_permissao(client, contas, staging, com_notas):
     r = enviar(client, login(client, contas["auditor"]), montar_zip(entradas_boas()))
     assert r.status_code == 403
     assert list(staging.iterdir()) == []
+
+
+# ------------------------------------------------------------------ leva A, gate
+
+
+@pytest.mark.parametrize(
+    "nome",
+    [
+        "PSP_EXTRATLEITIMPL_\u0660\u0661\u0660\u0661\u0669\u0669_0000",  # digitos arabes
+        "PSP_EXTRATLEITIMPL_\uff10\uff11\uff10\uff11\uff19\uff19_0000",  # fullwidth
+        f"{ls.LOTE}\n",
+    ],
+)
+def test_nome_nao_ascii_ou_com_quebra_de_linha_e_recusado(nome):
+    with pytest.raises(upload_mod.UploadInvalido):
+        upload_mod.validar_nome_lote(f"{nome}.zip")
+    from inspecao.ingest.parser import PADRAO_FOTO, PADRAO_LOTE
+
+    assert PADRAO_LOTE.match(nome) is None
+    assert PADRAO_FOTO.match(f"{nome}_{1:020d}_000.jpg") is None
+    assert PADRAO_FOTO.match(ls.foto(1) + "\n") is None
+
+
+def test_foto_com_digitos_nao_ascii_no_zip_e_recusada(tmp_path):
+    estranha = f"{ls.PREFIXO}{'\u0661' * 20}_000.jpg"
+    with pytest.raises(upload_mod.UploadInvalido, match="fora do padrao"):
+        receber(tmp_path, [*entradas_boas(), (estranha, ls.jpeg_bytes())])
+
+
+def test_api_recusa_nome_nao_ascii(client, contas, staging, com_notas):
+    r = enviar(
+        client,
+        login(client, contas["supervisor"]),
+        montar_zip(entradas_boas()),
+        "PSP_EXTRATLEITIMPL_\uff10\uff11\uff10\uff11\uff19\uff19_0000.zip",
+    )
+    assert r.status_code == 422
+    assert list(staging.iterdir()) == []
+
+
+def test_corpo_acima_do_teto_413_sem_nginx(client, contas, staging, com_notas, monkeypatch):
+    monkeypatch.setattr(upload_mod, "MAX_ZIP", 1000)
+    cab = login(client, contas["supervisor"])
+    # pelo Content-Length declarado
+    r = enviar(client, cab, bytes(5000))
+    assert r.status_code == 413
+    # e durante a leitura, sem Content-Length (corpo em pedacos)
+    r = client.post(
+        "/lotes/upload",
+        params={"nome": NOME_ZIP},
+        content=iter([bytes(600), bytes(600)]),
+        headers=cab,
+    )
+    assert r.status_code == 413
+    assert list(staging.iterdir()) == []  # o temporario foi apagado
+
+
+def test_sem_espaco_507_e_limpa(client, contas, db_session, staging, com_notas, monkeypatch):
+    import errno
+
+    def cheio(*a, **k):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(upload_mod, "_extrair", cheio)
+    r = enviar(client, login(client, contas["supervisor"]), montar_zip(entradas_boas()))
+    assert r.status_code == 507
+    assert "sem espaco no servidor" in r.json()["detail"]
+    assert list(staging.iterdir()) == []  # nem temporario do ZIP nem pasta extraida
+    assert db_session.scalar(select(Lote).where(Lote.nome == ls.LOTE)) is None
+
+
+def test_sem_espaco_ao_gravar_o_corpo(client, contas, staging, com_notas, monkeypatch):
+    import errno
+    import os as os_mod
+
+    original = os_mod.fdopen
+
+    class Cheio:
+        def __init__(self, arquivo):
+            self.arquivo = arquivo
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            self.arquivo.close()
+
+        def write(self, _):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(
+        "inspecao.routers.lotes.os.fdopen", lambda fd, modo: Cheio(original(fd, modo))
+    )
+    r = enviar(client, login(client, contas["supervisor"]), montar_zip(entradas_boas()))
+    assert r.status_code == 507
+    assert list(staging.iterdir()) == []
+
+
+def test_dois_envios_do_mesmo_lote_ao_mesmo_tempo(tmp_path):
+    """So um extrai: o rename da pasta e atomico; o outro recebe LoteJaExiste."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    staging = tmp_path / "st"
+    zips = []
+    for i in range(2):
+        z = tmp_path / f"envio{i}.zip"
+        z.write_bytes(montar_zip(entradas_boas()))
+        zips.append(z)
+
+    def um(z):
+        try:
+            upload_mod.receber_zip(z, ls.LOTE, staging)
+            return "ok"
+        except upload_mod.LoteJaExiste:
+            return "ja_existe"
+
+    with ThreadPoolExecutor(2) as ex:
+        resultados = sorted(ex.map(um, zips))
+    assert resultados == ["ja_existe", "ok"]
+    assert [p.name for p in staging.iterdir()] == [ls.LOTE]
+    assert len(list((staging / ls.LOTE).iterdir())) == 1 + len(ls.FOTOS_EM_DISCO)
+
+
+def _lote_que_falhou(client, contas, db_session, tmp_path, monkeypatch):
+    r = enviar(client, login(client, contas["supervisor"]), montar_zip(entradas_boas()))
+    assert r.status_code == 202, r.text
+
+    def quebra(*a, **k):
+        raise OSError("disco cheio")
+
+    with monkeypatch.context() as m:
+        m.setattr("inspecao.ingest.batch.ingerir", quebra)
+        ctx = Contexto(
+            settings=get_settings(),
+            detector=DetectorNulo(),
+            storage=LocalFileStorage(raiz=tmp_path / "storage"),
+            politica=POLITICA_V0,
+        )
+        [job] = fila.reivindicar(db_session, "teste", lote=1)
+        assert not processar_um(ctx, db_session, job)
+    db_session.expire_all()
+    return r.json()["lote_id"]
+
+
+def test_descartar_lote_que_falhou_e_reenviar(
+    client, contas, db_session, staging, com_notas, tmp_path, monkeypatch
+):
+    from inspecao.models import LogAcesso
+
+    lote_id = _lote_que_falhou(client, contas, db_session, tmp_path, monkeypatch)
+    cab_sup = login(client, contas["supervisor"])
+    assert client.delete(f"/lotes/{lote_id}", headers=cab_sup).status_code == 403
+
+    cab = login(client, contas["admin"])
+    assert client.delete(f"/lotes/{lote_id}", headers=cab).status_code == 204
+    db_session.expire_all()
+    assert db_session.get(Lote, lote_id) is None
+    assert not (staging / ls.LOTE).exists()
+    registro = db_session.scalar(select(LogAcesso).where(LogAcesso.evento == "lote_descartado"))
+    assert (registro.usuario_id, registro.identificador) == (
+        contas["admin"].id,
+        f"lote:{ls.LOTE}",
+    )
+    # o mesmo lote pode ser enviado de novo
+    r = enviar(client, cab_sup, montar_zip(entradas_boas()))
+    assert r.status_code == 202, r.text
+
+
+def test_descartar_so_lote_que_falhou(client, contas, db_session, staging, com_notas):
+    r = enviar(client, login(client, contas["supervisor"]), montar_zip(entradas_boas()))
+    lote_id = r.json()["lote_id"]  # recebido, job pendente
+    cab = login(client, contas["admin"])
+    r = client.delete(f"/lotes/{lote_id}", headers=cab)
+    assert r.status_code == 409
+    assert "falhou" in r.json()["detail"]
+    assert (staging / ls.LOTE).is_dir()
+    assert client.delete("/lotes/999999", headers=cab).status_code == 404

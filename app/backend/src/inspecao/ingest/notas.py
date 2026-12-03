@@ -52,8 +52,23 @@ class NotasNaoCarregadas(RuntimeError):
 TAMANHO_CODIGO = 10
 
 
+# NOTA EXIGE FOTO?: so SIM ou NAO (com ou sem acento, sem diferenciar maiusculas). Celula
+# vazia ou outro texto e recusado: tratar como NAO tiraria a exigencia de foto em silencio.
+_SIM_NAO = {"SIM": True, "NAO": False, "NÃO": False}
+
+
+def _exige_foto(valor: object, numero: int) -> bool:
+    texto = str(valor or "").strip().upper()
+    if texto not in _SIM_NAO:
+        raise PlanilhaInvalida(
+            f"linha {numero}: NOTA EXIGE FOTO? deve ser SIM ou NAO, veio {texto or 'vazio'!r}"
+        )
+    return _SIM_NAO[texto]
+
+
 def ler_planilha(origem: Path | IO[bytes]) -> list[NotaPlanilha]:
     """Le a primeira aba. `origem` e o caminho ou o arquivo ja aberto (upload da tela).
+    O openpyxl usa o defusedxml (dependencia do backend) para o XML do arquivo enviado.
 
     Confere o cabecalho (NOTA na primeira coluna, DESCRI... na segunda) e o tamanho do
     codigo: uma planilha trocada por engano nao vira 60 codigos sem sentido."""
@@ -75,7 +90,8 @@ def ler_planilha(origem: Path | IO[bytes]) -> list[NotaPlanilha]:
         for numero, (codigo, descricao, exige) in enumerate(linhas, start=2):
             if not codigo:
                 continue
-            texto = str(codigo).strip()
+            # Maiusculas e sem espaco: " t 111" e "T111" sao o mesmo codigo do CSV.
+            texto = "".join(str(codigo).split()).upper()
             if len(texto) > TAMANHO_CODIGO:
                 raise PlanilhaInvalida(f"linha {numero}: codigo com mais de 10 caracteres")
             if texto in vistos:
@@ -85,7 +101,7 @@ def ler_planilha(origem: Path | IO[bytes]) -> list[NotaPlanilha]:
                 NotaPlanilha(
                     codigo=texto,
                     descricao=str(descricao or "").strip(),
-                    exige_foto=str(exige or "").strip().upper() == "SIM",
+                    exige_foto=_exige_foto(exige, numero),
                 )
             )
         return notas

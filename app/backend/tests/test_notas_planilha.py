@@ -130,6 +130,8 @@ def test_previa_e_confirmacao_pela_api(client, contas, db_session, sem_notas):
         (planilha([("CODIGOMUITOLONGO", "x", "SIM")]), "mais de 10"),
         (planilha([("Z1", "x", "SIM"), ("Z1", "y", "NAO")]), "repetido"),
         (planilha([]), "nao tem codigos"),
+        (planilha([("Z1", "x", "SIM"), ("Z2", "y", "TALVEZ")]), "linha 3: NOTA EXIGE FOTO?"),
+        (planilha([("Z1", "x", None)]), "linha 2: NOTA EXIGE FOTO?"),
     ],
 )
 def test_planilha_invalida_422(client, contas, dados, trecho):
@@ -151,3 +153,20 @@ def test_so_admin(client, contas):
         headers=cab,
     )
     assert r.status_code == 403
+
+
+def test_sim_nao_com_e_sem_acento_e_codigo_normalizado():
+    lidas = notas_mod.ler_planilha(
+        io.BytesIO(planilha([(" t 111 ", "a", "sim"), ("b101", "b", "Não"), ("C1", "c", " NAO ")]))
+    )
+    assert [(n.codigo, n.exige_foto) for n in lidas] == [
+        ("T111", True),
+        ("B101", False),
+        ("C1", False),
+    ]
+
+
+def test_openpyxl_le_com_defusedxml():
+    import openpyxl.xml
+
+    assert openpyxl.xml.DEFUSEDXML is True

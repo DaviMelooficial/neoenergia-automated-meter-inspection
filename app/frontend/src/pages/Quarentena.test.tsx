@@ -16,12 +16,19 @@ vi.mock("../api/servicos", async (importar) => {
   const real = await importar<typeof import("../api/servicos")>();
   return {
     ...real,
-    quarentena: { listar: vi.fn(), resumo: vi.fn(), resolver: vi.fn(), resolverLote: vi.fn() },
+    quarentena: {
+      listar: vi.fn(),
+      resumo: vi.fn(),
+      resolver: vi.fn(),
+      resolverLote: vi.fn(),
+      exportar: vi.fn(),
+    },
+    operacao: { ...real.operacao, lotes: vi.fn(async () => []), fotoBlob: vi.fn(async () => "blob:x") },
   };
 });
 
 import { quarentena } from "../api/servicos";
-import { Quarentena } from "./Quarentena";
+import { detalheEmTexto, Quarentena } from "./Quarentena";
 
 const q = vi.mocked(quarentena);
 
@@ -191,7 +198,9 @@ describe("Quarentena em lote", () => {
   it("vindo do lote: filtra por lote e tipo, e o lote vai junto no 'todos do filtro'", async () => {
     q.resolverLote.mockResolvedValue({ resolvidos: 137, recusados: 0, itens: [] });
     renderizar("/quarentena?lote=PSP_EXTRATLEITIMPL_010199_0000&tipo=foto_orfa&severidade=informativo");
-    expect(await screen.findByTestId("filtro-lote")).toHaveTextContent("PSP_EXTRATLEITIMPL_010199_0000");
+    await waitFor(() =>
+      expect((screen.getByTestId("filtro-lote") as HTMLInputElement).value).toBe("010199_0000"),
+    );
     expect(q.listar).toHaveBeenCalledWith(
       expect.objectContaining({
         lote: "PSP_EXTRATLEITIMPL_010199_0000",
@@ -210,10 +219,70 @@ describe("Quarentena em lote", () => {
         }),
       ),
     );
-    fireEvent.click(screen.getByLabelText("remover o filtro do lote"));
-    await waitFor(() => expect(screen.queryByTestId("filtro-lote")).not.toBeInTheDocument());
+  });
+
+  it("busca por medidor e leitura, link para a Consulta, detalhe em texto e nome de quem resolveu", async () => {
+    q.listar.mockResolvedValue({
+      itens: [
+        { ...registro(1), medidores: ["MED-9"], detalhe: { quantidade: 2, resolucao: "ok" } },
+        {
+          ...registro(2),
+          leitura_id: null,
+          foto_id: 55,
+          resolvido: true,
+          resolvido_por: "usuario:7",
+          resolvido_por_nome: "Bia",
+          resolvido_em: "2026-11-28T10:00:00Z",
+        },
+      ],
+      total: 2,
+      pagina: 1,
+      por_pagina: 50,
+      ate_id: 2,
+    });
+    renderizar();
+    expect(await screen.findByTestId("link-leitura-101")).toHaveAttribute("href", "/consulta?leitura=101");
+    expect(screen.getByText("medidores: 2 · observação: ok")).toBeInTheDocument();
+    expect(screen.queryByText(/\{/)).not.toBeInTheDocument(); // nada de JSON cru
+    expect(screen.getByText(/Bia/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ver foto" })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId("busca-medidor"), { target: { value: "MED-9" } });
+    fireEvent.change(screen.getByTestId("busca-leitura"), { target: { value: "101" } });
+    fireEvent.click(screen.getByRole("button", { name: "Buscar" }));
     await waitFor(() =>
-      expect(q.listar).toHaveBeenLastCalledWith(expect.objectContaining({ lote: undefined })),
+      expect(q.listar).toHaveBeenLastCalledWith(expect.objectContaining({ medidor: "MED-9", leitura: 101 })),
+    );
+    // com busca, "todos do filtro" nao vale (o lote por filtro nao filtra por medidor)
+    expect(screen.getByTestId("sel-filtro")).toBeDisabled();
+  });
+
+  it("exporta o filtro em CSV", async () => {
+    q.exportar.mockResolvedValue("quarentena.csv");
+    renderizar();
+    fireEvent.click(await screen.findByTestId("exportar-quarentena"));
+    await waitFor(() =>
+      expect(q.exportar).toHaveBeenCalledWith(
+        expect.objectContaining({ severidade: "bloqueante", resolvido: false }),
+      ),
+    );
+    expect(q.exportar.mock.calls[0][0]).not.toHaveProperty("pagina");
+  });
+
+  it("estados de vazio e de erro", async () => {
+    q.listar.mockResolvedValueOnce({ itens: [], total: 0, pagina: 1, por_pagina: 50, ate_id: null });
+    const { unmount } = renderizar();
+    expect(await screen.findByTestId("tabela-vazia")).toHaveTextContent("Nenhuma inconsistência pendente");
+    unmount();
+    q.listar.mockRejectedValueOnce(new Error("rede"));
+    renderizar();
+    expect(await screen.findByTestId("tabela-erro")).toBeInTheDocument();
+  });
+
+  it("detalhe em texto", () => {
+    expect(detalheEmTexto(null)).toBe("");
+    expect(detalheEmTexto({ resolucao_em_lote: true, posicao: "abc" })).toBe(
+      "resolvido em lote · leitura declarada: abc",
     );
   });
 });

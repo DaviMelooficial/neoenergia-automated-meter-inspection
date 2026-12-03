@@ -24,7 +24,11 @@ vi.mock("../api/servicos", async (importar) => {
       resumo: vi.fn(),
       decidirLote: vi.fn(),
     },
-    operacao: { ...real.operacao, fotoBlob: vi.fn(async () => "blob:mock") },
+    operacao: {
+      ...real.operacao,
+      fotoBlob: vi.fn(async () => "blob:mock"),
+      lotes: vi.fn(async () => []),
+    },
   };
 });
 
@@ -207,8 +211,29 @@ describe("Fila (abas v2)", () => {
     expect(f.listar).toHaveBeenCalledWith(
       expect.objectContaining({ fila: "sugere_reprovar", lote: "PSP_EXTRATLEITIMPL_010199_0000" }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Ver todos os lotes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Limpar filtros" }));
     await waitFor(() => expect(screen.queryByTestId("filtro-lote")).not.toBeInTheDocument());
     await waitFor(() => expect(f.resumo).toHaveBeenLastCalledWith({ lote: undefined }));
+  });
+
+  it("a busca por medidor e a nota vao para a uma a uma e para a grade", async () => {
+    f.resumo.mockResolvedValue(resumo([0, 2, 0, 0]));
+    renderizar("/fila");
+    await screen.findByText("leitura #7");
+    fireEvent.change(screen.getByTestId("fila-busca-medidor"), { target: { value: " MED-1 " } });
+    fireEvent.change(screen.getByPlaceholderText("código"), { target: { value: "V10" } });
+    fireEvent.click(screen.getByRole("button", { name: "Filtrar" }));
+    await waitFor(() =>
+      expect(f.proxima).toHaveBeenLastCalledWith(
+        [],
+        expect.objectContaining({ fila: "atencao", medidor: "MED-1", nota: "V10" }),
+      ),
+    );
+    expect(screen.getByTestId("filtro-lote")).toHaveTextContent("MED-1");
+    fireEvent.click(screen.getByTestId("aba-sugere_reprovar"));
+    await screen.findByTestId("sel-todas");
+    expect(f.listar).toHaveBeenCalledWith(
+      expect.objectContaining({ fila: "sugere_reprovar", medidor: "MED-1", nota: "V10" }),
+    );
   });
 });

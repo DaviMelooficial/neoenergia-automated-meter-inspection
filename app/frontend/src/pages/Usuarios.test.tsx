@@ -52,4 +52,27 @@ describe("Usuarios", () => {
     expect(await screen.findByText("Editar nome")).toBeInTheDocument();
     expect(screen.queryByText("Redefinir senha")).not.toBeInTheDocument();
   });
+
+  it("busca por nome ou e-mail, filtra papel e mostra o ultimo acesso", async () => {
+    u.listar.mockResolvedValue([
+      { ...usuarioDe("admin", 1), ultimo_acesso: "2026-12-02T13:00:00Z" },
+      ana,
+      { ...usuarioDe("supervisor", 3), nome: "Caio", ativo: false },
+    ]);
+    renderizarTela(<Usuarios />, { papel: "admin" });
+    expect(await screen.findByText("Ana")).toBeInTheDocument();
+    expect(screen.getByText("02/12/2026, 10:00")).toBeInTheDocument();
+    expect(screen.getAllByText("nunca entrou").length).toBe(2);
+    fireEvent.change(screen.getByTestId("busca-usuarios"), { target: { value: "caio" } });
+    await waitFor(() => expect(screen.queryByText("Ana")).not.toBeInTheDocument());
+    expect(screen.getByText("Caio")).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId("busca-usuarios"), { target: { value: "ninguem" } });
+    expect(await screen.findByTestId("tabela-vazia")).toHaveTextContent("Ninguém com esses filtros.");
+  });
+
+  it("estado de erro", async () => {
+    u.listar.mockRejectedValue(new Error("rede"));
+    renderizarTela(<Usuarios />, { papel: "admin" });
+    expect(await screen.findByTestId("tabela-erro")).toBeInTheDocument();
+  });
 });

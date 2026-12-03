@@ -17,12 +17,13 @@ vi.mock("../api/servicos", async (importar) => {
   return {
     ...real,
     fila: { proxima: vi.fn(), decidir: vi.fn(), liberar: vi.fn(), listar: vi.fn() },
+    consulta: { ...real.consulta, reabrir: vi.fn() },
     operacao: { ...real.operacao, fotoBlob: vi.fn(async () => "blob:mock") },
   };
 });
 
-import { fila, operacao } from "../api/servicos";
-import { FilaUmaAUma } from "./FilaUmaAUma";
+import { consulta, fila, operacao } from "../api/servicos";
+import { FilaUmaAUma, JANELA_DESFAZER_MS, MOTIVO_DESFAZER } from "./FilaUmaAUma";
 
 const filaMock = vi.mocked(fila);
 
@@ -381,5 +382,40 @@ describe("FilaUmaAUma", () => {
     liberacao.resolver(undefined as never);
     await screen.findByText("leitura #2");
     expect(filaMock.proxima).toHaveBeenCalledTimes(2);
+  });
+
+  it("Desfazer chama o reabrir da propria decisao e devolve a foto para a fila", async () => {
+    vi.mocked(consulta.reabrir).mockResolvedValue({
+      leitura_id: 1,
+      status_atual: "fila_humana",
+      fila_sugerida: "atencao",
+      reaberta_em: new Date().toISOString(),
+    });
+    renderizar();
+    await screen.findByText("leitura #1");
+    tecla("a");
+    await screen.findByText("leitura #2");
+    expect(screen.getByTestId("aviso-desfazer")).toHaveTextContent("Foto aprovada");
+    fireEvent.click(screen.getByRole("button", { name: "Desfazer" }));
+    await waitFor(() => expect(consulta.reabrir).toHaveBeenCalledWith(1, MOTIVO_DESFAZER));
+    await waitFor(() => expect(filaMock.liberar).toHaveBeenCalledWith(2));
+    await waitFor(() => expect(screen.queryByTestId("aviso-desfazer")).not.toBeInTheDocument());
+    expect(screen.getByText(/decididas nesta sessão/)).toHaveTextContent("0");
+  });
+
+  it("o Desfazer some depois da janela", async () => {
+    renderizar();
+    await screen.findByText("leitura #1");
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      tecla("a");
+      await screen.findByText("leitura #2");
+      expect(screen.getByTestId("aviso-desfazer")).toBeInTheDocument();
+      await vi.advanceTimersByTimeAsync(JANELA_DESFAZER_MS + 50);
+      await waitFor(() => expect(screen.queryByTestId("aviso-desfazer")).not.toBeInTheDocument());
+      expect(consulta.reabrir).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

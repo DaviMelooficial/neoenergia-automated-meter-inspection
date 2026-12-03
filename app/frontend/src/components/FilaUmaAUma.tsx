@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { mensagemDeErro } from "../api/client";
 import {
+  consulta,
   fila,
   MOTIVOS,
   motivoComSignificado,
@@ -41,6 +42,10 @@ function liberarEmSegundoPlano(id: number): void {
   liberacoesEmVoo.add(promessa);
 }
 
+/** Quanto tempo o botao Desfazer fica na tela depois de cada decisao (a API aceita ate 15 s). */
+export const JANELA_DESFAZER_MS = 10_000;
+export const MOTIVO_DESFAZER = "Desfeita pelo analista logo após a decisão";
+
 interface Props {
   /** Fila sugerida a trabalhar; nula = so leituras sem sugestao (legado, `sem_sugestao=true`). */
   fila: FilaSugerida | null;
@@ -50,6 +55,9 @@ interface Props {
   onDecidiu?: () => void;
   /** So as leituras deste lote (link "Abrir na Fila" da tela Lotes). */
   lote?: string;
+  /** So a leitura deste medidor e desta nota (barra de filtros da Fila). */
+  medidor?: string;
+  nota?: string;
 }
 
 /**
@@ -57,7 +65,14 @@ interface Props {
  * Reserva o item ao abrir (10 min), pre-carrega as proximas imagens da mesma fila
  * enquanto o auditor decide, e responde a A / R / Espaco / 1-6 / setas.
  */
-export function FilaUmaAUma({ fila: filaSugerida, destacarLeitura = false, onDecidiu, lote }: Props) {
+export function FilaUmaAUma({
+  fila: filaSugerida,
+  destacarLeitura = false,
+  onDecidiu,
+  lote,
+  medidor,
+  nota,
+}: Props) {
   const qc = useQueryClient();
   const [atual, setAtual] = useState<LeituraOut | null>(null);
   const [filaVazia, setFilaVazia] = useState(false);
@@ -66,13 +81,20 @@ export function FilaUmaAUma({ fila: filaSugerida, destacarLeitura = false, onDec
   const [motivo, setMotivo] = useState<MotivoAnalista | null>(null);
   const [observacao, setObservacao] = useState("");
   const [decididas, setDecididas] = useState(0);
+  // A ultima decisao, desfazivel por JANELA_DESFAZER_MS (a decisao ja foi gravada).
+  const [ultima, setUltima] = useState<{ id: number; decisao: string } | null>(null);
   const pulados = useRef<number[]>([]);
   const atualRef = useRef<LeituraOut | null>(null);
   atualRef.current = atual;
   const montado = useRef(true);
   const filtro = useMemo(
-    () => ({ ...(filaSugerida ? { fila: filaSugerida } : { sem_sugestao: true }), lote }),
-    [filaSugerida, lote],
+    () => ({
+      ...(filaSugerida ? { fila: filaSugerida } : { sem_sugestao: true }),
+      lote,
+      medidor,
+      nota,
+    }),
+    [filaSugerida, lote, medidor, nota],
   );
 
   const urlFoto = atual?.foto_principal?.url ?? null;
@@ -170,6 +192,7 @@ export function FilaUmaAUma({ fila: filaSugerida, destacarLeitura = false, onDec
           tempo_decisao_ms: cronometro.ler(),
         });
         setDecididas((n) => n + 1);
+        setUltima({ id: atual.id, decisao });
         onDecidiu?.();
         await carregarProxima();
       } catch (err) {
@@ -204,6 +227,33 @@ export function FilaUmaAUma({ fila: filaSugerida, destacarLeitura = false, onDec
     }
   }, [atual, ocupado, carregarProxima]);
 
+  // O botao Desfazer some sozinho depois da janela.
+  useEffect(() => {
+    if (!ultima) return;
+    const t = setTimeout(() => setUltima(null), JANELA_DESFAZER_MS);
+    return () => clearTimeout(t);
+  }, [ultima]);
+
+  const desfazer = useCallback(async () => {
+    if (!ultima || ocupado) return;
+    setOcupado(true);
+    try {
+      await consulta.reabrir(ultima.id, MOTIVO_DESFAZER);
+      setUltima(null);
+      setDecididas((n) => Math.max(0, n - 1));
+      notifications.show({ color: "green", message: "Decisão desfeita. A foto voltou para a fila." });
+      onDecidiu?.();
+      // Solta o item da tela: a foto desfeita volta na ordem da fila, normalmente a seguir.
+      if (atual) await fila.liberar(atual.id).catch(() => undefined);
+      await carregarProxima();
+    } catch (err) {
+      setUltima(null);
+      notifications.show({ color: "red", message: mensagemDeErro(err, "não foi possível desfazer") });
+    } finally {
+      setOcupado(false);
+    }
+  }, [ultima, ocupado, atual, onDecidiu, carregarProxima]);
+
   const atalhos = useMemo(() => {
     const mapa: Record<string, () => void> = {
       a: () => void decidir("aprovada"),
@@ -225,6 +275,11 @@ export function FilaUmaAUma({ fila: filaSugerida, destacarLeitura = false, onDec
           <Button variant="light" onClick={() => void carregarProxima()}>
             Verificar de novo
           </Button>
+          {ultima && (
+            <Button variant="default" onClick={() => void desfazer()} disabled={ocupado}>
+              Desfazer a última decisão
+            </Button>
+          )}
         </Group>
       </Alert>
     );
@@ -247,6 +302,18 @@ export function FilaUmaAUma({ fila: filaSugerida, destacarLeitura = false, onDec
       {erro && (
         <Alert color="red" withCloseButton onClose={() => setErro(null)} role="alert">
           {erro}
+        </Alert>
+      )}
+      {ultima && (
+        <Alert color="gray" variant="light" data-testid="aviso-desfazer">
+          <Group justify="space-between">
+            <Text size="sm">
+              Foto {ultima.decisao === "aprovada" ? "aprovada" : "reprovada"}.
+            </Text>
+            <Button size="xs" variant="default" onClick={() => void desfazer()} disabled={ocupado}>
+              Desfazer
+            </Button>
+          </Group>
         </Alert>
       )}
       <Grid gutter="md" align="stretch">

@@ -12,19 +12,25 @@ import {
   Select,
   Stack,
   Switch,
-  Table,
   Text,
   TextInput,
   Title,
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 
 import { mensagemDeErro } from "../api/client";
 import { usuarios, type Papel, type UsuarioOut, type UsuarioPatch } from "../api/servicos";
 import { useAuth } from "../auth/AuthContext";
+import { dataHora } from "../components/formato";
 import { gerarSenhaTemporaria } from "../components/senha";
+import { TabelaDados, useTabelaLocal, type Coluna } from "../components/TabelaDados";
+
+const buscarUsuario = (u: UsuarioOut, termo: string) =>
+  u.nome.toLowerCase().includes(termo) || u.email.toLowerCase().includes(termo);
+const valorUsuario = (u: UsuarioOut, campo: string) =>
+  campo === "email" ? u.email : campo === "acesso" ? (u.ultimo_acesso ?? "") : u.nome;
 
 const PAPEIS: { value: Papel; label: string }[] = [
   { value: "auditor", label: "Analista" },
@@ -90,6 +96,95 @@ export function Usuarios() {
     onError: aoErro,
   });
 
+  const [filtroPapel, setFiltroPapel] = useState<Papel | null>(null);
+  const [filtroAtivo, setFiltroAtivo] = useState<"todos" | "ativos" | "inativos">("todos");
+  const filtrados = useMemo(
+    () =>
+      (lista.data ?? []).filter(
+        (u) =>
+          (!filtroPapel || u.papel === filtroPapel) &&
+          (filtroAtivo === "todos" || u.ativo === (filtroAtivo === "ativos")),
+      ),
+    [lista.data, filtroPapel, filtroAtivo],
+  );
+  const tabela = useTabelaLocal(filtrados, {
+    buscar: buscarUsuario,
+    valor: valorUsuario,
+    ordemInicial: { campo: "nome", direcao: "asc" },
+  });
+
+  const colunas: Coluna<UsuarioOut>[] = [
+    { chave: "nome", rotulo: "Nome", ordenavel: true, render: (u) => u.nome },
+    { chave: "email", rotulo: "E-mail", ordenavel: true, render: (u) => u.email },
+    {
+      chave: "papel",
+      rotulo: "Papel",
+      render: (u) => (
+        <Select
+          data={PAPEIS}
+          value={u.papel}
+          disabled={u.id === eu?.id}
+          onChange={(v) => v && atualizar.mutate({ id: u.id, dados: { papel: v as Papel } })}
+          w={140}
+          size="xs"
+          aria-label={`papel de ${u.nome}`}
+        />
+      ),
+    },
+    {
+      chave: "acesso",
+      rotulo: "Último acesso",
+      ordenavel: true,
+      render: (u) => (u.ultimo_acesso ? dataHora(u.ultimo_acesso) : "nunca entrou"),
+    },
+    {
+      chave: "senha",
+      rotulo: "Senha",
+      render: (u) =>
+        u.precisa_trocar_senha ? (
+          <Badge color="yellow" variant="light">troca pendente</Badge>
+        ) : (
+          <Badge color="gray" variant="light">ok</Badge>
+        ),
+    },
+    {
+      chave: "ativo",
+      rotulo: "Ativo",
+      render: (u) => (
+        <Switch
+          checked={u.ativo}
+          disabled={u.id === eu?.id}
+          aria-label={`ativo: ${u.nome}`}
+          onChange={(e) => atualizar.mutate({ id: u.id, dados: { ativo: e.currentTarget.checked } })}
+        />
+      ),
+    },
+    {
+      chave: "acoes",
+      rotulo: "",
+      render: (u) => (
+        <Menu position="bottom-end">
+          <Menu.Target>
+            <Button size="xs" variant="subtle" aria-label={`ações de ${u.nome}`}>
+              Ações
+            </Button>
+          </Menu.Target>
+          <Menu.Dropdown>
+            <Menu.Item
+              onClick={() => {
+                setNovoNome(u.nome);
+                setEditando(u);
+              }}
+            >
+              Editar nome
+            </Menu.Item>
+            {u.id !== eu?.id && <Menu.Item onClick={() => setRedefinindo(u)}>Redefinir senha</Menu.Item>}
+          </Menu.Dropdown>
+        </Menu>
+      ),
+    },
+  ];
+
   const enviar = (e: FormEvent) => {
     e.preventDefault();
     criar.mutate();
@@ -103,69 +198,61 @@ export function Usuarios() {
         </Title>
         <Button onClick={() => setAberto(true)}>Novo usuário</Button>
       </Group>
+      <Group align="flex-end">
+        <TextInput
+          label="Buscar"
+          placeholder="nome ou e-mail"
+          value={tabela.busca.valor}
+          onChange={(e) => tabela.busca.aoMudar(e.currentTarget.value)}
+          w={280}
+          data-testid="busca-usuarios"
+        />
+        <Select
+          label="Papel"
+          placeholder="todos"
+          clearable
+          data={PAPEIS}
+          value={filtroPapel}
+          onChange={(v) => {
+            setFiltroPapel(v as Papel | null);
+            tabela.aoPaginar(1);
+          }}
+          w={180}
+          data-testid="filtro-papel"
+        />
+        <Select
+          label="Situação"
+          data={[
+            { value: "todos", label: "todos" },
+            { value: "ativos", label: "ativos" },
+            { value: "inativos", label: "inativos" },
+          ]}
+          value={filtroAtivo}
+          onChange={(v) => {
+            setFiltroAtivo((v as typeof filtroAtivo) ?? "todos");
+            tabela.aoPaginar(1);
+          }}
+          allowDeselect={false}
+          w={150}
+        />
+      </Group>
       <Card withBorder className="k-card" p={0}>
-        <Table striped highlightOnHover verticalSpacing="sm" horizontalSpacing="md">
-          <Table.Thead>
-            <Table.Tr>
-              <Table.Th>Nome</Table.Th>
-              <Table.Th>E-mail</Table.Th>
-              <Table.Th>Papel</Table.Th>
-              <Table.Th>Senha</Table.Th>
-              <Table.Th>Ativo</Table.Th>
-              <Table.Th />
-            </Table.Tr>
-          </Table.Thead>
-          <Table.Tbody>
-            {lista.data?.map((u) => (
-              <Table.Tr key={u.id}>
-                <Table.Td>{u.nome}</Table.Td>
-                <Table.Td>{u.email}</Table.Td>
-                <Table.Td>
-                  <Select
-                    data={PAPEIS}
-                    value={u.papel}
-                    disabled={u.id === eu?.id}
-                    onChange={(v) => v && atualizar.mutate({ id: u.id, dados: { papel: v as Papel } })}
-                    w={140}
-                    size="xs"
-                  />
-                </Table.Td>
-                <Table.Td>
-                  {u.precisa_trocar_senha ? <Badge color="yellow" variant="light">troca pendente</Badge> : <Badge color="gray" variant="light">ok</Badge>}
-                </Table.Td>
-                <Table.Td>
-                  <Switch
-                    checked={u.ativo}
-                    disabled={u.id === eu?.id}
-                    onChange={(e) => atualizar.mutate({ id: u.id, dados: { ativo: e.currentTarget.checked } })}
-                  />
-                </Table.Td>
-                <Table.Td>
-                  <Menu position="bottom-end">
-                    <Menu.Target>
-                      <Button size="xs" variant="subtle" aria-label={`ações de ${u.nome}`}>
-                        Ações
-                      </Button>
-                    </Menu.Target>
-                    <Menu.Dropdown>
-                      <Menu.Item
-                        onClick={() => {
-                          setNovoNome(u.nome);
-                          setEditando(u);
-                        }}
-                      >
-                        Editar nome
-                      </Menu.Item>
-                      {u.id !== eu?.id && (
-                        <Menu.Item onClick={() => setRedefinindo(u)}>Redefinir senha</Menu.Item>
-                      )}
-                    </Menu.Dropdown>
-                  </Menu>
-                </Table.Td>
-              </Table.Tr>
-            ))}
-          </Table.Tbody>
-        </Table>
+        <TabelaDados
+          testid="tabela-usuarios"
+          colunas={colunas}
+          linhas={tabela.linhas}
+          chave={(u) => u.id}
+          carregando={lista.isLoading}
+          erro={lista.error}
+          aoTentarDeNovo={() => void lista.refetch()}
+          vazio={lista.data?.length ? "Ninguém com esses filtros." : "Nenhum usuário cadastrado."}
+          ordem={tabela.ordem}
+          aoOrdenar={tabela.aoOrdenar}
+          pagina={tabela.pagina}
+          porPagina={tabela.porPagina}
+          total={tabela.total}
+          aoPaginar={tabela.aoPaginar}
+        />
       </Card>
 
       <Modal opened={editando !== null} onClose={() => setEditando(null)} title="Editar nome">

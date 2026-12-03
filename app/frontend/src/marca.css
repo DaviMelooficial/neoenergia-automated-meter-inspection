@@ -60,7 +60,8 @@ body {
   color: var(--mantine-color-text);
 }
 
-.k-nav[aria-current="page"] {
+.k-nav[aria-current="page"],
+.k-nav.active {
   color: var(--mantine-color-text);
   font-weight: 700;
   border-bottom-color: var(--k-laranja);

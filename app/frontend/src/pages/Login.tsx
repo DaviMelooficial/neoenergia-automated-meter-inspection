@@ -87,6 +87,11 @@ export function Login() {
               <Button type="submit" loading={enviando} fullWidth size="md">
                 Entrar
               </Button>
+              <Text size="xs" c="dimmed" data-testid="aviso-lgpd">
+                Tratamento de dados: este sistema registra quem acessa e as decisões tomadas,
+                e guarda fotos e dados de medição só para a conferência das leituras da{" "}
+                {CLIENTE.nome}, conforme a Lei Geral de Proteção de Dados (LGPD).
+              </Text>
             </Stack>
           </form>
         </Card>

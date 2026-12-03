@@ -10,6 +10,7 @@ import {
   Stack,
   Table,
   Text,
+  TextInput,
   Title,
 } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
@@ -758,11 +759,20 @@ export function Metricas() {
   const a = useQuery({ queryKey: ["metricas", "auditoria"], queryFn: metricas.auditoria });
   // Sem politica: o geral e a lista de politicas (por_politica). Com politica: so ela.
   const [politica, setPolitica] = useState<string | null>(null);
-  const sgGeral = useQuery({ queryKey: ["metricas", "sugestao", null], queryFn: () => metricas.sugestao() });
+  // Periodo da concordancia com a sugestao (dias de Recife); vazio: todas as decisoes.
+  const [de, setDe] = useState("");
+  const [ate, setAte] = useState("");
+  const periodoInvalido = Boolean(de && ate && de > ate);
+  const periodo = { de: de || undefined, ate: ate || undefined };
+  const sgGeral = useQuery({
+    queryKey: ["metricas", "sugestao", null, de, ate],
+    queryFn: () => metricas.sugestao(undefined, periodo),
+    enabled: !periodoInvalido,
+  });
   const sgPolitica = useQuery({
-    queryKey: ["metricas", "sugestao", politica],
-    queryFn: () => metricas.sugestao(politica ?? undefined),
-    enabled: politica !== null,
+    queryKey: ["metricas", "sugestao", politica, de, ate],
+    queryFn: () => metricas.sugestao(politica ?? undefined, periodo),
+    enabled: politica !== null && !periodoInvalido,
   });
   const sg = politica ? sgPolitica : sgGeral;
   // Sem politica (503) a API nao tem topo: a mensagem dela vai no lugar do painel.
@@ -788,6 +798,16 @@ export function Metricas() {
           Medidas do modelo e da auditoria amostral, para a equipe técnica.
         </Text>
       </div>
+      <Group align="flex-end" gap="sm" data-testid="periodo-tecnico">
+        <TextInput type="date" label="Decisões de" value={de} onChange={(ev) => setDe(ev.currentTarget.value)} />
+        <TextInput type="date" label="até" value={ate} onChange={(ev) => setAte(ev.currentTarget.value)} />
+        <Text size="xs" c="dimmed">
+          Vale para a concordância com a sugestão. Vazio: todas as decisões.
+        </Text>
+      </Group>
+      {periodoInvalido && (
+        <Alert color="yellow">O início do período vem depois do fim.</Alert>
+      )}
       {(q.isError || d.isError || e.isError || a.isError || (sg.isError && !semVigente)) && (
         <Alert color="red" role="alert">
           Não foi possível carregar parte das métricas.

@@ -36,6 +36,7 @@ import {
   type MotivoAnalista,
   type MotivoFiltro,
   motivoComSignificado,
+  type OrdemFila,
   previstaSemDisplay,
   type ResumoCena,
   type ResumoMotivo,
@@ -88,6 +89,10 @@ interface Props {
   cenas?: ResumoCena[] | null;
   /** So as leituras deste lote (link "Abrir na Fila" da tela Lotes). */
   lote?: string;
+  /** Filtros da barra da Fila: nota, medidor e a ordem. */
+  nota?: string;
+  medidor?: string;
+  ordenar?: OrdemFila;
   onDecidiu?: () => void;
 }
 
@@ -250,11 +255,14 @@ export function GradeLote(p: Props) {
   const [aberta, setAberta] = useState<LeituraResumoOut | null>(null);
 
   const consulta = useQuery({
-    queryKey: ["fila-lote", p.fila, p.lote, filtro, pagina, porPagina],
+    queryKey: ["fila-lote", p.fila, p.lote, p.nota, p.medidor, p.ordenar, filtro, pagina, porPagina],
     queryFn: () =>
       fila.listar({
         fila: p.fila,
         lote: p.lote,
+        nota: p.nota,
+        medidor: p.medidor,
+        ordenar: p.ordenar,
         motivo: filtro && filtro !== SEM_DISPLAY ? filtro : undefined,
         cena: filtro === SEM_DISPLAY ? SEM_DISPLAY : undefined,
         pagina,

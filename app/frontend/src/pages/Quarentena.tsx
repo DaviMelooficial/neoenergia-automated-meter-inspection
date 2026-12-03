@@ -4,33 +4,36 @@ import {
   Button,
   Card,
   Checkbox,
-  CloseButton,
   Group,
   Modal,
-  Pagination,
   Select,
   Stack,
-  Table,
   Tabs,
   Text,
   Textarea,
+  TextInput,
   Title,
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "axios";
 import { useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 import { mensagemDeErro } from "../api/client";
 import {
   LIMITE_QUARENTENA_FILTRO,
+  operacao,
   quarentena,
   rotuloInconsistencia,
   type QuarentenaOut,
   type ResolverLoteQuarentenaIn,
   type ResolverLoteQuarentenaOut,
 } from "../api/servicos";
+import { useFoto, useRevogarFotos } from "../components/fotos";
+import { dataHora, loteCurto } from "../components/formato";
+import { TabelaDados, type Coluna } from "../components/TabelaDados";
+import { VisualizadorFoto } from "../components/VisualizadorFoto";
 
 const TIPOS = [
   "nota_exige_sem_foto",
@@ -55,6 +58,50 @@ const RECUSA: Record<string, string> = {
 const registros = (n: number) => `${n.toLocaleString("pt-BR")} registro${n === 1 ? "" : "s"}`;
 const plural = (n: number, s: string) => `${n.toLocaleString("pt-BR")} ${s}${n === 1 ? "" : "s"}`;
 
+/** Nomes dos campos do detalhe da inconsistencia, para a tela. */
+const CAMPO_DETALHE: Record<string, string> = {
+  quantidade: "medidores",
+  medidores: "medidores",
+  codigo: "código",
+  nota: "nota",
+  valor: "valor",
+  posicao: "leitura declarada",
+  arquivo: "arquivo",
+  foto: "foto",
+  fotos: "fotos",
+  linha: "linha",
+  linha_csv: "linha do CSV",
+  resolucao: "observação",
+};
+
+/** O detalhe em texto ("medidores: 2 · observação: conferido"), sem JSON. */
+export function detalheEmTexto(detalhe: Record<string, unknown> | null | undefined): string {
+  if (!detalhe) return "";
+  const partes: string[] = [];
+  for (const [k, v] of Object.entries(detalhe)) {
+    if (k === "resolucao_em_lote") {
+      if (v) partes.push("resolvido em lote");
+      continue;
+    }
+    const valor = Array.isArray(v) ? v.join(", ") : typeof v === "object" && v !== null ? JSON.stringify(v) : String(v);
+    partes.push(`${CAMPO_DETALHE[k] ?? k.replace(/_/g, " ")}: ${valor}`);
+  }
+  return partes.join(" · ");
+}
+
+function FotoOrfa({ id, aoFechar }: { id: number; aoFechar: () => void }) {
+  const foto = useFoto(`/api/fotos/${id}/arquivo`);
+  return (
+    <Modal opened onClose={aoFechar} title="Foto sem registro" size="lg" centered>
+      {foto.isError ? (
+        <Text c="dimmed">A foto não está mais disponível.</Text>
+      ) : (
+        <VisualizadorFoto src={foto.data ?? null} carregando={foto.isLoading} ativo={false} />
+      )}
+    </Modal>
+  );
+}
+
 /** Resultado de um lote: resolvidos e recusados (com o motivo), contagem mudada ou erro. */
 type Resultado =
   | { tipo: "ok"; r: ResolverLoteQuarentenaOut }
@@ -67,6 +114,7 @@ type Resultado =
  * contagem que estava na tela (se mudou, a API recusa e nada e resolvido).
  */
 export function Quarentena() {
+  useRevogarFotos();
   const qc = useQueryClient();
   // ?lote=&tipo=&severidade=: vindo do detalhe do lote, ja filtrado.
   const [busca, setBusca] = useSearchParams();
@@ -89,6 +137,12 @@ export function Quarentena() {
   const [enviando, setEnviando] = useState(false);
   const enviandoRef = useRef(false);
   const [resultado, setResultado] = useState<Resultado | null>(null);
+  const [medidor, setMedidor] = useState("");
+  const [leituraBusca, setLeituraBusca] = useState("");
+  const [busca2, setBusca2] = useState<{ medidor?: string; leitura?: number }>({});
+  const [fotoAberta, setFotoAberta] = useState<number | null>(null);
+  const [exportando, setExportando] = useState(false);
+  const lotes = useQuery({ queryKey: ["lotes"], queryFn: operacao.lotes });
 
   const severidade: Severidade | undefined =
     aba === "resolvidas" ? undefined : aba === "bloqueantes" ? "bloqueante" : "informativo";
@@ -97,8 +151,46 @@ export function Quarentena() {
     severidade,
     resolvido: aba === "resolvidas",
     lote,
+    ...busca2,
     pagina,
     por_pagina: POR_PAGINA,
+  };
+  // o lote por filtro da API nao filtra por medidor nem por leitura
+  const comBusca = busca2.medidor !== undefined || busca2.leitura !== undefined;
+  const filtrarLote = (v: string | null) => {
+    const novo = new URLSearchParams(busca);
+    if (v) novo.set("lote", v);
+    else novo.delete("lote");
+    setBusca(novo);
+    setPagina(1);
+    limparSelecao();
+  };
+  const buscar = () => {
+    const n = Number(leituraBusca.trim());
+    setBusca2({
+      medidor: medidor.trim() || undefined,
+      leitura: leituraBusca.trim() && Number.isInteger(n) ? n : undefined,
+    });
+    setPagina(1);
+    limparSelecao();
+  };
+  const exportar = async () => {
+    setExportando(true);
+    try {
+      const nome = await quarentena.exportar({
+        tipo: params.tipo,
+        severidade: params.severidade,
+        resolvido: params.resolvido,
+        lote: params.lote,
+        medidor: params.medidor,
+        leitura: params.leitura,
+      });
+      notifications.show({ color: "green", message: `Arquivo ${nome} baixado.` });
+    } catch (e) {
+      notifications.show({ color: "red", message: mensagemDeErro(e, "falha na exportação") });
+    } finally {
+      setExportando(false);
+    }
   };
   const lista = useQuery({ queryKey: ["quarentena", params], queryFn: () => quarentena.listar(params) });
   const resumo = useQuery({ queryKey: ["quarentena", "resumo"], queryFn: quarentena.resumo });
@@ -120,7 +212,6 @@ export function Quarentena() {
   });
 
   const total = lista.data?.total ?? 0;
-  const totalPaginas = Math.max(1, Math.ceil(total / POR_PAGINA));
   const pendentes = aba !== "resolvidas";
   const idsPagina = (lista.data?.itens ?? []).filter((q) => !q.resolvido).map((q) => q.id);
   const marcadosPagina = idsPagina.filter((id) => selecionados.has(id)).length;
@@ -180,6 +271,88 @@ export function Quarentena() {
     }
   };
 
+  const colunas: Coluna<QuarentenaOut>[] = [
+    ...(pendentes
+      ? [
+          {
+            chave: "sel",
+            rotulo: "",
+            largura: 40,
+            render: (q: QuarentenaOut) => (
+              <Checkbox
+                aria-label={`selecionar registro ${q.id}`}
+                checked={todosDoFiltro || selecionados.has(q.id)}
+                disabled={todosDoFiltro || q.resolvido}
+                onChange={() => alternar(q.id)}
+                data-testid={`sel-${q.id}`}
+              />
+            ),
+          },
+        ]
+      : []),
+    { chave: "id", rotulo: "#", render: (q) => q.id },
+    {
+      chave: "tipo",
+      rotulo: "Tipo",
+      render: (q) => (
+        <Badge variant="light" color="gray" tt="none">
+          {rotuloInconsistencia(q.tipo)}
+        </Badge>
+      ),
+    },
+    {
+      chave: "severidade",
+      rotulo: "Severidade",
+      render: (q) => (
+        <Badge color={q.severidade === "bloqueante" ? "red" : "yellow"} variant="light">
+          {q.severidade}
+        </Badge>
+      ),
+    },
+    {
+      chave: "leitura",
+      rotulo: "Leitura",
+      render: (q) =>
+        q.leitura_id ? (
+          <Link to={`/consulta?leitura=${q.leitura_id}`} data-testid={`link-leitura-${q.leitura_id}`}>
+            {q.leitura_id}
+            {q.medidores?.length ? ` · ${q.medidores.join(" / ")}` : ""}
+          </Link>
+        ) : q.foto_id ? (
+          <Button size="compact-xs" variant="subtle" onClick={() => setFotoAberta(q.foto_id!)}>
+            Ver foto
+          </Button>
+        ) : (
+          "—"
+        ),
+    },
+    {
+      chave: "detalhe",
+      rotulo: "Detalhe",
+      render: (q) => (
+        <Text size="xs" lineClamp={2}>
+          {detalheEmTexto(q.detalhe)}
+        </Text>
+      ),
+    },
+    { chave: "criado", rotulo: "Registrado em", render: (q) => dataHora(q.criado_em) },
+    {
+      chave: "acao",
+      rotulo: "",
+      render: (q) =>
+        q.resolvido ? (
+          <Text size="xs" c="dimmed">
+            {q.resolvido_por_nome ?? "resolvido"}
+            {q.resolvido_em ? `, ${dataHora(q.resolvido_em)}` : ""}
+          </Text>
+        ) : (
+          <Button size="xs" variant="light" onClick={() => setResolvendo(q)}>
+            Resolver
+          </Button>
+        ),
+    },
+  ];
+
   return (
     <Stack>
       <Group justify="space-between" align="end">
@@ -223,31 +396,68 @@ export function Quarentena() {
           }}
           w={260}
         />
-        {lote && (
-          <Badge
-            variant="light"
-            color="gray"
-            size="lg"
-            data-testid="filtro-lote"
-            rightSection={
-              <CloseButton
-                size="xs"
-                aria-label="remover o filtro do lote"
-                onClick={() => {
-                  setBusca({});
-                  setPagina(1);
-                  limparSelecao();
-                }}
-              />
-            }
-          >
-            Lote {lote}
-          </Badge>
-        )}
+        <Select
+          placeholder="todos os lotes"
+          aria-label="lote"
+          clearable
+          searchable
+          data={[
+            ...(lotes.data ?? []).map((l) => ({ value: l.nome, label: loteCurto(l.nome) })),
+            ...(lote && !(lotes.data ?? []).some((l) => l.nome === lote) ? [{ value: lote, label: loteCurto(lote) }] : []),
+          ]}
+          value={lote ?? null}
+          onChange={filtrarLote}
+          w={200}
+          data-testid="filtro-lote"
+        />
         <Text size="sm" c="dimmed" data-testid="total-quarentena">
           {lista.data ? registros(total) : "…"}
         </Text>
       </Group>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          buscar();
+        }}
+      >
+        <Group align="flex-end" gap="sm">
+          <TextInput
+            label="Medidor"
+            placeholder="número do medidor"
+            value={medidor}
+            onChange={(e) => setMedidor(e.currentTarget.value)}
+            w={200}
+            data-testid="busca-medidor"
+          />
+          <TextInput
+            label="Leitura"
+            placeholder="nº da leitura"
+            value={leituraBusca}
+            onChange={(e) => setLeituraBusca(e.currentTarget.value)}
+            w={140}
+            data-testid="busca-leitura"
+          />
+          <Button type="submit" variant="default">
+            Buscar
+          </Button>
+          {comBusca && (
+            <Button
+              variant="subtle"
+              onClick={() => {
+                setMedidor("");
+                setLeituraBusca("");
+                setBusca2({});
+                setPagina(1);
+              }}
+            >
+              Limpar busca
+            </Button>
+          )}
+          <Button variant="default" ml="auto" loading={exportando} onClick={() => void exportar()} data-testid="exportar-quarentena">
+            Exportar CSV
+          </Button>
+        </Group>
+      </form>
 
       {pendentes && (
         <Group justify="space-between" wrap="wrap">
@@ -263,7 +473,7 @@ export function Quarentena() {
             <Checkbox
               label={`Selecionar todos os ${total.toLocaleString("pt-BR")} do filtro`}
               checked={todosDoFiltro}
-              disabled={total === 0}
+              disabled={total === 0 || comBusca}
               onChange={() => {
                 setSelecionados(new Set());
                 setTodosDoFiltro((t) => !t);
@@ -317,76 +527,30 @@ export function Quarentena() {
       )}
 
       <Card withBorder className="k-card" p={0}>
-        <Table striped highlightOnHover verticalSpacing="sm" horizontalSpacing="md">
-          <Table.Thead>
-            <Table.Tr>
-              {pendentes && <Table.Th w={40} />}
-              <Table.Th>#</Table.Th>
-              <Table.Th>Tipo</Table.Th>
-              <Table.Th>Severidade</Table.Th>
-              <Table.Th>Leitura</Table.Th>
-              <Table.Th>Detalhe</Table.Th>
-              <Table.Th>Criado</Table.Th>
-              <Table.Th />
-            </Table.Tr>
-          </Table.Thead>
-          <Table.Tbody>
-            {lista.data?.itens.map((q) => (
-              <Table.Tr key={q.id}>
-                {pendentes && (
-                  <Table.Td>
-                    <Checkbox
-                      aria-label={`selecionar registro ${q.id}`}
-                      checked={todosDoFiltro || selecionados.has(q.id)}
-                      disabled={todosDoFiltro || q.resolvido}
-                      onChange={() => alternar(q.id)}
-                      data-testid={`sel-${q.id}`}
-                    />
-                  </Table.Td>
-                )}
-                <Table.Td>{q.id}</Table.Td>
-                <Table.Td>
-                  <Badge variant="light" color="gray" tt="none">
-                    {rotuloInconsistencia(q.tipo)}
-                  </Badge>
-                </Table.Td>
-                <Table.Td>
-                  <Badge color={q.severidade === "bloqueante" ? "red" : "yellow"} variant="light">
-                    {q.severidade}
-                  </Badge>
-                </Table.Td>
-                <Table.Td>{q.leitura_id ?? (q.foto_id ? `foto ${q.foto_id}` : "—")}</Table.Td>
-                <Table.Td>
-                  <Text size="xs" ff="monospace" lineClamp={2}>
-                    {q.detalhe ? JSON.stringify(q.detalhe) : ""}
-                  </Text>
-                </Table.Td>
-                <Table.Td>{new Date(q.criado_em).toLocaleDateString("pt-BR")}</Table.Td>
-                <Table.Td>
-                  {q.resolvido ? (
-                    <Text size="xs" c="dimmed">
-                      {q.resolvido_por}
-                    </Text>
-                  ) : (
-                    <Button size="xs" variant="light" onClick={() => setResolvendo(q)}>
-                      Resolver
-                    </Button>
-                  )}
-                </Table.Td>
-              </Table.Tr>
-            ))}
-          </Table.Tbody>
-        </Table>
+        <TabelaDados
+          testid="tabela-quarentena"
+          colunas={colunas}
+          linhas={lista.data?.itens}
+          chave={(q) => q.id}
+          carregando={lista.isLoading}
+          erro={lista.error}
+          aoTentarDeNovo={() => void lista.refetch()}
+          vazio={
+            aba === "resolvidas"
+              ? "Nenhum registro resolvido com esses filtros."
+              : "Nenhuma inconsistência pendente com esses filtros."
+          }
+          pagina={pagina}
+          porPagina={POR_PAGINA}
+          total={total}
+          aoPaginar={(n) => {
+            setPagina(n);
+            // "todos do filtro" vale em qualquer pagina; a selecao manual e so da pagina vista
+            setSelecionados(new Set());
+          }}
+        />
       </Card>
-      <Pagination
-        total={totalPaginas}
-        value={pagina}
-        onChange={(n) => {
-          setPagina(n);
-          // "todos do filtro" vale em qualquer pagina; a selecao manual e so da pagina vista
-          setSelecionados(new Set());
-        }}
-      />
+      {fotoAberta !== null && <FotoOrfa id={fotoAberta} aoFechar={() => setFotoAberta(null)} />}
 
       <Modal opened={resolvendo !== null} onClose={() => setResolvendo(null)} title="Resolver registro">
         <Stack>

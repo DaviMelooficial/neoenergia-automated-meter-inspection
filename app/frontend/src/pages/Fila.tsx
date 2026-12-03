@@ -2,21 +2,34 @@ import {
   Alert,
   Badge,
   Button,
+  Card,
   Center,
   Group,
   Loader,
   SegmentedControl,
+  Select,
   Stack,
+  Table,
   Tabs,
   Text,
+  TextInput,
   Title,
+  UnstyledButton,
 } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { mensagemDeErro } from "../api/client";
-import { fila, FILAS, type FilaSugerida, type ResumoFilaHumana } from "../api/servicos";
+import {
+  fila,
+  FILAS,
+  operacao,
+  type FilaSugerida,
+  type OrdemFila,
+  type ResumoFilaHumana,
+} from "../api/servicos";
+import { loteCurto } from "../components/formato";
 import { FilaUmaAUma } from "../components/FilaUmaAUma";
 import { useRevogarFotos } from "../components/fotos";
 import { GradeLote } from "../components/GradeLote";
@@ -43,9 +56,29 @@ function primeiraComItens(r: ResumoFilaHumana | undefined): FilaSugerida | undef
 export function Fila() {
   useRevogarFotos();
   const qc = useQueryClient();
-  // ?lote=: so as leituras de um lote (link "Abrir na Fila" da tela Lotes).
+  // ?lote= (link "Abrir na Fila" da tela Lotes), ?nota= e ?medidor=: a barra de filtros.
   const [busca, setBusca] = useSearchParams();
   const lote = busca.get("lote") ?? undefined;
+  const nota = busca.get("nota") ?? undefined;
+  const medidor = busca.get("medidor") ?? undefined;
+  const [medidorDigitado, setMedidorDigitado] = useState(medidor ?? "");
+  const [notaDigitada, setNotaDigitada] = useState(nota ?? "");
+  const [ordenar, setOrdenar] = useState<OrdemFila | "padrao">("padrao");
+  const lotes = useQuery({ queryKey: ["lotes"], queryFn: operacao.lotes });
+  const filtrar = (mudanca: Record<string, string | undefined>) => {
+    const novo = new URLSearchParams(busca);
+    for (const [k, v] of Object.entries(mudanca)) {
+      if (v) novo.set(k, v);
+      else novo.delete(k);
+    }
+    setBusca(novo);
+  };
+  const aplicarBusca = (e: FormEvent) => {
+    e.preventDefault();
+    filtrar({ medidor: medidorDigitado.trim() || undefined, nota: notaDigitada.trim() || undefined });
+  };
+  const ordem = ordenar === "padrao" ? undefined : ordenar;
+  const filtros = { lote, nota, medidor };
   const resumo = useQuery({
     queryKey: ["fila-resumo", lote],
     queryFn: () => fila.resumo({ lote }),
@@ -90,14 +123,74 @@ export function Fila() {
           </Text>
         )}
       </Group>
-      {lote && (
+      <Card withBorder p="sm">
+        <form onSubmit={aplicarBusca}>
+          <Group align="flex-end" gap="sm">
+            <TextInput
+              label="Medidor"
+              placeholder="número do medidor"
+              value={medidorDigitado}
+              onChange={(e) => setMedidorDigitado(e.currentTarget.value)}
+              w={200}
+              data-testid="fila-busca-medidor"
+            />
+            <TextInput
+              label="Nota"
+              placeholder="código"
+              value={notaDigitada}
+              onChange={(e) => setNotaDigitada(e.currentTarget.value)}
+              w={110}
+            />
+            <Button type="submit" variant="default">
+              Filtrar
+            </Button>
+            <Select
+              label="Lote"
+              placeholder="todos"
+              clearable
+              searchable
+              data={(lotes.data ?? [])
+                .filter((l) => l.pendentes > 0 || l.nome === lote)
+                .map((l) => ({ value: l.nome, label: loteCurto(l.nome) }))}
+              value={lote ?? null}
+              onChange={(v) => filtrar({ lote: v ?? undefined })}
+              w={180}
+              data-testid="fila-filtro-lote"
+            />
+            <Select
+              label="Ordem da grade"
+              data={[
+                { value: "padrao", label: "Sugerida pela fila" },
+                { value: "antigas", label: "Mais antigas" },
+                { value: "recentes", label: "Mais recentes" },
+                { value: "score", label: "Maior chance de reprovar" },
+              ]}
+              value={ordenar}
+              onChange={(v) => setOrdenar((v as OrdemFila | "padrao") ?? "padrao")}
+              allowDeselect={false}
+              w={220}
+            />
+          </Group>
+        </form>
+      </Card>
+      {(lote || nota || medidor) && (
         <Alert color="gray" variant="light" data-testid="filtro-lote">
           <Group justify="space-between" wrap="nowrap">
             <Text size="sm">
-              Mostrando só o lote <b>{lote}</b>.
+              Mostrando só {lote && <>o lote <b>{lote}</b> </>}
+              {nota && <>a nota <b>{nota}</b> </>}
+              {medidor && <>o medidor <b>{medidor}</b></>}.
             </Text>
-            <Button size="xs" variant="default" onClick={() => setBusca({})}>
-              Ver todos os lotes
+            <Button
+              size="xs"
+              variant="default"
+              onClick={() => {
+                setMedidorDigitado("");
+                setNotaDigitada("");
+                setBusca({});
+              }}
+            >
+              Limpar filtros
             </Button>
           </Group>
         </Alert>
@@ -109,9 +202,11 @@ export function Fila() {
         </Alert>
       )}
 
-      {/* key: trocar de lote remonta as filas (a reserva e a carga inicial sao por filtro) */}
+      {!lote && <ResumoPorLote aoEscolher={(l) => filtrar({ lote: l })} />}
+
+      {/* key: trocar de filtro remonta as filas (a reserva e a carga inicial sao por filtro) */}
       <Tabs
-        key={lote ?? ""}
+        key={`${lote ?? ""}|${nota ?? ""}|${medidor ?? ""}|${ordenar}`}
         value={aba}
         onChange={(v) => v && setEscolhida(v as Aba)}
         keepMounted={false}
@@ -177,7 +272,8 @@ export function Fila() {
             />
             {modoReprovar === "lote" ? (
               <GradeLote
-                lote={lote}
+                {...filtros}
+                ordenar={ordem}
                 fila="sugere_reprovar"
                 modo="miniaturas"
                 acoes={{ reprovar: true, aprovar: true }}
@@ -186,13 +282,13 @@ export function Fila() {
                 onDecidiu={atualizarResumo}
               />
             ) : (
-              <FilaUmaAUma lote={lote} fila="sugere_reprovar" onDecidiu={atualizarResumo} />
+              <FilaUmaAUma {...filtros} fila="sugere_reprovar" onDecidiu={atualizarResumo} />
             )}
           </Stack>
         </Tabs.Panel>
 
         <Tabs.Panel value="atencao" pt="sm">
-          <FilaUmaAUma lote={lote} fila="atencao" onDecidiu={atualizarResumo} />
+          <FilaUmaAUma {...filtros} fila="atencao" onDecidiu={atualizarResumo} />
         </Tabs.Panel>
 
         <Tabs.Panel value="confirmar_leitura" pt="sm">
@@ -207,10 +303,11 @@ export function Fila() {
               w="fit-content"
             />
             {modoConfirmar === "uma" ? (
-              <FilaUmaAUma lote={lote} fila="confirmar_leitura" destacarLeitura onDecidiu={atualizarResumo} />
+              <FilaUmaAUma {...filtros} fila="confirmar_leitura" destacarLeitura onDecidiu={atualizarResumo} />
             ) : (
               <GradeLote
-                lote={lote}
+                {...filtros}
+                ordenar={ordem}
                 fila="confirmar_leitura"
                 modo="miniaturas"
                 acoes={{ reprovar: false, aprovar: true }}
@@ -222,7 +319,8 @@ export function Fila() {
 
         <Tabs.Panel value="sem_foto" pt="sm">
           <GradeLote
-            lote={lote}
+            {...filtros}
+            ordenar={ordem}
             fila="sem_foto"
             modo="lista"
             acoes={{ reprovar: true, aprovar: true }}
@@ -233,9 +331,52 @@ export function Fila() {
         </Tabs.Panel>
 
         <Tabs.Panel value={OUTRAS} pt="sm">
-          <FilaUmaAUma lote={lote} fila={null} onDecidiu={atualizarResumo} />
+          <FilaUmaAUma {...filtros} fila={null} onDecidiu={atualizarResumo} />
         </Tabs.Panel>
       </Tabs>
     </Stack>
+  );
+}
+
+/** Pendentes por lote (do mais antigo para o mais novo); um clique filtra a fila pelo lote. */
+function ResumoPorLote({ aoEscolher }: { aoEscolher: (lote: string) => void }) {
+  const lotes = useQuery({ queryKey: ["lotes"], queryFn: operacao.lotes });
+  const comPendencia = (lotes.data ?? []).filter((l) => l.pendentes > 0);
+  if (lotes.isError || comPendencia.length < 2) return null;
+  return (
+    <Card withBorder p="xs" data-testid="resumo-por-lote">
+      <Text size="xs" c="dimmed" mb={4}>
+        Pendentes por lote
+      </Text>
+      <Table withRowBorders={false} verticalSpacing={2}>
+        <Table.Tbody>
+          {comPendencia.map((l) => (
+            <Table.Tr key={l.id}>
+              <Table.Td>
+                <UnstyledButton onClick={() => aoEscolher(l.nome)} fz="sm" td="underline">
+                  {loteCurto(l.nome)}
+                </UnstyledButton>
+              </Table.Td>
+              <Table.Td ta="right">
+                <Text size="sm" fw={600}>
+                  {l.pendentes.toLocaleString("pt-BR")}
+                </Text>
+              </Table.Td>
+              <Table.Td>
+                <Group gap={4}>
+                  {FILAS.map((f) =>
+                    l.pendentes_por_fila?.[f.valor] ? (
+                      <Badge key={f.valor} size="xs" color={f.cor} variant="light">
+                        {f.rotulo}: {l.pendentes_por_fila?.[f.valor]}
+                      </Badge>
+                    ) : null,
+                  )}
+                </Group>
+              </Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+    </Card>
   );
 }

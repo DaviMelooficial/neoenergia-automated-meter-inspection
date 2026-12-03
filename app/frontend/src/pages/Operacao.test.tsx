@@ -114,7 +114,7 @@ describe("Operacao", () => {
     expect(screen.getByTestId("cobertura")).toHaveTextContent("8.200 de 9.000 fotos resolvidas com tempo medido");
     expect(screen.getByTestId("fora-da-conta")).toHaveTextContent("100 sem foto ou sem tipo");
     expect(screen.getByRole("img", { name: "horas economizadas por dia" })).toBeInTheDocument();
-    expect(p.operacao).toHaveBeenCalledWith("7d");
+    expect(p.operacao).toHaveBeenCalledWith("7d", {});
     // a explicacao descreve a referencia em uso
     fireEvent.click(screen.getByLabelText("como as horas são calculadas"));
     const explicacao = await screen.findByText(/a referência do tipo da foto menos o tempo de tela ativa/);
@@ -237,12 +237,12 @@ describe("Operacao", () => {
     await screen.findByTestId("horas-economizadas");
     p.operacao.mockResolvedValue(dados({ periodo: "hoje" }));
     fireEvent.click(screen.getByText("Hoje"));
-    await waitFor(() => expect(p.operacao).toHaveBeenLastCalledWith("hoje"));
+    await waitFor(() => expect(p.operacao).toHaveBeenLastCalledWith("hoje", {}));
     await waitFor(() =>
       expect(screen.queryByRole("img", { name: "horas economizadas por dia" })).not.toBeInTheDocument(),
     );
     fireEvent.click(screen.getByText("30 dias"));
-    await waitFor(() => expect(p.operacao).toHaveBeenLastCalledWith("30d"));
+    await waitFor(() => expect(p.operacao).toHaveBeenLastCalledWith("30d", {}));
   });
 
   it("formatarHoras: minutos abaixo de 1 h, horas com uma casa a partir dai", () => {
@@ -252,5 +252,20 @@ describe("Operacao", () => {
     expect(formatarHoras(1)).toBe("1,0 h");
     expect(formatarHoras(12.44)).toBe("12,4 h");
     expect(formatarHoras(-0.1)).toBe("-6 min");
+  });
+
+  it("periodo personalizado pede de e ate; invertido nao consulta", async () => {
+    renderizar();
+    await screen.findByTestId("bloco-decididas");
+    fireEvent.click(screen.getByText("Período"));
+    fireEvent.change(await screen.findByTestId("periodo-de"), { target: { value: "2026-11-01" } });
+    fireEvent.change(screen.getByTestId("periodo-ate"), { target: { value: "2026-11-10" } });
+    await waitFor(() =>
+      expect(p.operacao).toHaveBeenLastCalledWith("personalizado", { de: "2026-11-01", ate: "2026-11-10" }),
+    );
+    const chamadas = p.operacao.mock.calls.length;
+    fireEvent.change(screen.getByTestId("periodo-de"), { target: { value: "2026-11-20" } });
+    expect(await screen.findByTestId("periodo-invalido")).toBeInTheDocument();
+    expect(p.operacao.mock.calls.length).toBe(chamadas);
   });
 });

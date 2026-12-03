@@ -354,6 +354,7 @@ def consulta_proxima(
     sem_sugestao: bool = False,
     cena: CenaPrevista | None = None,
     medidor: str | None = None,
+    nota: str | None = None,
 ):
     """SELECT ... FOR UPDATE OF leituras SKIP LOCKED do proximo item livre.
 
@@ -383,6 +384,8 @@ def consulta_proxima(
         consulta = consulta.where(Leitura.id.not_in(excluir))
     if (do_medidor := _do_medidor(medidor)) is not None:
         consulta = consulta.where(do_medidor)
+    if nota:
+        consulta = consulta.where(Leitura.nota_codigo == nota)
     return consulta
 
 
@@ -398,6 +401,7 @@ def proxima(
     sem_sugestao: SemSugestao = False,
     cena: CenaFiltro = None,
     medidor: Medidor = None,
+    nota: Annotated[str | None, Query(description="so leituras desta nota")] = None,
 ) -> LeituraOut:
     """Reserva o proximo item para este usuario por 10 minutos.
 
@@ -407,7 +411,7 @@ def proxima(
     """
     leitura_id = db.scalar(
         consulta_proxima(
-            usuario.id, lote, excluir, fila, politica, motivo, sem_sugestao, cena, medidor
+            usuario.id, lote, excluir, fila, politica, motivo, sem_sugestao, cena, medidor, nota
         )
     )
     if leitura_id is None:

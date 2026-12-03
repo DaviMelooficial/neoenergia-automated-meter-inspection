@@ -465,7 +465,7 @@ describe("Metricas", () => {
     );
     fireEvent.click(screen.getByRole("textbox", { name: "política da sugestão" }));
     fireEvent.click(await screen.findByRole("option", { name: "politica@v1" }));
-    await waitFor(() => expect(m.sugestao).toHaveBeenCalledWith("politica@v1"));
+    await waitFor(() => expect(m.sugestao).toHaveBeenCalledWith("politica@v1", { de: undefined, ate: undefined }));
     expect(await screen.findByText("20 decisões unitárias")).toBeInTheDocument();
     expect(screen.getByTestId("sugestao-politica")).toHaveTextContent("Política: politica@v1");
     expect(screen.getByTestId("sugestao-politica")).not.toHaveTextContent("vigente");
@@ -507,7 +507,7 @@ describe("Metricas", () => {
     expect(card).toHaveTextContent("Escolha uma política histórica");
     fireEvent.click(within(card).getByRole("textbox", { name: "política da sugestão" }));
     fireEvent.click(await screen.findByRole("option", { name: "politica@v1" }));
-    await waitFor(() => expect(m.sugestao).toHaveBeenCalledWith("politica@v1"));
+    await waitFor(() => expect(m.sugestao).toHaveBeenCalledWith("politica@v1", { de: undefined, ate: undefined }));
     expect(await screen.findByText("20 decisões unitárias")).toBeInTheDocument();
     expect(screen.getByTestId("sugestao-politica")).toHaveTextContent("Política: politica@v1");
     expect(screen.queryByTestId("sugestao-sem-vigente")).not.toBeInTheDocument();
@@ -704,4 +704,15 @@ describe("Metricas", () => {
     renderizar();
     expect(await screen.findByText(/Não foi possível carregar parte das métricas/)).toBeInTheDocument();
   });
+
+  it("o periodo da tela Tecnico vai para a concordancia com a sugestao", async () => {
+    renderizar();
+    await screen.findByTestId("painel-sugestao");
+    fireEvent.change(screen.getByLabelText("Decisões de"), { target: { value: "2026-11-01" } });
+    fireEvent.change(screen.getByLabelText("até"), { target: { value: "2026-11-30" } });
+    await waitFor(() =>
+      expect(m.sugestao).toHaveBeenLastCalledWith(undefined, { de: "2026-11-01", ate: "2026-11-30" }),
+    );
+  });
 });
+

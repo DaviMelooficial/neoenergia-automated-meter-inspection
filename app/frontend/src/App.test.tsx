@@ -32,6 +32,8 @@ describe("App", () => {
     await waitFor(() => expect(screen.getByText("Inspeção de fotos de leitura")).toBeInTheDocument());
     expect(screen.getByLabelText(/e-mail/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /entrar/i })).toBeInTheDocument();
+    // aviso curto de tratamento de dados (LGPD) no login
+    expect(screen.getByTestId("aviso-lgpd")).toHaveTextContent("LGPD");
   });
 
   it("rota desconhecida redireciona para a fila (e dai para o login)", async () => {

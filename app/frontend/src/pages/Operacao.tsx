@@ -2,11 +2,13 @@ import {
   ActionIcon,
   Alert,
   Badge,
+  Button,
   Card,
   Center,
   Grid,
   Group,
   Loader,
+  Menu,
   Popover,
   Progress,
   SegmentedControl,
@@ -14,6 +16,7 @@ import {
   Stack,
   Table,
   Text,
+  TextInput,
   Title,
   UnstyledButton,
 } from "@mantine/core";
@@ -28,6 +31,8 @@ import {
   type PainelOperacao,
   type PeriodoPainel,
 } from "../api/servicos";
+import { baixarCsv } from "../components/csv";
+import { hojeRecife } from "../components/formato";
 import { BarrasOrdenadas, ColunasPorDia, GraficoOuTabela } from "../components/GraficosOperacao";
 import { SeloStatus } from "../components/Status";
 import { CLIENTE } from "../config";
@@ -36,7 +41,46 @@ const PERIODOS: { value: PeriodoPainel; label: string }[] = [
   { value: "hoje", label: "Hoje" },
   { value: "7d", label: "7 dias" },
   { value: "30d", label: "30 dias" },
+  { value: "personalizado", label: "Período" },
 ];
+
+const diasAtras = (n: number) => hojeRecife(new Date(Date.now() - n * 86_400_000));
+
+/** As tabelas do painel em CSV (no padrao das exportacoes: `;`, BOM, protecao de formula). */
+function exportar(p: PainelOperacao, tabela: "ritmo" | "motivos" | "pendencias" | "horas") {
+  const sufixo = `${p.de.slice(0, 10)}_${p.ate.slice(0, 10)}`;
+  if (tabela === "ritmo") {
+    baixarCsv(
+      `ritmo_por_analista_${sufixo}.csv`,
+      ["Analista", "Fotos decididas", "Com tempo medido", "Horas de tela", "Fotos por hora de tela"],
+      p.ritmo.por_analista.map((a) => [
+        a.nome,
+        a.decididas,
+        a.fotos_medidas,
+        Number(a.horas_medidas.toFixed(2)),
+        a.fotos_por_hora == null ? null : Math.round(a.fotos_por_hora),
+      ]),
+    );
+  } else if (tabela === "motivos") {
+    baixarCsv(
+      `reprovacoes_por_motivo_${sufixo}.csv`,
+      ["Motivo", "Reprovações"],
+      p.reprovacoes_por_motivo.map((m) => [rotuloMotivo(m.motivo), m.total]),
+    );
+  } else if (tabela === "pendencias") {
+    baixarCsv(
+      `pendencias_por_fila_${hojeRecife()}.csv`,
+      ["Fila", "Pendentes"],
+      p.pendencias.map((x) => [rotuloFila(x.fila), x.total]),
+    );
+  } else {
+    baixarCsv(
+      `horas_economizadas_por_dia_${sufixo}.csv`,
+      ["Dia", "Horas economizadas"],
+      p.horas_economizadas.por_dia.map((d) => [d.dia.split("-").reverse().join("/"), Number(d.horas.toFixed(2))]),
+    );
+  }
+}
 
 const num = (v: number) => v.toLocaleString("pt-BR");
 const dec = (v: number, casas = 1) =>
@@ -421,9 +465,14 @@ function Concordancia({ a }: { a: PainelOperacao["acerto_da_fila"] }) {
 /** Painel de operacao (supervisor e acima): o ganho em horas e o andamento da fila. */
 export function Operacao() {
   const [periodo, setPeriodo] = useState<PeriodoPainel>("7d");
+  const [de, setDe] = useState(() => diasAtras(6));
+  const [ate, setAte] = useState(() => hojeRecife());
+  const personalizado = periodo === "personalizado";
+  const intervaloValido = !personalizado || (Boolean(de) && Boolean(ate) && de <= ate);
   const q = useQuery({
-    queryKey: ["painel-operacao", periodo],
-    queryFn: () => painel.operacao(periodo),
+    queryKey: ["painel-operacao", periodo, personalizado ? de : null, personalizado ? ate : null],
+    queryFn: () => painel.operacao(periodo, personalizado ? { de, ate } : {}),
+    enabled: intervaloValido,
     placeholderData: keepPreviousData,
     refetchInterval: 60_000,
   });
@@ -438,14 +487,44 @@ export function Operacao() {
             Operação
           </Title>
         </div>
-        <SegmentedControl
-          aria-label="período"
-          value={periodo}
-          onChange={(v) => setPeriodo(v as PeriodoPainel)}
-          data={PERIODOS}
-          data-testid="periodo"
-        />
+        <Group align="flex-end" gap="sm">
+          {personalizado && (
+            <>
+              <TextInput type="date" label="De" value={de} onChange={(e) => setDe(e.currentTarget.value)} data-testid="periodo-de" />
+              <TextInput type="date" label="Até" value={ate} onChange={(e) => setAte(e.currentTarget.value)} data-testid="periodo-ate" />
+            </>
+          )}
+          <SegmentedControl
+            aria-label="período"
+            value={periodo}
+            onChange={(v) => setPeriodo(v as PeriodoPainel)}
+            data={PERIODOS}
+            data-testid="periodo"
+          />
+          <Menu position="bottom-end">
+            <Menu.Target>
+              <Button variant="default" disabled={!p} data-testid="exportar-painel">
+                Exportar CSV
+              </Button>
+            </Menu.Target>
+            <Menu.Dropdown>
+              {p && (
+                <>
+                  <Menu.Item onClick={() => exportar(p, "ritmo")}>Ritmo por analista</Menu.Item>
+                  <Menu.Item onClick={() => exportar(p, "motivos")}>Reprovações por motivo</Menu.Item>
+                  <Menu.Item onClick={() => exportar(p, "pendencias")}>Pendências por fila</Menu.Item>
+                  <Menu.Item onClick={() => exportar(p, "horas")}>Horas economizadas por dia</Menu.Item>
+                </>
+              )}
+            </Menu.Dropdown>
+          </Menu>
+        </Group>
       </Group>
+      {!intervaloValido && (
+        <Alert color="yellow" data-testid="periodo-invalido">
+          Escolha o início e o fim do período, com o início antes do fim.
+        </Alert>
+      )}
 
       {q.isError && (
         <Alert color="red" role="alert" title="Não foi possível carregar o painel">

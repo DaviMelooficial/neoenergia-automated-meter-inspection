@@ -100,6 +100,11 @@ export function CodigosOcorrencia() {
           {erro}
         </Alert>
       )}
+      {lista.isError && (
+        <Alert color="red" role="alert" data-testid="erro-lista-codigos">
+          {mensagemDeErro(lista.error, "não foi possível carregar os códigos")}
+        </Alert>
+      )}
       {lista.data && lista.data.length === 0 && (
         <Alert color="yellow" data-testid="sem-codigos">
           Nenhum código cadastrado. Envie a planilha antes de importar o primeiro lote.
@@ -133,6 +138,11 @@ export function CodigosOcorrencia() {
             ))}
           </Table.Tbody>
         </Table>
+        {lista.data && lista.data.length > 0 && filtrados.length === 0 && (
+          <Text c="dimmed" ta="center" p="lg" data-testid="busca-sem-codigos">
+            Nenhum código com essa busca.
+          </Text>
+        )}
       </Card>
 
       <Modal opened={previa !== null} onClose={fechar} title={<Text fw={700}>Conferir a planilha</Text>} size="lg">

@@ -145,6 +145,8 @@ export const auth = {
   me: () => api.get<UsuarioOut>("/auth/me").then((r) => r.data),
   trocarSenha: (senha_atual: string, senha_nova: string) =>
     api.post("/auth/senha", { senha_atual, senha_nova }),
+  /** Minha conta: o usuario, o login anterior e as decisoes de hoje. */
+  conta: () => api.get<MinhaConta>("/auth/conta").then((r) => r.data),
 };
 
 // ------------------------------------------------------------------ fila
@@ -158,7 +160,9 @@ export const fila = {
       motivo?: MotivoFiltro;
       cena?: CenaPrevista;
       sem_sugestao?: boolean;
-      ordenar?: "antigas" | "recentes";
+      medidor?: string;
+      /** Vazio: score com `fila`, senao antigas. `antigas`/`recentes`: so pela data do lote. */
+      ordenar?: OrdemFila;
       pagina?: number;
       por_pagina?: number;
     } = {},
@@ -168,7 +172,13 @@ export const fila = {
   /** `fila` e `sem_sugestao` juntos dao 422: o legado e justamente o que nao tem fila. */
   proxima: (
     excluir: number[] = [],
-    filtro: { lote?: string; fila?: FilaSugerida; sem_sugestao?: boolean } = {},
+    filtro: {
+      lote?: string;
+      fila?: FilaSugerida;
+      sem_sugestao?: boolean;
+      medidor?: string;
+      nota?: string;
+    } = {},
   ) =>
     api
       .post<LeituraOut>("/fila-humana/proxima", null, {
@@ -251,6 +261,26 @@ function nomeDoArquivo(disposicao: string | undefined, padrao: string): string {
   return m?.[1] ?? padrao;
 }
 
+/** Baixa um arquivo de uma rota da API (com token) e devolve o nome salvo. */
+export async function baixar(rota: string, params: object, padrao: string): Promise<string> {
+  const r = await api.get<Blob>(rota, { params, responseType: "blob" });
+  const nome = nomeDoArquivo(r.headers["content-disposition"], padrao);
+  salvarBlob(r.data, nome);
+  return nome;
+}
+
+/** Entrega um blob ao navegador como download. */
+export function salvarBlob(dados: Blob, nome: string): void {
+  const url = URL.createObjectURL(dados);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = nome;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export const exportacoes = {
   /** Baixa o arquivo (a rota exige token, entao nao serve um link direto). */
   decisoes: async (filtro: FiltroExportacao) => {
@@ -275,9 +305,20 @@ export const quarentena = {
     severidade?: string;
     resolvido?: boolean;
     lote?: string;
+    medidor?: string;
+    leitura?: number;
     pagina?: number;
     por_pagina?: number;
   }) => api.get<PaginaQuarentena>("/quarentena", { params }).then((r) => r.data),
+  /** CSV do filtro da tela (mesmos parametros da listagem, sem pagina). */
+  exportar: (params: {
+    tipo?: string;
+    severidade?: string;
+    resolvido?: boolean;
+    lote?: string;
+    medidor?: string;
+    leitura?: number;
+  }) => baixar("/quarentena/exportar", params, "quarentena.csv"),
   resumo: () =>
     api
       .get<Record<string, { pendentes: number; resolvidos: number }>>("/quarentena/resumo")
@@ -307,8 +348,10 @@ export const metricas = {
   drift: () => api.get<MetricasDrift>("/metricas/drift").then((r) => r.data),
   autoAprovacao: () => api.get<AutoAprovacao>("/metricas/auto-aprovacao").then((r) => r.data),
   auditoria: () => api.get<ConcordanciaAuditoria>("/metricas/auditoria").then((r) => r.data),
-  sugestao: (politica?: string) =>
-    api.get<ConcordanciaSugestao>("/metricas/sugestao", { params: { politica } }).then((r) => r.data),
+  sugestao: (politica?: string, periodo: { de?: string; ate?: string } = {}) =>
+    api
+      .get<ConcordanciaSugestao>("/metricas/sugestao", { params: { politica, ...periodo } })
+      .then((r) => r.data),
 };
 
 // ------------------------------------------------------------------ painel de operacao
@@ -316,8 +359,13 @@ export type PainelOperacao = S["PainelOperacaoOut"];
 export type PeriodoPainel = PainelOperacao["periodo"];
 
 export const painel = {
-  operacao: (periodo: PeriodoPainel) =>
-    api.get<PainelOperacao>("/painel/operacao", { params: { periodo } }).then((r) => r.data),
+  /** `personalizado` exige `de` e `ate` (AAAA-MM-DD, dias de Recife). */
+  operacao: (periodo: PeriodoPainel, intervalo: { de?: string; ate?: string } = {}) =>
+    api
+      .get<PainelOperacao>("/painel/operacao", { params: { periodo, ...intervalo } })
+      .then((r) => r.data),
+  /** Lotes atrasados e em atencao (aviso no menu Lotes). */
+  prazo: () => api.get<ResumoPrazo>("/painel/prazo").then((r) => r.data),
 };
 
 // ------------------------------------------------------------------ auditoria amostral
@@ -329,9 +377,105 @@ export const auditoria = {
 };
 
 // ------------------------------------------------------------------ usuarios
+export type UsuarioNome = S["UsuarioNomeOut"];
+
 export const usuarios = {
   listar: () => api.get<UsuarioOut[]>("/usuarios").then((r) => r.data),
+  /** Supervisor e acima: id, nome e papel (filtros "decidido por" e "usuário"). */
+  nomes: () => api.get<UsuarioNome[]>("/usuarios/nomes").then((r) => r.data),
   criar: (dados: UsuarioIn) => api.post<UsuarioOut>("/usuarios", dados).then((r) => r.data),
   atualizar: (id: number, dados: UsuarioPatch) =>
     api.patch<UsuarioOut>(`/usuarios/${id}`, dados).then((r) => r.data),
+};
+
+// ------------------------------------------------------------------ leva B
+export type OrdemFila = "antigas" | "recentes" | "score";
+export type MinhaConta = S["MinhaContaOut"];
+export type ResumoPrazo = S["ResumoPrazoOut"];
+export type RegraPrazo = S["RegraPrazoOut"];
+export type LeituraConsulta = S["LeituraConsultaOut"];
+export type PaginaConsulta = S["Pagina_LeituraConsultaOut_"];
+export type SituacaoConsulta = LeituraConsulta["situacao"];
+export type LinhaDoTempo = S["LinhaDoTempoOut"];
+export type EventoLinhaDoTempo = S["EventoLinhaDoTempoOut"];
+export type ReaberturaOut = S["ReaberturaOut"];
+export type Divergencia = S["DivergenciaOut"];
+export type PaginaDivergencias = S["Pagina_DivergenciaOut_"];
+export type Atividade = S["AtividadeOut"];
+export type PaginaAtividades = S["Pagina_AtividadeOut_"];
+export type Saude = S["SaudeOut"];
+export type Retencao = S["RetencaoOut"];
+
+export type FiltroConsulta = {
+  medidor?: string;
+  lote?: string;
+  nota?: string;
+  situacao?: Exclude<SituacaoConsulta, "decidida">;
+  fila_sugerida?: FilaSugerida;
+  de?: string;
+  ate?: string;
+  periodo_por?: "ingestao" | "decisao";
+  decidido_por?: number;
+  leitura?: number;
+};
+export type OrdemConsulta = "ingestao" | "decisao" | "lote" | "situacao" | "nota";
+export type Direcao = "asc" | "desc";
+
+export const consulta = {
+  listar: (
+    filtro: FiltroConsulta & {
+      ordenar?: OrdemConsulta;
+      direcao?: Direcao;
+      pagina?: number;
+      por_pagina?: number;
+    },
+  ) => api.get<PaginaConsulta>("/leituras", { params: filtro }).then((r) => r.data),
+  exportar: (filtro: FiltroConsulta & { ordenar?: OrdemConsulta; direcao?: Direcao }) =>
+    baixar("/leituras/exportar", filtro, "consulta_leituras.csv"),
+  linhaDoTempo: (id: number) =>
+    api.get<LinhaDoTempo>(`/leituras/${id}/linha-do-tempo`).then((r) => r.data),
+  /** Supervisor: reabre a decisao. Analista: desfaz a propria decisao logo depois dela. */
+  reabrir: (id: number, motivo: string) =>
+    api.post<ReaberturaOut>(`/leituras/${id}/reabrir`, { motivo }).then((r) => r.data),
+};
+
+export const divergencias = {
+  listar: (params: {
+    situacao?: "pendente" | "reaberta" | "mantida" | "superada" | "todas";
+    lote?: string;
+    pagina?: number;
+    por_pagina?: number;
+  }) => api.get<PaginaDivergencias>("/divergencias", { params }).then((r) => r.data),
+  manter: (codigo: string, motivo?: string) =>
+    api.post(`/divergencias/${codigo}/manter`, { motivo: motivo || null }),
+  reabrir: (codigo: string, motivo: string) =>
+    api.post<ReaberturaOut>(`/divergencias/${codigo}/reabrir`, { motivo }).then((r) => r.data),
+};
+
+export const atividades = {
+  listar: (params: {
+    usuario?: number;
+    acao?: string;
+    de?: string;
+    ate?: string;
+    pagina?: number;
+    por_pagina?: number;
+  }) => api.get<PaginaAtividades>("/registro-atividades", { params }).then((r) => r.data),
+  acoes: () => api.get<string[]>("/registro-atividades/acoes").then((r) => r.data),
+};
+
+export const processamento = {
+  saude: () => api.get<Saude>("/processamento/saude").then((r) => r.data),
+  triagem: (loteId: number) =>
+    api.post<JobOut>(`/processamento/lotes/${loteId}/triagem`).then((r) => r.data),
+  recalcular: (loteId: number, politica?: string) =>
+    api
+      .post<JobOut>(`/processamento/lotes/${loteId}/recalcular`, { politica: politica || null })
+      .then((r) => r.data),
+  sortearAuditoria: () =>
+    api.post<Record<string, number>>("/processamento/auditoria/sortear").then((r) => r.data),
+  prazo: () => api.get<RegraPrazo>("/processamento/prazo").then((r) => r.data),
+  gravarPrazo: (regra: RegraPrazo) =>
+    api.put<RegraPrazo>("/processamento/prazo", regra).then((r) => r.data),
+  retencao: () => api.get<Retencao>("/processamento/retencao").then((r) => r.data),
 };

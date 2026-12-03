@@ -72,6 +72,20 @@ ROTAS = [
     ("POST", "/processamento/auditoria/sortear", Papel.ADMIN, None),
     ("GET", "/auth/conta", Papel.AUDITOR, None),
     ("GET", "/usuarios/nomes", Papel.SUPERVISOR, None),
+    (
+        "PUT",
+        "/processamento/prazo",
+        Papel.ADMIN,
+        {"ancora": "dia_da_extracao", "horas": 48, "atencao_horas": 6, "hipotese": True},
+    ),
+    ("POST", "/processamento/lotes/1/recalcular", Papel.ADMIN, {}),
+    (
+        "POST",
+        "/divergencias/00000000-0000-4000-8000-000000000000/reabrir",
+        Papel.SUPERVISOR,
+        {"motivo": "teste"},
+    ),
+    ("GET", "/registro-atividades/acoes", Papel.ADMIN, None),
 ]
 ORDEM = {Papel.AUDITOR: 1, Papel.SUPERVISOR: 2, Papel.ADMIN: 3}
 # Excecao a hierarquia: admin ve o kappa das rodadas cegas, entao nao rotula nelas.

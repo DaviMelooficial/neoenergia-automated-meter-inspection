@@ -134,7 +134,8 @@ def retencao(executar: bool) -> int:
         except retencao_mod.RetencaoDesligada as erro:
             log.error("%s", erro)
             return 1
-        sessao.commit()
+        sessao.commit()  # o evento e a anonimizacao primeiro; os arquivos so depois
+    retencao_mod.remover_arquivos(r.chaves)
     print(
         f"retencao aplicada: {r.lotes} lotes, {r.fotos} fotos removidas, {r.medidores} "
         f"medidores anonimizados, {r.acessos} acessos sem IP"

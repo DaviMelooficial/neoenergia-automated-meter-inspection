@@ -141,9 +141,12 @@ def _dia_recife(coluna):
 
 
 def _no_periodo(j: Janela):
+    # fim exclusivo: no personalizado `ate` e a meia-noite seguinte ao ultimo dia (ou agora);
+    # nos fixos e agora (o instante seguinte, para nao perder a decisao deste microssegundo)
+    fim = j.ate if j.periodo == "personalizado" else j.ate + timedelta(microseconds=1)
     return and_(
         RevisaoHumana.criado_em >= j.de,
-        RevisaoHumana.criado_em <= j.ate,
+        RevisaoHumana.criado_em < fim,
         usuario_real(RevisaoHumana.usuario_id),
     )
 
@@ -339,7 +342,11 @@ def prazo(db: Session, agora: datetime) -> dict[str, Any]:
         return base | {"status": "sem_data"}
 
     def inicio(lt: Lote) -> datetime:
-        return _inicio_do_lote(lt) if lt.data_extracao is not None else _ancora(lt, regra)
+        """De onde contam a idade e o "desde": a ancora da regra (na de importacao, a chegada
+        do lote); nas de extracao, a hora da extracao quando o nome traz."""
+        if regra.ancora == "importacao" or lt.data_extracao is None:
+            return _ancora(lt, regra)
+        return _inicio_do_lote(lt)
 
     lote, n = min(datados, key=lambda x: (_vencimento(x[0], regra), inicio(x[0]), x[0].id))
     vence = _vencimento(lote, regra)

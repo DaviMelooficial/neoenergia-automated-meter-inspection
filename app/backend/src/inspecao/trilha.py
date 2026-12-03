@@ -27,6 +27,7 @@ EVENTOS_DE_ACESSO: tuple[str, ...] = (
     EventoAcesso.LOTE_DESCARTADO.value,
 )
 # sem repeticao: lote_descartado existe nas duas fontes
+JANELA_DESCARTE_S = 60
 ACOES = list(dict.fromkeys([a.value for a in AcaoAdmin] + list(EVENTOS_DE_ACESSO)))
 
 
@@ -82,6 +83,10 @@ def _uniao():
             EventoAdmin.acao == AcaoAdmin.LOTE_DESCARTADO.value,
             func.concat("lote:", EventoAdmin.alvo_id) == LogAcesso.identificador,
             EventoAdmin.usuario_id == LogAcesso.usuario_id,
+            # o mesmo descarte grava as duas linhas na mesma transacao: janela curta, para um
+            # descarte antigo do mesmo lote (enviado de novo e descartado de novo) nao sumir
+            func.abs(func.extract("epoch", EventoAdmin.criado_em - LogAcesso.criado_em))
+            < JANELA_DESCARTE_S,
         ),
     )
     return union_all(admin, acesso).subquery()

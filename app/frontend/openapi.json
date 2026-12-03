@@ -3745,7 +3745,7 @@
      "usuarios"
     ],
     "summary": "Nomes",
-    "description": "Id, nome e papel de todos (sem e-mail): o filtro \"decidido por\" da Consulta e do\nregistro de atividades.",
+    "description": "Id e nome de todos (sem e-mail): o filtro \"decidido por\" da Consulta e do registro de\natividades. Papel e situacao so para o admin.",
     "operationId": "nomes_usuarios_nomes_get",
     "responses": {
      "200": {
@@ -10886,19 +10886,33 @@
       "title": "Nome"
      },
      "papel": {
-      "$ref": "#/components/schemas/Papel"
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Papel"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "so para o admin"
      },
      "ativo": {
-      "type": "boolean",
-      "title": "Ativo"
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ativo",
+      "description": "so para o admin"
      }
     },
     "type": "object",
     "required": [
      "id",
-     "nome",
-     "papel",
-     "ativo"
+     "nome"
     ],
     "title": "UsuarioNomeOut"
    },

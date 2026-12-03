@@ -32,11 +32,17 @@ def listar(db: DB, _: Admin) -> list[UsuarioOut]:
 
 
 @router.get("/nomes", response_model=list[UsuarioNomeOut])
-def nomes(db: DB, _: Supervisor) -> list[UsuarioNomeOut]:
-    """Id, nome e papel de todos (sem e-mail): o filtro "decidido por" da Consulta e do
-    registro de atividades."""
+def nomes(db: DB, usuario: Supervisor) -> list[UsuarioNomeOut]:
+    """Id e nome de todos (sem e-mail): o filtro "decidido por" da Consulta e do registro de
+    atividades. Papel e situacao so para o admin."""
+    admin = Papel(usuario.papel) is Papel.ADMIN
     return [
-        UsuarioNomeOut(id=u.id, nome=u.nome, papel=u.papel, ativo=u.ativo)
+        UsuarioNomeOut(
+            id=u.id,
+            nome=u.nome,
+            papel=u.papel if admin else None,
+            ativo=u.ativo if admin else None,
+        )
         for u in db.scalars(select(Usuario).order_by(Usuario.nome)).all()
     ]
 

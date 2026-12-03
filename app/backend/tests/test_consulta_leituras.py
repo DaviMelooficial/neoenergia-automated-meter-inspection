@@ -173,7 +173,7 @@ def test_exportar_consulta_csv(client, db_session, reais, lote_b, nunca):
     evento = db_session.scalar(select(EventoAdmin).where(EventoAdmin.acao == "exportacao"))
     assert evento.alvo_tipo == "consulta" and evento.usuario_id == reais["supervisor"].id
     assert evento.detalhe["linhas"] == 1
-    assert evento.detalhe["filtros"]["lote"] == lote_b.nome
+    assert evento.detalhe["filtros"] == ["lote"]  # so os nomes, sem valores
 
 
 # ------------------------------------------------------------------ reabrir

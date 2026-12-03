@@ -36,6 +36,7 @@ from sqlalchemy import (
     exists,
     false,
     func,
+    literal,
     literal_column,
     select,
     true,
@@ -79,6 +80,8 @@ REPROVADAS = (
     StatusLeitura.REJEITADA_QUALIDADE.value,
 )
 HUMANAS = (StatusLeitura.APROVADA_HUMANO.value, StatusLeitura.REPROVADA_HUMANO.value)
+# `sem_foto` (estado antigo, anterior a solucao v2) e leitura que espera a fila Sem foto.
+PENDENTES = (StatusLeitura.FILA_HUMANA.value, StatusLeitura.SEM_FOTO.value)
 SITUACAO_OCULTA = "decidida"
 BARRA = literal_column("'/'")
 
@@ -157,9 +160,35 @@ def _ultima_revisao():
     )
 
 
-def consulta_base(filtro: FiltroConsulta, ve_tudo: bool):
-    """SELECT da consulta, sem ordem nem pagina. `ve_tudo`: admin (nada oculto)."""
+def decidiu(coluna_leitura_id, usuario_id: int | None):
+    """A pessoa tem revisao na leitura: ela sempre ve a propria decisao."""
+    if usuario_id is None:
+        return false()
+    return exists().where(
+        RevisaoHumana.leitura_id == coluna_leitura_id, RevisaoHumana.usuario_id == usuario_id
+    )
+
+
+def _transicao_final():
+    """A linha do historico em que a leitura entrou no status atual: a data da decisao
+    automatica antiga (a mesma regra da exportacao de decisoes)."""
+    return (
+        select(HistoricoStatus.criado_em)
+        .where(
+            HistoricoStatus.leitura_id == Leitura.id,
+            HistoricoStatus.status == Leitura.status_atual,
+        )
+        .order_by(HistoricoStatus.id.desc())
+        .limit(1)
+        .lateral("transicao")
+    )
+
+
+def consulta_base(filtro: FiltroConsulta, ve_tudo: bool, usuario_id: int | None = None):
+    """SELECT da consulta, sem ordem nem pagina. `ve_tudo`: admin (nada oculto). `usuario_id`:
+    quem consulta (a propria decisao nunca fica oculta)."""
     rev = _ultima_revisao()
+    hist = _transicao_final()
     medidores = (
         select(
             func.string_agg(
@@ -170,9 +199,14 @@ def consulta_base(filtro: FiltroConsulta, ve_tudo: bool):
         .scalar_subquery()
     )
     decidida = Leitura.status_atual.in_(STATUS_DECIDIDOS)
-    oculta = false() if ve_tudo else and_(decidida, auditoria_pendente(Leitura.id))
+    oculta = (
+        false()
+        if ve_tudo
+        else and_(decidida, auditoria_pendente(Leitura.id), ~decidiu(Leitura.id, usuario_id))
+    )
     humana = Leitura.status_atual.in_(HUMANAS)
-    decidido_em = case((humana, rev.c.criado_em), else_=None)
+    # humana: a ultima revisao; automatica antiga: a transicao para o status final
+    decidido_em = case((humana, rev.c.criado_em), (decidida, hist.c.criado_em), else_=None)
     reaberturas = (
         select(func.count())
         .select_from(HistoricoStatus)
@@ -204,6 +238,7 @@ def consulta_base(filtro: FiltroConsulta, ve_tudo: bool):
         .select_from(Leitura)
         .join(Lote, Lote.id == Leitura.lote_id)
         .outerjoin(rev, true())
+        .outerjoin(hist, true())
         .outerjoin(Usuario, and_(Usuario.id == rev.c.usuario_id, humana))
     )
     nao_oculta = ~oculta if not ve_tudo else true()
@@ -221,9 +256,10 @@ def consulta_base(filtro: FiltroConsulta, ve_tudo: bool):
     if f.nota:
         consulta = consulta.where(Leitura.nota_codigo == f.nota)
     if f.fila_sugerida:
-        consulta = consulta.where(Leitura.fila_sugerida == f.fila_sugerida.value)
+        # a oculta sai sem a fila sugerida (score): o filtro nao pode dize-la
+        consulta = consulta.where(Leitura.fila_sugerida == f.fila_sugerida.value, nao_oculta)
     if f.situacao == "pendente":
-        consulta = consulta.where(Leitura.status_atual == StatusLeitura.FILA_HUMANA.value)
+        consulta = consulta.where(Leitura.status_atual.in_(PENDENTES))
     elif f.situacao == "em_processamento":
         consulta = consulta.where(Leitura.status_atual.in_(STATUS_EM_PROCESSAMENTO))
     elif f.situacao == "aprovada":
@@ -234,8 +270,8 @@ def consulta_base(filtro: FiltroConsulta, ve_tudo: bool):
         consulta = consulta.where(humana, rev.c.usuario_id == f.decidido_por, nao_oculta)
     if f.de is not None or f.ate is not None:
         if f.periodo_por == "decisao":
-            coluna = rev.c.criado_em
-            consulta = consulta.where(humana, nao_oculta)
+            coluna = decidido_em
+            consulta = consulta.where(decidida, nao_oculta)
         else:
             coluna = Leitura.criado_em
         if f.de is not None:
@@ -264,7 +300,7 @@ def _ordem(ordem: Ordem, direcao: Literal["asc", "desc"], oculta, decidido_em) -
 
 
 def situacao_de(status: str) -> str:
-    if status == StatusLeitura.FILA_HUMANA.value:
+    if status in PENDENTES:
         return "pendente"
     if status in APROVADAS:
         return "aprovada"
@@ -276,6 +312,7 @@ def situacao_de(status: str) -> str:
 def item(r) -> dict[str, Any]:
     oculta = bool(r.oculta)
     humana = r.status_atual in HUMANAS and not oculta
+    decidida = r.status_atual in STATUS_DECIDIDOS and not oculta
     motivo = r.motivo if humana else None
     return {
         "id": r.id,
@@ -290,7 +327,7 @@ def item(r) -> dict[str, Any]:
         "ingerido_em": r.ingerido_em,
         "decidido_por_id": r.decidido_por_id if humana else None,
         "decidido_por_nome": r.decidido_por_nome if humana else None,
-        "decidido_em": r.decidido_em if humana else None,
+        "decidido_em": r.decidido_em if decidida else None,
         "motivo_analista": (
             MOTIVO_REPROVACAO_PARA_ANALISTA[MotivoReprovacao(motivo)] if motivo else None
         ),
@@ -307,8 +344,9 @@ def listar(
     direcao: Literal["asc", "desc"] = "desc",
     pagina: int = 1,
     por_pagina: int = 50,
+    usuario_id: int | None = None,
 ) -> tuple[int, list[dict[str, Any]]]:
-    consulta, oculta, decidido_em = consulta_base(filtro, ve_tudo)
+    consulta, oculta, decidido_em = consulta_base(filtro, ve_tudo, usuario_id)
     total = db.scalar(select(func.count()).select_from(consulta.subquery())) or 0
     linhas = db.execute(
         consulta.order_by(*_ordem(ordem, direcao, oculta, decidido_em))
@@ -318,14 +356,23 @@ def listar(
     return int(total), [item(r) for r in linhas]
 
 
-def contar(db: Session, filtro: FiltroConsulta, ve_tudo: bool) -> int:
-    consulta, _, _ = consulta_base(filtro, ve_tudo)
+def contar(
+    db: Session, filtro: FiltroConsulta, ve_tudo: bool, usuario_id: int | None = None
+) -> int:
+    consulta, _, _ = consulta_base(filtro, ve_tudo, usuario_id)
     return int(db.scalar(select(func.count()).select_from(consulta.subquery())) or 0)
 
 
-def todas(db: Session, filtro: FiltroConsulta, ve_tudo: bool, ordem, direcao):
+def todas(
+    db: Session,
+    filtro: FiltroConsulta,
+    ve_tudo: bool,
+    ordem,
+    direcao,
+    usuario_id: int | None = None,
+):
     """Todas as linhas do filtro, em streaming (exportacao)."""
-    consulta, oculta, decidido_em = consulta_base(filtro, ve_tudo)
+    consulta, oculta, decidido_em = consulta_base(filtro, ve_tudo, usuario_id)
     for r in db.execute(
         consulta.order_by(*_ordem(ordem, direcao, oculta, decidido_em)).execution_options(
             yield_per=1000
@@ -356,12 +403,17 @@ def _motivo_v22(motivo: str | None):
     return MOTIVO_REPROVACAO_PARA_ANALISTA[MotivoReprovacao(motivo)] if motivo else None
 
 
-def linha_do_tempo(db: Session, leitura: Leitura, ve_tudo: bool) -> dict[str, Any]:
+def linha_do_tempo(
+    db: Session, leitura: Leitura, ve_tudo: bool, usuario_id: int | None = None
+) -> dict[str, Any]:
     """Historico de status, revisoes, auditorias e tratamentos de divergencia, em ordem de
     tempo, com quem fez cada coisa. Decisao oculta (auditoria pendente, quem nao e admin): so
     os eventos ate a leitura entrar na fila, sem decisao, revisao nem auditoria."""
     decidida = leitura.status_atual in STATUS_DECIDIDOS
-    oculta = not ve_tudo and decidida and tem_auditoria_pendente(db, leitura.id)
+    autor = usuario_id is not None and bool(
+        db.scalar(select(decidiu(literal(leitura.id), usuario_id)))
+    )
+    oculta = not ve_tudo and not autor and decidida and tem_auditoria_pendente(db, leitura.id)
     historico = db.scalars(
         select(HistoricoStatus)
         .where(HistoricoStatus.leitura_id == leitura.id)
@@ -704,8 +756,20 @@ def divergencia_pendente(db: Session, codigo) -> tuple[int, int] | None:
     return (r.auditoria_id, r.leitura_id) if r is not None else None
 
 
-def manter(db: Session, auditoria_id: int, leitura_id: int, usuario: Usuario, motivo: str | None):
-    """Registra que a decisao do analista fica (sem commit)."""
+def manter(db: Session, codigo, usuario: Usuario, motivo: str | None) -> bool:
+    """Registra que a decisao do analista fica (sem commit). Trava a leitura antes de conferir
+    que a divergencia segue pendente: um `reabrir` concorrente (que trava a mesma linha) ou
+    termina antes, e a divergencia deixa de estar pendente, ou espera esta. False: nao ha mais
+    divergencia pendente com esse codigo."""
+    achada = divergencia_pendente(db, codigo)
+    if achada is None:
+        return False
+    db.execute(select(Leitura.id).where(Leitura.id == achada[1]).with_for_update())
+    # relida depois da trava (consulta SQL, nao o mapa de identidade: ve o que ja foi commitado)
+    achada = divergencia_pendente(db, codigo)
+    if achada is None:
+        return False
+    auditoria_id, leitura_id = achada
     db.add(
         TratamentoDivergencia(
             auditoria_id=auditoria_id, acao="mantida", usuario_id=usuario.id, motivo=motivo
@@ -720,6 +784,7 @@ def manter(db: Session, auditoria_id: int, leitura_id: int, usuario: Usuario, mo
         leitura_id,
         {"auditoria_id": auditoria_id, **({"motivo": motivo} if motivo else {})},
     )
+    return True
 
 
 def decisoes_do_dia(db: Session, usuario_id: int, agora: datetime) -> dict[str, int]:

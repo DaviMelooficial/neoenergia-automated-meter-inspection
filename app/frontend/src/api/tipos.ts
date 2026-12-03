@@ -1147,8 +1147,8 @@ export interface paths {
         };
         /**
          * Nomes
-         * @description Id, nome e papel de todos (sem e-mail): o filtro "decidido por" da Consulta e do
-         *     registro de atividades.
+         * @description Id e nome de todos (sem e-mail): o filtro "decidido por" da Consulta e do registro de
+         *     atividades. Papel e situacao so para o admin.
          */
         get: operations["nomes_usuarios_nomes_get"];
         put?: never;
@@ -3639,9 +3639,13 @@ export interface components {
             id: number;
             /** Nome */
             nome: string;
-            papel: components["schemas"]["Papel"];
-            /** Ativo */
-            ativo: boolean;
+            /** @description so para o admin */
+            papel?: components["schemas"]["Papel"] | null;
+            /**
+             * Ativo
+             * @description so para o admin
+             */
+            ativo?: boolean | null;
         };
         /** UsuarioOut */
         UsuarioOut: {

@@ -240,7 +240,9 @@ def test_retencao_aplicar(db_session, contas, tmp_path):
         retencao.aplicar(db_session, True, 0, agora, storage)
 
     r = retencao.aplicar(db_session, True, 90, agora, storage)
-    assert r.fotos >= 1 and not storage.existe(foto.caminho_storage)
+    assert r.fotos >= 1 and storage.existe(foto.caminho_storage)  # so depois do commit
+    retencao.remover_arquivos(r.chaves, storage)
+    assert not storage.existe(foto.caminho_storage)
     numero = db_session.scalar(
         select(LeituraMedidor.numero).where(LeituraMedidor.leitura_id == decidida.id)
     )

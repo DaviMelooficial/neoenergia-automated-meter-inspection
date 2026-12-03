@@ -90,7 +90,7 @@ def listar_leituras(
     periodo pela ingestao ou pela decisao, quem decidiu) e ordenacao. Leitura com auditoria
     amostral pendente sai como `decidida`, sem a decisao, para quem nao e admin."""
     total, itens = consulta.listar(
-        db, filtro, eh_admin(usuario), ordenar, direcao, pagina, por_pagina
+        db, filtro, eh_admin(usuario), ordenar, direcao, pagina, por_pagina, usuario.id
     )
     return Pagina(itens=itens, total=total, pagina=pagina, por_pagina=por_pagina)
 
@@ -127,9 +127,11 @@ def exportar_leituras(
     """O resultado da consulta em CSV (`;`, UTF-8 com BOM, protecao de formula), com a mesma
     regra de visibilidade da tela. Fica na trilha de atividades com os filtros e a quantidade
     de linhas."""
-    ve_tudo = eh_admin(usuario)  # antes do commit: depois dele o usuario expira
-    # Filtros usados e quantas linhas sairam (contadas antes do streaming, na mesma regra).
-    linhas_exportadas = consulta.contar(db, filtro, ve_tudo)
+    # antes do commit: depois dele o usuario expira
+    ve_tudo, usuario_id = eh_admin(usuario), usuario.id
+    # Quais filtros (so os NOMES: o valor do medidor e dado pessoal que a retencao anonimiza, e
+    # a trilha e append-only) e quantas linhas sairam (contadas antes do streaming).
+    linhas_exportadas = consulta.contar(db, filtro, ve_tudo, usuario_id)
     trilha.registrar(
         db,
         usuario.id,
@@ -137,7 +139,9 @@ def exportar_leituras(
         "consulta",
         None,
         {
-            "filtros": {k: str(v) for k, v in vars(filtro).items() if v is not None},
+            "filtros": sorted(
+                k for k, v in vars(filtro).items() if v is not None and k != "periodo_por"
+            ),
             "ordenar": ordenar,
             "direcao": direcao,
             "linhas": linhas_exportadas,
@@ -146,7 +150,7 @@ def exportar_leituras(
     db.commit()
 
     def linhas():
-        for i in consulta.todas(db, filtro, ve_tudo, ordenar, direcao):
+        for i in consulta.todas(db, filtro, ve_tudo, ordenar, direcao, usuario_id):
             yield [
                 i["id"],
                 i["lote"],
@@ -178,7 +182,9 @@ def linha_do_tempo(leitura_id: int, db: DB, usuario: Supervisor) -> LinhaDoTempo
     """Quem fez o que e quando: historico de status, revisoes, auditorias e tratamentos de
     divergencia. Com auditoria pendente (e quem nao e admin), so os eventos sem decisao."""
     leitura = _leitura(db, leitura_id)
-    return LinhaDoTempoOut.model_validate(consulta.linha_do_tempo(db, leitura, eh_admin(usuario)))
+    return LinhaDoTempoOut.model_validate(
+        consulta.linha_do_tempo(db, leitura, eh_admin(usuario), usuario.id)
+    )
 
 
 def _reabrir(
@@ -266,10 +272,12 @@ def manter_divergencia(
 ) -> None:
     """A decisao do analista fica: registra o tratamento `mantida` (quem, quando e o motivo,
     se dado) e a trilha de atividades."""
-    auditoria_id, leitura_id = _divergencia(db, codigo)
     try:
-        consulta.manter(db, auditoria_id, leitura_id, usuario, dados.motivo)
+        mantida = consulta.manter(db, codigo, usuario, dados.motivo)
     except IntegrityError:
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, DIVERGENCIA_INDISPONIVEL) from None
+    if not mantida:
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, DIVERGENCIA_INDISPONIVEL)
     db.commit()

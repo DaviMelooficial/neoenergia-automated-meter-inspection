@@ -206,9 +206,16 @@ def sortear_decididas(db: Session, commit_por_item: bool = False) -> int:
         .where(AuditoriaAmostral.revisao_id == RevisaoHumana.id)
         .exists()
     )
+    from inspecao.estados import revisao_substituida
+
     revisoes = db.scalars(
         select(RevisaoHumana)
-        .where(sem_auditoria, usuario_real(RevisaoHumana.usuario_id))
+        .where(
+            sem_auditoria,
+            usuario_real(RevisaoHumana.usuario_id),
+            # decisao reaberta ou desfeita deixou de existir: nao vai para a auditoria
+            ~revisao_substituida(RevisaoHumana.id, RevisaoHumana.leitura_id),
+        )
         .order_by(RevisaoHumana.id)
     ).all()
     n = 0

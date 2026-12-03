@@ -58,8 +58,8 @@ class UsuarioOut(_ORM):
 class UsuarioNomeOut(BaseModel):
     id: int
     nome: str
-    papel: Papel
-    ativo: bool
+    papel: Papel | None = Field(default=None, description="so para o admin")
+    ativo: bool | None = Field(default=None, description="so para o admin")
 
 
 class TrocarSenhaIn(BaseModel):

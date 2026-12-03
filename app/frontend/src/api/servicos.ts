@@ -1,5 +1,5 @@
 /** Funcoes tipadas da API. Os tipos vem de `tipos.ts`, gerado do OpenAPI. */
-import { api } from "./client";
+import { api, renovarToken } from "./client";
 import type { components } from "./tipos";
 
 type S = components["schemas"];
@@ -55,6 +55,9 @@ export const motivoComSignificado = (l: ComSugestao) => l.motivo_com_significado
  * backend, motivo sem significado (so politica com cena chega a `false`). */
 export const previstaSemDisplay = (l: ComSugestao) =>
   l.cena_prevista === "sem_display" && l.motivo_com_significado === false;
+
+/** 300 MB a 1 Mbit/s levam ~40 min; acima de 20 min o envio e cancelado com erro claro. */
+export const TEMPO_MAXIMO_ENVIO_MS = 20 * 60 * 1000;
 
 export const ORDEM_PAPEL: Record<Papel, number> = { auditor: 1, supervisor: 2, admin: 3 };
 
@@ -200,18 +203,24 @@ export const operacao = {
   /** Detalhe do lote (supervisor+): quarentena por tipo, o que um reprocessamento apagaria e
    * o ultimo job de ingestao. */
   lote: (id: number) => api.get<LoteDetalheOut>(`/lotes/${id}`).then((r) => r.data),
-  /** ZIP da pasta do lote, `<lote>.zip`. `aoProgredir` recebe de 0 a 1 do envio. */
-  importarLote: (arquivo: File, aoProgredir?: (fracao: number) => void) => {
-    const corpo = new FormData();
-    corpo.append("arquivo", arquivo, arquivo.name);
+  /** ZIP da pasta do lote, `<lote>.zip`, como corpo bruto (a API le em streaming).
+   * `aoProgredir` recebe de 0 a 1 do envio. O token e renovado antes de comecar: um envio
+   * de minutos nao pode vencer no meio (e o arquivo nunca e reenviado sozinho). */
+  importarLote: async (arquivo: File, aoProgredir?: (fracao: number) => void) => {
+    await renovarToken();
     return api
-      .post<UploadLoteOut>("/lotes/upload", corpo, {
+      .post<UploadLoteOut>("/lotes/upload", arquivo, {
+        params: { nome: arquivo.name },
+        headers: { "Content-Type": "application/zip" },
+        timeout: TEMPO_MAXIMO_ENVIO_MS,
         onUploadProgress: (e) => {
           if (aoProgredir && e.total) aoProgredir(e.loaded / e.total);
         },
       })
       .then((r) => r.data);
   },
+  /** Admin: apaga o lote cuja importacao falhou (registro e arquivos), para reenviar. */
+  descartarLote: (id: number) => api.delete(`/lotes/${id}`),
   /** Admin: ingere de novo a partir dos arquivos do servidor. Lote com decisao humana: 409. */
   reprocessarLote: (lote: string) =>
     api.post<JobOut>("/ingest/batch", { lote, reprocessar: true }).then((r) => r.data),

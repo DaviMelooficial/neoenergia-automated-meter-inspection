@@ -64,6 +64,8 @@ class EventoAcesso(StrEnum):
     REFRESH = "refresh"
     REFRESH_REUSO = "refresh_reuso"
     SENHA_ALTERADA = "senha_alterada"
+    # Trilha administrativa (sem migracao: a mesma tabela append-only do acesso).
+    LOTE_DESCARTADO = "lote_descartado"
 
 
 class StatusJob(StrEnum):
@@ -202,6 +204,7 @@ class AcaoAdmin(StrEnum):
     SENHA_REDEFINIDA = "senha_redefinida"
     LOTE_IMPORTADO = "lote_importado"
     LOTE_REPROCESSADO = "lote_reprocessado"  # ingestao de novo a partir dos arquivos
+    LOTE_DESCARTADO = "lote_descartado"  # tambem em log_acesso (descartes anteriores a leva B)
     TRIAGEM_REPROCESSADA = "triagem_reprocessada"
     SUGESTOES_RECALCULADAS = "sugestoes_recalculadas"
     AUDITORIA_SORTEADA = "auditoria_sorteada"

@@ -158,6 +158,7 @@ class PerdasReprocessamentoOut(BaseModel):
     revisoes: int
     auditorias: int
     rotulos: int
+    quarentena_resolvida: int
 
 
 class LoteDetalheOut(LoteOut):
@@ -592,7 +593,7 @@ class ResolverLoteQuarentenaOut(BaseModel):
 
 
 class IngestBatchIn(BaseModel):
-    lote: str = Field(pattern=r"^PSP_EXTRATLEITIMPL_\d{6}_\d{4}$")
+    lote: str = Field(pattern=r"^PSP_EXTRATLEITIMPL_[0-9]{6}_[0-9]{4}$")
     reprocessar: bool = False
 
 

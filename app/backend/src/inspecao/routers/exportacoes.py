@@ -9,6 +9,7 @@ final (decisao automatica, anterior a solucao v2).
 
 import csv
 import io
+import logging
 import os
 import tempfile
 from collections.abc import Iterator
@@ -49,6 +50,7 @@ from inspecao.models import (
     Usuario,
 )
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/exportacoes", tags=["exportacoes"])
 DB = Annotated[Session, Depends(get_db)]
 
@@ -132,9 +134,11 @@ def _consulta(lote: str | None, de: date | None, ate: date | None, todas: bool):
     decidido_em = case((humana, rev.c.criado_em), (decidida, hist.c.criado_em), else_=None).label(
         "decidido_em"
     )
+    # So a bloqueante ainda pendente: a resolvida pelo supervisor ja foi tratada.
     bloqueante = exists().where(
         Quarentena.leitura_id == Leitura.id,
         Quarentena.severidade == Severidade.BLOQUEANTE.value,
+        Quarentena.resolvido.is_(False),
     )
     consulta = (
         select(
@@ -177,13 +181,23 @@ def _consulta(lote: str | None, de: date | None, ate: date | None, todas: bool):
     return consulta.order_by(Lote.data_extracao, Lote.nome, Leitura.linha_csv)
 
 
+def _rotulo_motivo(motivo: str | None) -> str:
+    """Motivo no vocabulario do analista. Valor fora do enum (dado antigo) nao corta o
+    arquivo no meio do streaming: sai cru, com aviso no log."""
+    if not motivo:
+        return ""
+    try:
+        return ROTULO_MOTIVO[MOTIVO_REPROVACAO_PARA_ANALISTA[MotivoReprovacao(motivo)]]
+    except (ValueError, KeyError):
+        log.warning("exportacao: motivo fora do vocabulario: %r (sai o valor gravado)", motivo)
+        return motivo
+
+
 def _linha(r) -> list[Any]:
     (lote, linha, medidores, id_foto, arquivo, nota, st, motivo, obs, analista, quando,
      em_lote, fila, bloqueante) = r  # fmt: skip
     decidida = st in STATUS_DECIDIDOS
-    rotulo_motivo = (
-        ROTULO_MOTIVO[MOTIVO_REPROVACAO_PARA_ANALISTA[MotivoReprovacao(motivo)]] if motivo else ""
-    )
+    rotulo_motivo = _rotulo_motivo(motivo)
     if decidida and st not in HUMANOS:
         analista = DECISAO_AUTOMATICA
     return [
@@ -206,7 +220,7 @@ def _linha(r) -> list[Any]:
 
 def _linhas(db: Session, consulta) -> Iterator[list[Any]]:
     for r in db.execute(consulta.execution_options(yield_per=LOTE_LEITURA)):
-        yield [_seguro(v) for v in _linha(r)]
+        yield _linha(r)
 
 
 def _csv(linhas: Iterator[list[Any]]) -> Iterator[bytes]:
@@ -218,6 +232,7 @@ def _csv(linhas: Iterator[list[Any]]) -> Iterator[bytes]:
     buffer.seek(0)
     buffer.truncate()
     for i, linha in enumerate(linhas, start=1):
+        linha = [_seguro(v) for v in linha]
         quando = linha[10]
         linha[10] = quando.strftime(FORMATO_DATA) if quando else ""
         escritor.writerow(linha)
@@ -230,11 +245,19 @@ def _csv(linhas: Iterator[list[Any]]) -> Iterator[bytes]:
 
 
 def _xlsx(linhas: Iterator[list[Any]]) -> str:
-    """Grava num temporario (write_only: uma linha por vez na memoria) e devolve o caminho."""
+    """Grava num temporario (write_only: uma linha por vez na memoria) e devolve o caminho.
+
+    Sem o prefixo ' do CSV (no XLSX ele apareceria): texto que pareceria formula vai numa
+    celula forcada como texto (`data_type = 's'`), que o Excel nao calcula."""
     livro = Workbook(write_only=True)
     aba = livro.create_sheet("Decisões")
     aba.append(COLUNAS)
     for linha in linhas:
+        for i, valor in enumerate(linha):
+            if isinstance(valor, str) and _seguro(valor) != valor:
+                celula = WriteOnlyCell(aba, value=valor)
+                celula.data_type = "s"
+                linha[i] = celula
         quando = linha[10]
         if quando is not None:
             celula = WriteOnlyCell(aba, value=quando)

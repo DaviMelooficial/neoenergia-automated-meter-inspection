@@ -8,6 +8,7 @@ from tests.conftest import RAIZ_BACKEND
 
 ANTES = "c9a1e5b3d742"
 LOTE = "PSP_EXTRATLEITIMPL_990226_0011"
+LOTE_VAZIO = "PSP_EXTRATLEITIMPL_990226_0012"
 COLUNAS = {"status_processamento", "erro_resumido", "contagens", "importado_por", "importado_em"}
 
 
@@ -40,6 +41,14 @@ def test_upgrade_e_downgrade_com_dados():
                     "total_fotos_disco) VALUES (:n, 'x.csv', :z, 2, 2) RETURNING id"
                 ),
                 {"n": LOTE, "z": "0" * 64},
+            )
+            vazio_id = c.scalar(
+                text(
+                    "INSERT INTO lotes (nome, csv_nome, checksum_csv, total_linhas, "
+                    "total_fotos_disco) VALUES (:n, 'x.csv', :z, 0, 0) "
+                    "RETURNING id"
+                ),
+                {"n": LOTE_VAZIO, "z": "1" * 64},
             )
             ids = []
             for linha in (2, 3):
@@ -92,6 +101,9 @@ def test_upgrade_e_downgrade_com_dados():
                 ),
                 {"l": lote_id},
             ).one()
+            vazio = c.scalar(text("SELECT contagens FROM lotes WHERE id = :l"), {"l": vazio_id})
+        assert vazio["quarentena_por_severidade"] == {"bloqueante": 0, "informativo": 0}
+        assert vazio["quarentena_por_tipo"] == {} and vazio["sem_foto"] == 0
         assert st == "concluido"
         assert (erro, por, em) == (None, None, None)
         assert contagens == {
@@ -99,6 +111,9 @@ def test_upgrade_e_downgrade_com_dados():
             "medidores": 2,
             "fotos": 2,
             "fotos_orfas": 1,
+            "fotos_ausentes": 0,
+            "sem_foto": 1,
+            "para_triagem": 1,
             "quarentena_por_severidade": {"bloqueante": 1, "informativo": 2},
             "quarentena_por_tipo": {"nota_exige_sem_foto": 1, "foto_orfa": 2},
         }
@@ -124,4 +139,6 @@ def test_upgrade_e_downgrade_com_dados():
         engine.dispose()
         command.upgrade(cfg, "head")
         with engine.begin() as c:
-            c.execute(text("DELETE FROM lotes WHERE nome = :n"), {"n": LOTE})
+            c.execute(
+                text("DELETE FROM lotes WHERE nome IN (:n, :v)"), {"n": LOTE, "v": LOTE_VAZIO}
+            )

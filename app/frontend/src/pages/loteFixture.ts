@@ -35,7 +35,7 @@ export function detalheFicticio(extra: Partial<LoteDetalheOut> = {}): LoteDetalh
       { tipo: "nota_exige_sem_foto", severidade: "bloqueante", pendentes: 3, resolvidos: 1 },
       { tipo: "foto_orfa", severidade: "informativo", pendentes: 7, resolvidos: 0 },
     ],
-    perdas_reprocessamento: { revisoes: 0, auditorias: 0, rotulos: 0 },
+    perdas_reprocessamento: { revisoes: 0, auditorias: 0, rotulos: 0, quarentena_resolvida: 0 },
     pode_reprocessar: true,
     arquivos_no_servidor: true,
     ultimo_job: null,

@@ -7,7 +7,13 @@ vi.mock("../api/servicos", async (importar) => {
   const real = await importar<typeof import("../api/servicos")>();
   return {
     ...real,
-    operacao: { ...real.operacao, lote: vi.fn(), reprocessarLote: vi.fn(), recalcularSugestoes: vi.fn() },
+    operacao: {
+      ...real.operacao,
+      lote: vi.fn(),
+      reprocessarLote: vi.fn(),
+      recalcularSugestoes: vi.fn(),
+      descartarLote: vi.fn(),
+    },
     exportacoes: { decisoes: vi.fn() },
   };
 });
@@ -68,11 +74,12 @@ describe("LoteDetalhe", () => {
 
   it("lote com decisoes: reprocessar e recusado com o que se perderia", async () => {
     op.lote.mockResolvedValue(
-      detalheFicticio({ pode_reprocessar: false, perdas_reprocessamento: { revisoes: 12, auditorias: 2, rotulos: 12 } }),
+      detalheFicticio({ pode_reprocessar: false, perdas_reprocessamento: { revisoes: 12, auditorias: 2, rotulos: 12, quarentena_resolvida: 4 } }),
     );
     abrir();
     fireEvent.click(await screen.findByTestId("btn-reprocessar"));
     expect(await screen.findByTestId("reprocessar-recusado")).toHaveTextContent("12 decisões");
+    expect(screen.getByTestId("reprocessar-recusado")).toHaveTextContent("4 registros de quarentena");
     expect(screen.queryByTestId("reprocessar-continuar")).not.toBeInTheDocument();
     expect(op.reprocessarLote).not.toHaveBeenCalled();
   });
@@ -136,5 +143,21 @@ describe("LoteDetalhe", () => {
       ate: undefined,
       status: "todas",
     });
+  });
+
+  it("lote que falhou: admin descarta com confirmacao e volta para Lotes", async () => {
+    op.lote.mockResolvedValue(detalheFicticio({ status_processamento: "falhou", erro_resumido: "x" }));
+    op.descartarLote.mockResolvedValue({} as never);
+    abrir();
+    fireEvent.click(await screen.findByTestId("btn-descartar"));
+    fireEvent.click(await screen.findByTestId("descartar-confirmar"));
+    await waitFor(() => expect(op.descartarLote).toHaveBeenCalledWith(1));
+    expect(await screen.findByTestId("caminho")).toHaveTextContent("/lotes");
+  });
+
+  it("lote processado nao oferece descartar", async () => {
+    abrir();
+    await screen.findByTestId("btn-reprocessar");
+    expect(screen.queryByTestId("btn-descartar")).not.toBeInTheDocument();
   });
 });

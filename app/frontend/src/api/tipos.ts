@@ -140,7 +140,8 @@ export interface paths {
         put?: never;
         /**
          * Importar Lote
-         * @description Recebe o ZIP da pasta do lote (`<lote>.zip`: 1 CSV e as fotos JPG), confere tudo
+         * @description Recebe o ZIP da pasta do lote (`<lote>.zip`: 1 CSV e as fotos JPG) como corpo bruto,
+         *     em streaming (a autenticacao vem antes de qualquer byte do corpo), confere tudo
          *     (`ingest.upload`), extrai em `data/staging/<lote>` e enfileira a ingestao. O lote nasce
          *     `recebido`, com quem importou; a tela acompanha pelo job.
          */
@@ -166,7 +167,14 @@ export interface paths {
         get: operations["detalhe_lotes__lote_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Descartar
+         * @description Descarta um lote cuja importacao falhou: apaga o registro e a pasta do staging, para o
+         *     mesmo lote poder ser enviado de novo, corrigido. So sem trabalho humano (decisao,
+         *     auditoria, rotulo, quarentena resolvida) e sem importacao em andamento. Quem descartou
+         *     fica em `log_acesso` (evento `lote_descartado`, identificador `lote:<nome>`).
+         */
+        delete: operations["descartar_lotes__lote_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1505,11 +1513,6 @@ export interface components {
         };
         /** Body_carregar_planilha_notas_planilha_post */
         Body_carregar_planilha_notas_planilha_post: {
-            /** Arquivo */
-            arquivo: string;
-        };
-        /** Body_importar_lote_lotes_upload_post */
-        Body_importar_lote_lotes_upload_post: {
             /** Arquivo */
             arquivo: string;
         };
@@ -2964,6 +2967,8 @@ export interface components {
             auditorias: number;
             /** Rotulos */
             rotulos: number;
+            /** Quarentena Resolvida */
+            quarentena_resolvida: number;
         };
         /** PeriodoOut */
         PeriodoOut: {
@@ -3918,14 +3923,18 @@ export interface operations {
     };
     importar_lote_lotes_upload_post: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description nome do arquivo: <lote>.zip */
+                nome: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
+        /** @description o ZIP da pasta do lote, como corpo bruto (nao multipart) */
         requestBody: {
             content: {
-                "multipart/form-data": components["schemas"]["Body_importar_lote_lotes_upload_post"];
+                "application/zip": string;
             };
         };
         responses: {
@@ -3945,8 +3954,22 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description o ZIP passa de 300 MB */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description ZIP recusado; `detail` diz o motivo */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description sem espaco no servidor */
+            507: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3973,6 +3996,35 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["LoteDetalheOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    descartar_lotes__lote_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                lote_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

@@ -20,11 +20,13 @@ CABECALHO_ESPERADO = [
     "Foto do medidor",
 ]
 
+# [0-9] e \Z, nao \d e $: \d aceita digitos de outros alfabetos (arabe, fullwidth), o que
+# daria dois nomes diferentes para o mesmo lote, e $ aceita um \n no fim.
 PADRAO_FOTO = re.compile(
-    r"^PSP_EXTRATLEITIMPL_(?P<data>\d{6})_(?P<hora>\d{4})_(?P<id>\d{20})_(?P<seq>\d{3})\.jpg$"
+    r"^PSP_EXTRATLEITIMPL_(?P<data>[0-9]{6})_(?P<hora>[0-9]{4})_(?P<id>[0-9]{20})_(?P<seq>[0-9]{3})\.jpg\Z"
 )
 
-PADRAO_LOTE = re.compile(r"^PSP_EXTRATLEITIMPL_(?P<data>\d{6})_(?P<hora>\d{4})$")
+PADRAO_LOTE = re.compile(r"^PSP_EXTRATLEITIMPL_(?P<data>[0-9]{6})_(?P<hora>[0-9]{4})\Z")
 
 
 class CabecalhoInesperado(ValueError):
@@ -35,6 +37,13 @@ def limpar(valor: str | None) -> str | None:
     """Normaliza campo do CSV. Converte "" e "NA" em None."""
     v = (valor or "").strip()
     return None if v in VAZIOS else v
+
+
+def normalizar_codigo(valor: object) -> str:
+    """Codigo de nota de ocorrencia: maiusculas e sem espaco nenhum. A MESMA regra na planilha
+    (`ingest.notas`), no CSV (`ler_csv`) e no cruzamento da validacao: " t 111" e "T111" sao
+    o mesmo codigo dos dois lados."""
+    return "".join(str(valor).split()).upper()
 
 
 def dividir_medidores(bruto: str | None) -> list[str]:
@@ -74,6 +83,10 @@ class LinhaLeitura:
     foto_nome: str | None = None
 
 
+def _codigo_ou_none(valor: str | None) -> str | None:
+    return normalizar_codigo(valor) if valor is not None else None
+
+
 def ler_csv(fh: IO[str]) -> Iterator[LinhaLeitura]:
     """Le o CSV de extracao e devolve as linhas ja normalizadas.
 
@@ -93,7 +106,7 @@ def ler_csv(fh: IO[str]) -> Iterator[LinhaLeitura]:
             medidores=dividir_medidores(linha.get("Numero do medidor")),
             posicao_lida=posicao,
             posicao_invalida=invalida,
-            nota_codigo=limpar(linha.get("Nota de Leitura Atual")),
+            nota_codigo=_codigo_ou_none(limpar(linha.get("Nota de Leitura Atual"))),
             foto_nome=limpar(linha.get("Foto do medidor")),
         )
 

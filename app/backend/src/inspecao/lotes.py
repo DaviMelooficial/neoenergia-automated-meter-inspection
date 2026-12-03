@@ -88,7 +88,12 @@ def resumir(db: Session, lotes: Sequence[Lote], agora: datetime) -> list[dict[st
         total = sum(st.values())
         pendentes = st.get(StatusLeitura.FILA_HUMANA.value, 0)
         decididas = sum(st.get(s, 0) for s in STATUS_DECIDIDOS)
+        em_processamento = sum(st.get(s, 0) for s in STATUS_EM_PROCESSAMENTO)
         status_proc, erro = status_efetivo(lote, jobs.get(lote.nome))
+        if status_proc == StatusLote.CONCLUIDO.value and em_processamento:
+            # Ingerido, mas com leituras ainda na triagem da maquina: para a tela o lote
+            # continua processando (nem "sem pendencia" nem 0% de verdade).
+            status_proc = StatusLote.PROCESSANDO.value
         saida.append(
             {
                 "por_status": st,
@@ -98,7 +103,7 @@ def resumir(db: Session, lotes: Sequence[Lote], agora: datetime) -> list[dict[st
                 "total_leituras": total,
                 "pendentes": pendentes,
                 "pendentes_por_fila": por_fila.get(lote.id, {}),
-                "em_processamento": sum(st.get(s, 0) for s in STATUS_EM_PROCESSAMENTO),
+                "em_processamento": em_processamento,
                 "decididas": decididas,
                 "pct_concluido": decididas / total if total else None,
                 "prazo": prazo_do_lote(lote, pendentes, agora, regra),

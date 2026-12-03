@@ -176,3 +176,89 @@ def test_cli_recusa_e_segue_com_os_outros_lotes(db_session, contas, staging, tmp
     db_session.expire_all()
     assert db_session.get(Lote, lote.id) is not None
     assert db_session.scalar(select(func.count()).select_from(RevisaoHumana)) == 1
+
+
+def test_quarentena_resolvida_tambem_bloqueia(client, contas, db_session, staging, tmp_path):
+    from inspecao.models import Quarentena
+
+    _, lote, storage = ls.ingerir_sintetico(db_session, staging, tmp_path / "storage")
+    q = db_session.scalar(select(Quarentena).where(Quarentena.lote_id == lote.id).limit(1))
+    q.resolvido, q.resolvido_por = True, f"usuario:{contas['supervisor'].id}"
+    db_session.flush()
+
+    with pytest.raises(LoteComDecisoes) as erro:
+        ingerir(db_session, BatchFolderSource(staging), ls.LOTE, storage, reprocessar=True)
+    assert erro.value.perdas["quarentena_resolvida"] == 1
+    r = client.post(
+        "/ingest/batch",
+        json={"lote": ls.LOTE, "reprocessar": True},
+        headers=login(client, contas["admin"]),
+    )
+    assert r.status_code == 409
+    assert r.json()["detail"]["quarentena_resolvida"] == 1
+
+
+def test_checagem_e_delete_sem_janela(tmp_path):
+    """TOCTOU: depois da checagem, a transacao do reprocessamento segura as leituras, fotos,
+    auditorias e quarentena do lote ate o commit. Uma decisao (insert em revisoes), um rotulo
+    e uma quarentena resolvida em outra transacao esperam a trava; aqui, com lock_timeout,
+    falham em vez de passar entre a contagem e o DELETE. Dados commitados de verdade no banco
+    de teste e apagados no fim."""
+    from sqlalchemy import text
+    from sqlalchemy.exc import OperationalError
+
+    from inspecao.db import SessionLocal, engine
+    from inspecao.ingest.batch import garantir_sem_decisoes
+
+    staging = ls.criar_staging(tmp_path / "staging")
+    with SessionLocal() as s:
+        ls.ingerir_sintetico(s, staging, tmp_path / "storage")
+        s.commit()
+        lote_id = s.scalar(select(Lote.id).where(Lote.nome == ls.LOTE))
+        usuario = Usuario(nome="t", email="toctou@teste.com.br", senha_hash="x", papel="auditor")
+        s.add(usuario)
+        s.commit()
+        usuario_id = usuario.id
+    try:
+        with SessionLocal() as reproc:
+            garantir_sem_decisoes(reproc, reproc.get(Lote, lote_id))  # trava e conta: zero
+            with engine.connect() as outra:
+                outra.execute(text("SET lock_timeout = '300ms'"))
+                leitura = outra.scalar(
+                    text("SELECT id FROM leituras WHERE lote_id = :l LIMIT 1"), {"l": lote_id}
+                )
+                with pytest.raises(OperationalError, match="lock"):
+                    outra.execute(
+                        text(
+                            "INSERT INTO revisoes_humanas (leitura_id, usuario_id, decisao) "
+                            "VALUES (:i, :u, 'aprovada')"
+                        ),
+                        {"i": leitura, "u": usuario_id},
+                    )
+                outra.rollback()
+                outra.execute(text("SET lock_timeout = '300ms'"))
+                with pytest.raises(OperationalError, match="lock"):
+                    outra.execute(
+                        text("UPDATE quarentena SET resolvido = true WHERE lote_id = :l"),
+                        {"l": lote_id},
+                    )
+                outra.rollback()
+                outra.execute(text("SET lock_timeout = '300ms'"))
+                foto = outra.scalar(
+                    text("SELECT id FROM fotos WHERE lote_id = :l LIMIT 1"), {"l": lote_id}
+                )
+                with pytest.raises(OperationalError, match="lock"):
+                    outra.execute(
+                        text(
+                            "INSERT INTO rotulos (foto_id, usuario_id, rodada, legivel) "
+                            "VALUES (:f, :u, 'inspecao_m5', true)"
+                        ),
+                        {"f": foto, "u": usuario_id},
+                    )
+                outra.rollback()
+            reproc.rollback()
+    finally:
+        with engine.begin() as c:
+            c.execute(text("DELETE FROM lotes WHERE id = :l"), {"l": lote_id})
+            c.execute(text("DELETE FROM usuarios WHERE id = :u"), {"u": usuario_id})
+            c.execute(text("DELETE FROM jobs WHERE payload ? 'leitura_id'"))

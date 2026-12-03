@@ -8,7 +8,7 @@ entra, o registro tambem nao. `consultar` junta `eventos_admin` com os eventos d
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
-from sqlalchemy import String, cast, func, literal, null, select, union_all
+from sqlalchemy import String, cast, exists, func, literal, null, select, union_all
 from sqlalchemy.orm import Session
 
 from inspecao.auditoria import RECIFE
@@ -16,17 +16,18 @@ from inspecao.enums import AcaoAdmin, EventoAcesso
 from inspecao.models import EventoAdmin, LogAcesso, Usuario
 
 # Eventos de `log_acesso` que entram no registro (o refresh de token e ruido: a cada 15 min).
-# `lote_descartado` e gravado em `log_acesso` pelo descarte de lote da leva A
-# (`DELETE /lotes/{id}`); fica como texto para nao depender do enum dela.
+# `lote_descartado` tambem vai para `eventos_admin` desde a leva B; o de `log_acesso` continua
+# valendo para os descartes anteriores.
 EVENTOS_DE_ACESSO: tuple[str, ...] = (
     EventoAcesso.LOGIN.value,
     EventoAcesso.LOGOUT.value,
     EventoAcesso.LOGIN_FALHO.value,
     EventoAcesso.LOGIN_BLOQUEADO.value,
     EventoAcesso.SENHA_ALTERADA.value,
-    "lote_descartado",
+    EventoAcesso.LOTE_DESCARTADO.value,
 )
-ACOES = [a.value for a in AcaoAdmin] + list(EVENTOS_DE_ACESSO)
+# sem repeticao: lote_descartado existe nas duas fontes
+ACOES = list(dict.fromkeys([a.value for a in AcaoAdmin] + list(EVENTOS_DE_ACESSO)))
 
 
 def registrar(
@@ -73,7 +74,16 @@ def _uniao():
         null(),
         LogAcesso.identificador,
         LogAcesso.ip_origem,
-    ).where(LogAcesso.evento.in_(EVENTOS_DE_ACESSO))
+    ).where(
+        LogAcesso.evento.in_(EVENTOS_DE_ACESSO),
+        # descarte da leva B em diante: ja esta em eventos_admin, nao aparece duas vezes
+        ~exists().where(
+            LogAcesso.evento == EventoAcesso.LOTE_DESCARTADO.value,
+            EventoAdmin.acao == AcaoAdmin.LOTE_DESCARTADO.value,
+            func.concat("lote:", EventoAdmin.alvo_id) == LogAcesso.identificador,
+            EventoAdmin.usuario_id == LogAcesso.usuario_id,
+        ),
+    )
     return union_all(admin, acesso).subquery()
 
 

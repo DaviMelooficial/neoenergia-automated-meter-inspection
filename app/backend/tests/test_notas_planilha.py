@@ -170,3 +170,36 @@ def test_openpyxl_le_com_defusedxml():
     import openpyxl.xml
 
     assert openpyxl.xml.DEFUSEDXML is True
+
+
+def test_codigo_normalizado_igual_no_csv_e_na_planilha(db_session, sem_notas):
+    """ "t111" num lado e "T111" no outro sao o mesmo codigo: nada de codigo nao mapeado."""
+    from inspecao.ingest.parser import ler_csv, normalizar_codigo
+    from inspecao.ingest.validacao import validar_lote
+    from inspecao.models import Leitura, Lote
+
+    assert normalizar_codigo(" t 111 ") == normalizar_codigo("T111") == "T111"
+    cab = "Numero do medidor;Posicao do medidor lida;Nota de Leitura Atual;Foto do medidor"
+    csv_texto = f"{cab}\r\n1;10;t111;NA\r\n2;20;T 112;NA\r\n"
+    linhas = list(ler_csv(io.StringIO(csv_texto, newline="")))
+    assert [ln.nota_codigo for ln in linhas] == ["T111", "T112"]
+
+    # planilha com "T111" (normalizada) e um codigo antigo gravado minusculo, "t112"
+    notas_mod.aplicar(
+        db_session, notas_mod.ler_planilha(io.BytesIO(planilha([("T111", "a", "NAO")])))
+    )
+    db_session.add(NotaOcorrencia(codigo="t112", descricao="antigo", exige_foto=False))
+    lote = Lote(nome="PSP_EXTRATLEITIMPL_020299_0001", csv_nome="x", checksum_csv="x")
+    db_session.add(lote)
+    db_session.flush()
+    ids = {}
+    for ln in linhas:
+        leitura = Leitura(lote_id=lote.id, linha_csv=ln.linha_csv, status_atual="recebida")
+        db_session.add(leitura)
+        db_session.flush()
+        ids[ln.linha_csv] = leitura.id
+    from inspecao.estados import registrar_estado_inicial
+
+    registrar_estado_inicial(db_session, ids.values(), "ingestao")
+    resumo = validar_lote(db_session, lote.id, linhas, ids, set())
+    assert "codigo_nao_mapeado" not in resumo.quarentena_por_tipo

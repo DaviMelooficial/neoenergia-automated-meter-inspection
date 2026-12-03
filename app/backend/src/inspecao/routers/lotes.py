@@ -20,7 +20,7 @@ from inspecao.auth.deps import Admin, Supervisor, origem_da_requisicao
 from inspecao.auth.service import registrar_acesso
 from inspecao.config import get_settings
 from inspecao.db import get_db
-from inspecao.enums import EventoAcesso, StatusLote, TipoJob
+from inspecao.enums import EventoAcesso, StatusJob, StatusLote, TipoJob
 from inspecao.ingest import notas as notas_mod
 from inspecao.ingest import upload as upload_mod
 from inspecao.ingest.batch import (
@@ -32,7 +32,7 @@ from inspecao.ingest.batch import (
     travar_lote,
 )
 from inspecao.jobs import fila
-from inspecao.models import Foto, Lote, Quarentena
+from inspecao.models import Foto, Job, Lote, Quarentena
 from inspecao.routers.jobs import job_detalhe
 from inspecao.routers.operacao import lote_out
 from inspecao.schemas import JobOut, LoteDetalheOut, UploadLoteOut
@@ -68,6 +68,9 @@ def _checar_antes(db: Session, lote_nome: str) -> None:
             "os codigos de ocorrencia ainda nao foram carregados: um administrador envia a "
             "planilha em Codigos de ocorrencia antes da primeira importacao",
         )
+    # Fecha a transacao da checagem: o upload pode levar minutos, e a conexao do pool nao
+    # pode ficar "idle in transaction" esse tempo todo.
+    db.rollback()
 
 
 async def _receber_corpo(request: Request, pasta: Path) -> Path:
@@ -247,6 +250,18 @@ def descartar(lote_id: int, db: DB, admin: Admin, request: Request) -> None:
     if situacao != StatusLote.FALHOU.value:
         raise HTTPException(
             status.HTTP_409_CONFLICT, "so um lote cuja importacao falhou pode ser descartado"
+        )
+    em_andamento = db.scalar(
+        select(Job.id).where(
+            Job.tipo == TipoJob.INGERIR_LOTE.value,
+            Job.payload["lote"].astext == lote.nome,
+            Job.status.in_([StatusJob.PENDENTE.value, StatusJob.PROCESSANDO.value]),
+        )
+    )
+    if em_andamento:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "ha uma importacao deste lote na fila ou em andamento; aguarde antes de descartar",
         )
     travar_lote(db, lote.id)
     perdas = perdas_do_reprocessamento(db, lote.id)

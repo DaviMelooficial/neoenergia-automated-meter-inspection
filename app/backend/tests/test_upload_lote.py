@@ -520,3 +520,34 @@ def test_descartar_so_lote_que_falhou(client, contas, db_session, staging, com_n
     assert "falhou" in r.json()["detail"]
     assert (staging / ls.LOTE).is_dir()
     assert client.delete("/lotes/999999", headers=cab).status_code == 404
+
+
+def test_descartar_recusa_com_importacao_na_fila(
+    client, contas, db_session, staging, com_notas, tmp_path, monkeypatch
+):
+    lote_id = _lote_que_falhou(client, contas, db_session, tmp_path, monkeypatch)
+    cab = login(client, contas["admin"])
+    # "Tentar de novo" enfileira a ingestao: enquanto ela esta pendente, nada de descartar
+    r = client.post("/ingest/batch", json={"lote": ls.LOTE, "reprocessar": True}, headers=cab)
+    assert r.status_code == 202, r.text
+    r = client.delete(f"/lotes/{lote_id}", headers=cab)
+    assert r.status_code == 409
+    assert "em andamento" in r.json()["detail"]
+    job = db_session.get(
+        Job, client.get(f"/lotes/{lote_id}", headers=cab).json()["ultimo_job"]["id"]
+    )
+    job.status = StatusJob.PROCESSANDO.value
+    db_session.flush()
+    assert client.delete(f"/lotes/{lote_id}", headers=cab).status_code == 409
+    assert db_session.get(Lote, lote_id) is not None
+    assert (staging / ls.LOTE).is_dir()
+
+
+def test_checagem_do_upload_nao_deixa_transacao_aberta(db_session, com_notas, monkeypatch):
+    """Antes de ler o corpo (que pode levar minutos), a transacao da checagem e fechada."""
+    from inspecao.routers import lotes as rotas
+
+    chamadas = []
+    monkeypatch.setattr(db_session, "rollback", lambda: chamadas.append("rollback"))
+    rotas._checar_antes(db_session, ls.LOTE)
+    assert chamadas == ["rollback"]

@@ -14,6 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from inspecao.ingest.parser import normalizar_codigo
 from inspecao.models import NotaOcorrencia
 
 log = logging.getLogger(__name__)
@@ -90,8 +91,8 @@ def ler_planilha(origem: Path | IO[bytes]) -> list[NotaPlanilha]:
         for numero, (codigo, descricao, exige) in enumerate(linhas, start=2):
             if not codigo:
                 continue
-            # Maiusculas e sem espaco: " t 111" e "T111" sao o mesmo codigo do CSV.
-            texto = "".join(str(codigo).split()).upper()
+            # A mesma normalizacao do CSV (`parser.normalizar_codigo`).
+            texto = normalizar_codigo(codigo)
             if len(texto) > TAMANHO_CODIGO:
                 raise PlanilhaInvalida(f"linha {numero}: codigo com mais de 10 caracteres")
             if texto in vistos:

@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from inspecao.enums import Ator, FilaSugerida, Severidade, StatusLeitura, TipoInconsistencia
 from inspecao.estados import transicionar_em_lote
 from inspecao.inference.consistency import avaliar
-from inspecao.ingest.parser import LinhaLeitura
+from inspecao.ingest.parser import LinhaLeitura, normalizar_codigo
 from inspecao.models import Foto, NotaOcorrencia, Quarentena
 
 log = logging.getLogger(__name__)
@@ -57,9 +57,14 @@ def validar_lote(
             select(Foto.leitura_id).where(Foto.lote_id == lote_id, Foto.principal.is_(True))
         ).all()
     )
-    exige_por_codigo: dict[str, bool] = dict(
-        sessao.execute(select(NotaOcorrencia.codigo, NotaOcorrencia.exige_foto)).all()
-    )
+    # Chave normalizada como no CSV (`parser.normalizar_codigo`): um codigo gravado antes da
+    # normalizacao (minusculo, com espaco) ainda casa com o do CSV.
+    exige_por_codigo: dict[str, bool] = {
+        normalizar_codigo(codigo): exige
+        for codigo, exige in sessao.execute(
+            select(NotaOcorrencia.codigo, NotaOcorrencia.exige_foto)
+        ).all()
+    }
 
     resumo = ResumoValidacao()
     contagem: Counter[str] = Counter()

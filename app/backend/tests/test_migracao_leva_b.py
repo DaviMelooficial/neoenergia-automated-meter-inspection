@@ -85,3 +85,84 @@ def test_upgrade_e_downgrade():
         command.upgrade(cfg, "head")
         with engine.begin() as c:
             c.execute(text("DELETE FROM lotes WHERE nome = :n"), {"n": LOTE})
+
+
+LOTE_ROTULO = "PSP_EXTRATLEITIMPL_990526_0013"
+
+
+def test_indice_do_rotulo_ativo_upgrade_e_downgrade():
+    """a3d9f6e1c254: com o indice parcial, um rotulo substituido e um ativo da mesma foto e
+    pessoa convivem; o downgrade apaga o substituido que colidiria e volta o indice cheio. O
+    TRUNCATE de eventos_admin e recusado so com a migracao."""
+    from alembic import command
+
+    from inspecao.db import engine
+
+    cfg = _cfg()
+    engine.dispose()
+    try:
+        with engine.begin() as c:
+            lote_id = c.scalar(
+                text(
+                    "INSERT INTO lotes (nome, csv_nome, checksum_csv, total_linhas, "
+                    "total_fotos_disco) VALUES (:n, 'x.csv', :z, 1, 1) RETURNING id"
+                ),
+                {"n": LOTE_ROTULO, "z": "0" * 64},
+            )
+            foto = c.scalar(
+                text(
+                    "INSERT INTO fotos (lote_id, principal, nome_arquivo, id_externo, sequencia, "
+                    "caminho_storage, bytes, sha256) VALUES (:l, false, :a, '1', 0, :a, 1, :s) "
+                    "RETURNING id"
+                ),
+                {"l": lote_id, "a": f"{LOTE_ROTULO}_a.jpg", "s": "0" * 64},
+            )
+            usuario = c.scalar(
+                text(
+                    "INSERT INTO usuarios (nome, email, senha_hash, papel) VALUES "
+                    "('m', 'migracao.rotulo@campo.example', 'x', 'auditor') RETURNING id"
+                )
+            )
+            # o vinculo exato com a revisao nao importa aqui: rodada inspecao_m5 so tem
+            # legivel e nao exige revisao, e o indice e por (foto, rodada, usuario)
+            for substituido in ("now()", "NULL"):
+                c.execute(
+                    text(
+                        "INSERT INTO rotulos (foto_id, usuario_id, rodada, legivel, "
+                        f"substituido_em) VALUES (:f, :u, 'inspecao_m5', true, {substituido})"
+                    ),
+                    {"f": foto, "u": usuario},
+                )
+        command.downgrade(cfg, "e7a3c5b9f142")
+        with engine.begin() as c:
+            restantes = (
+                c.execute(
+                    text("SELECT substituido_em IS NULL FROM rotulos WHERE foto_id = :f"),
+                    {"f": foto},
+                )
+                .scalars()
+                .all()
+            )
+            assert restantes == [True]  # o substituido que colidiria saiu
+            c.execute(text("TRUNCATE eventos_admin"))  # sem o gatilho de TRUNCATE, passa
+        command.upgrade(cfg, "head")
+        with engine.begin() as c:
+            c.execute(
+                text(
+                    "INSERT INTO rotulos (foto_id, usuario_id, rodada, legivel, substituido_em) "
+                    "VALUES (:f, :u, 'inspecao_m5', false, now())"
+                ),
+                {"f": foto, "u": usuario},
+            )
+        with engine.begin() as c:
+            try:
+                c.execute(text("TRUNCATE eventos_admin"))
+                raise AssertionError("o gatilho nao barrou o TRUNCATE")
+            except Exception as erro:
+                assert "append-only" in str(erro)
+    finally:
+        engine.dispose()
+        command.upgrade(cfg, "head")
+        with engine.begin() as c:
+            c.execute(text("DELETE FROM lotes WHERE nome = :n"), {"n": LOTE_ROTULO})
+            c.execute(text("DELETE FROM usuarios WHERE email = 'migracao.rotulo@campo.example'"))

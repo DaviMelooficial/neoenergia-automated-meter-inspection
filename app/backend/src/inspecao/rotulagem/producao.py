@@ -39,7 +39,7 @@ sao escolhidos pelo score, mas vem do lote mais antigo primeiro (200526); qualqu
 medida por zona de p_ruim feita cedo representa esse lote, nao os quatro.
 """
 
-from sqlalchemy import exists, select
+from sqlalchemy import exists, func, select, update
 from sqlalchemy.orm import Session
 
 from inspecao.contas_teste import email_de_teste
@@ -98,6 +98,23 @@ def registrar(
     )
     if foto_id is None:
         return None
+    # Um rotulo ativo por pessoa e foto (indice parcial `uq_rotulos_foto_rodada_usuario`). O da
+    # decisao reaberta ou desfeita ja saiu (`consulta.reabrir`). Falta o caso de quem CONFERIU
+    # a foto na auditoria e depois decide a leitura reaberta na fila (pela divergencia): a
+    # decisao nova substitui o rotulo da conferencia dele. Um rotulo ativo de outra decisao de
+    # fila continua barrando no indice (a decisao nao entra: estado inconsistente).
+    if revisao_id is not None:
+        db.execute(
+            update(Rotulo)
+            .where(
+                Rotulo.foto_id == foto_id,
+                Rotulo.rodada == RodadaRotulagem.PRODUCAO.value,
+                Rotulo.usuario_id == usuario_id,
+                Rotulo.auditoria_id.is_not(None),
+                Rotulo.substituido_em.is_(None),
+            )
+            .values(substituido_em=func.now())
+        )
     rotulo = Rotulo(
         foto_id=foto_id,
         usuario_id=usuario_id,

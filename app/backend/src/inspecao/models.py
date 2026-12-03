@@ -478,13 +478,15 @@ class Rotulo(Base):
         ),
         CheckConstraint(f"rodada IN ({_lista_sql(RodadaRotulagem)})", name="ck_rotulos_rodada"),
         CheckConstraint(f"cena IN ({_lista_sql(Cena)})", name="ck_rotulos_cena"),
+        # So o rotulo ativo: o substituido (decisao reaberta ou desfeita) fica gravado e nao
+        # impede o rotulo da decisao nova da mesma pessoa (migracao a3d9f6e1c254).
         Index(
             "uq_rotulos_foto_rodada_usuario",
             "foto_id",
             "rodada",
             "usuario_id",
             unique=True,
-            postgresql_where="usuario_id IS NOT NULL",
+            postgresql_where="usuario_id IS NOT NULL AND substituido_em IS NULL",
         ),
         Index(
             "uq_rotulos_foto_rodada_externo",

@@ -59,7 +59,7 @@ Duas decisões vieram das fotos rotuladas, não do plano:
 2. **Toda classe passa pelo foco** (mínimo com o score de foco). Na inspeção visual da cauda,
    quadro escuro com medidor nítido (armário fechado, flash fraco), medidor sobre fundo branco
    estourado e eletromecânico noturno legível apareciam com escuridão ou glare altos. Sem esse
-   mínimo, a única foto legível com escuridão alta (`..._20000000011902952878_000`, eletromecânico
+   mínimo, a única foto legível com escuridão alta (`foto_7ce6bb67612e`, eletromecânico
    noturno, dois rotuladores leram) cairia acima de qualquer limiar útil.
 
 Consequência: na v1 `p_ruim` é, na prática, o score de foco. Os outros quatro scores informam a
@@ -139,7 +139,12 @@ O aceite do M5 exige zero falso positivo confirmado por inspeção humana de 200
   0,82, ainda na fila). Colunas `legivel_inspecao` e `inspetor` em branco.
 - `heuristicas_inspecao.html`: abre direto do disco, no repo, e mostra as fotos a partir de
   `Base cliente/` (nada é copiado para o git). Marcar sim / não / dúvida em cada foto (clique
-  amplia) e exportar o CSV.
+  amplia) e exportar o CSV. A página não é versionada (`.gitignore`): `make relatorio-heuristicas`
+  a gera de novo em disco.
+
+Na cópia versionada de `heuristicas_amostra_200.csv` e de `heuristicas_resumo.json`, o nome do
+arquivo virou `foto_<12 primeiros hex do sha256 do nome>` e o lote virou a data (`210526`). O
+relatório regenerado localmente volta a ter os nomes reais.
 
 Como fechar: qualquer `sim` no grupo `pior` com `decisao_v1 = rejeitar` é falso positivo, e o
 limiar sobe acima do `p_ruim` dessa foto. Se o grupo `limitrofe` vier todo `nao`, o limiar pode

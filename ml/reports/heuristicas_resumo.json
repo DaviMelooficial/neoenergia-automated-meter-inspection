@@ -13,19 +13,19 @@
  "auto_rejeitadas": 87,
  "cobertura": 0.0076,
  "por_lote": {
-  "PSP_EXTRATLEITIMPL_030726_0121": {
+  "030726": {
    "leituras": 2795,
    "auto_rejeitadas": 21
   },
-  "PSP_EXTRATLEITIMPL_200526_0352": {
+  "200526": {
    "leituras": 2922,
    "auto_rejeitadas": 12
   },
-  "PSP_EXTRATLEITIMPL_210526_0335": {
+  "210526": {
    "leituras": 2881,
    "auto_rejeitadas": 22
   },
-  "PSP_EXTRATLEITIMPL_220526_0408": {
+  "220526": {
    "leituras": 2821,
    "auto_rejeitadas": 32
   }
@@ -41,31 +41,31 @@
   "maior_p_ruim_de_legivel": 0.5515285272984057,
   "legiveis_mais_altas": [
    {
-    "arquivo": "PSP_EXTRATLEITIMPL_220526_0408_20000000015002969289_000.jpg",
+    "arquivo": "foto_abdffca15689",
     "p_ruim": 0.5515,
     "classe": "fora_de_foco",
     "fonte": "rotulo_lab02"
    },
    {
-    "arquivo": "PSP_EXTRATLEITIMPL_200526_0352_20000000019202963911_000.jpg",
+    "arquivo": "foto_9053aa7858a7",
     "p_ruim": 0.5422,
     "classe": "fora_de_foco",
     "fonte": "rotulo_lab02"
    },
    {
-    "arquivo": "PSP_EXTRATLEITIMPL_200526_0352_20000000019852987016_000.jpg",
+    "arquivo": "foto_811ecb412aac",
     "p_ruim": 0.5047,
     "classe": "fora_de_foco",
     "fonte": "rotulo_lab02"
    },
    {
-    "arquivo": "PSP_EXTRATLEITIMPL_200526_0352_20000000009252979031_000.jpg",
+    "arquivo": "foto_5ea280ea11f6",
     "p_ruim": 0.4467,
     "classe": "fora_de_foco",
     "fonte": "rotulo_lab02"
    },
    {
-    "arquivo": "PSP_EXTRATLEITIMPL_210526_0335_20000000008302977533_000.jpg",
+    "arquivo": "foto_ea879c722849",
     "p_ruim": 0.4264,
     "classe": "fora_de_foco",
     "fonte": "rotulo_lab02"

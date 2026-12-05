@@ -281,3 +281,11 @@ ml/reports/ocr_gabarito.csv
 ml/reports/ocr_resultados_por_foto.csv
 # M9b (verificacao da leitura declarada): resultado por foto tem leitura real.
 ml/reports/ocr_verificacao_por_foto.csv
+
+# Pagina de inspecao do M5 (gerada por `make relatorio-heuristicas`): carrega as fotos de
+# Base cliente/ pelo nome do arquivo. Fica so em disco; o CSV versionado usa id anonimo.
+ml/reports/heuristicas_inspecao.html
+
+# Worktrees de agentes e material de terceiros (enunciado do Lab 2, nao e deste repo)
+.claude/
+lab02-arquitetura/

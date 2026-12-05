@@ -52,10 +52,12 @@ def lote_curto(lote: str) -> str:
     return m.group("data") if m else lote
 
 
-def rotulos_lab2(caminho: Path) -> Path:
-    """Prefere a copia com nomes reais (`rotulos_real.csv`) ao lado do `rotulos.csv` pedido.
+def rotulos_lab2(caminho: Path, exigir_real: bool = True) -> Path:
+    """Troca o `rotulos.csv` pedido pela copia com nomes reais (`rotulos_real.csv`) ao lado dele.
 
-    Sem ela, avisa e devolve `caminho`: o versionado nao casa com as fotos de `Base cliente/`.
+    Sem a copia, para (SystemExit): o versionado tem `foto_<hash>` e nao casa com as fotos de
+    `Base cliente/`, entao quem junta rotulo e foto ficaria com 0 linhas sem perceber. Quem so
+    precisa dos rotulos (sem foto) passa `exigir_real=False` e recebe o versionado com um aviso.
     Outro nome de arquivo (ex.: um CSV de teste) passa direto.
     """
     caminho = Path(caminho)
@@ -64,12 +66,14 @@ def rotulos_lab2(caminho: Path) -> Path:
     real = caminho.with_name(ROTULOS_LAB2_REAL)
     if real.is_file():
         return real
-    print(
-        f"aviso: {real} ausente; usando {caminho}, que tem id anonimo (foto_<hash>) no lugar do "
-        "nome da foto. Sem a copia com os nomes reais (fora do git, junto com Base cliente/) os "
-        "rotulos nao casam com as fotos.",
-        file=sys.stderr,
+    msg = (
+        f"{real} ausente: {caminho} tem id anonimo (foto_<hash>) no lugar do nome da foto e nao "
+        "casa com as fotos de Base cliente/. A copia com os nomes reais fica fora do git, junto "
+        "com a base."
     )
+    if exigir_real:
+        raise SystemExit(msg)
+    print(f"aviso: {msg}", file=sys.stderr)
     return caminho
 
 

@@ -117,7 +117,11 @@ def exclusoes_padrao(base, repo):
         lab2 |= nomes_de_csv(caminho, "nome_arquivo")
     # O lab-02/rotulos/rotulos.csv versionado tem foto_<hash> no lugar do nome; o que casa com as
     # fotos e a copia com nomes reais, fora do git, ao lado dele.
-    lab2 |= nomes_de_csv(repo / "lab-02" / "rotulos" / "rotulos_real.csv", "nome_arquivo")
+    real = repo / "lab-02" / "rotulos" / "rotulos_real.csv"
+    if not real.exists():
+        print("aviso: %s ausente; os rotulos do Lab 2 nao entram na exclusao (o rotulos.csv "
+              "versionado tem foto_<hash> e nao casa com as fotos)." % real, file=sys.stderr)
+    lab2 |= nomes_de_csv(real, "nome_arquivo")
     exclusoes = {
         "gabarito_m9": nomes_de_csv(base / "_m9_ocr" / "ocr_gabarito.csv", "arquivo"),
         "dev_m9c": nomes_de_csv(base / "_m9c_ocr" / "dev.csv", "arquivo"),

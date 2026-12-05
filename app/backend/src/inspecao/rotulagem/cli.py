@@ -36,9 +36,11 @@ def _fmt(k: float | None) -> str:
 
 
 def importar_lab02(caminho: Path, caminho_controle: Path) -> int:
-    if caminho == CSV_LAB02 and get_settings().caminho_absoluto(CSV_LAB02_REAL).is_file():
-        caminho = CSV_LAB02_REAL
     caminho = get_settings().caminho_absoluto(caminho)
+    real = get_settings().caminho_absoluto(CSV_LAB02_REAL)
+    versionado = get_settings().caminho_absoluto(CSV_LAB02)
+    if caminho.resolve() == versionado.resolve() and real.is_file():
+        caminho = real
     caminho_controle = get_settings().caminho_absoluto(caminho_controle)
     if not caminho.is_file():
         log.error("csv nao encontrado: %s", caminho)

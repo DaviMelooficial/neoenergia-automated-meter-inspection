@@ -118,6 +118,7 @@ def nomes_no_banco(sessao: Session, chaves: list[str]) -> dict[str, str]:
     mapa = {c: c for c in chaves if c in reais}
     ids = {c for c in chaves if c not in mapa and c.startswith(PREFIXO_ID)}
     if ids:
+        # varre os nomes do banco uma vez (~12 mil na base inteira): sha256 de cada um, sem indice
         for nome in sessao.scalars(select(Foto.nome_arquivo)):
             if (c := id_foto(nome)) in ids:
                 mapa[c] = nome

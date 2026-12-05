@@ -9,6 +9,7 @@ import re
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from mlinsp import amostra_inspecao_m7, dados
 
@@ -26,10 +27,13 @@ def test_id_foto_e_sha256_truncado_e_so_vale_para_nome_do_cliente():
     assert dados.lote_curto(LOTE) == "990101" and dados.lote_curto("990101") == "990101"
 
 
-def test_rotulos_lab2_prefere_a_copia_real_e_avisa_sem_ela(tmp_path, capsys):
+def test_rotulos_lab2_prefere_a_copia_real_e_para_sem_ela(tmp_path, capsys):
     versionado = tmp_path / "rotulos.csv"
     versionado.write_text("nome_arquivo\n", encoding="utf-8")
-    assert dados.rotulos_lab2(versionado) == versionado
+    with pytest.raises(SystemExit, match="rotulos_real.csv ausente"):
+        dados.rotulos_lab2(versionado)
+    # so quem nao junta rotulo e foto aceita o versionado, com aviso
+    assert dados.rotulos_lab2(versionado, exigir_real=False) == versionado
     assert "rotulos_real.csv ausente" in capsys.readouterr().err
 
     real = tmp_path / dados.ROTULOS_LAB2_REAL

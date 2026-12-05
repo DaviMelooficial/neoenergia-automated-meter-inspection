@@ -31,10 +31,16 @@ ordenação é a **AUROC**.
 ## 2. Dados e rotulagem
 
 - **Fotos:** JPEG 360×480 (retrato) do coletor. Não estão no repositório e não podem ser
-  publicadas. Nenhum arquivo versionado contém foto, leitura real ou nome de arquivo de foto do
-  cliente (nos CSVs versionados o nome virou `foto_<hash>`).
-- **Rótulos 100% humanos.** Nenhum rótulo foi gerado ou pré-preenchido por modelo. O registro do uso
-  de IA no Lab 2 está em [`../lab-02/USO-DE-IA.md`](../lab-02/USO-DE-IA.md).
+  publicadas. Na versão atual do repositório, nenhum arquivo contém foto, leitura real ou nome de
+  arquivo de foto do cliente (nos CSVs o nome virou `foto_<hash>`); o histórico do git ainda guarda
+  versões antigas de alguns arquivos com os nomes.
+- **Rótulos humanos.** Os rótulos de qualidade (cena, legível, motivo) e o gabarito v2 do OCR são
+  100% humanos; nenhum foi gerado ou pré-preenchido por modelo. O gabarito do OCR do M9/M9c foi
+  conferido por um agente de IA e por isso foi substituído pelo gabarito humano cego (seção 9). O
+  registro do uso de IA no Lab 2 está em [`../lab-02/USO-DE-IA.md`](../lab-02/USO-DE-IA.md).
+- **Quadro do detector na tela de rotulagem.** O `rotulador_v2` mostra o quadro de um detector
+  automático do display e pede "quadro certo / errado". Ele não pré-preenche nenhum rótulo, mas pode
+  ancorar a resposta de legibilidade; esse efeito não foi medido.
 - **Esquema do Lab 2 (v1):** 4 cenas (digital, eletromecânico, ocorrência, não medidor), 5 defeitos e
   "legível?". 500 rótulos em 329 fotos, três rotuladores, 117 fotos com dupla rotulagem às cegas.
   κ médio: cena 0,744 e legível 0,817; os defeitos ficaram entre 0,148 e 0,410
@@ -84,8 +90,9 @@ Rota de produto do v2: `p_reprovar = p(sem_display) + (1 − p(sem_display))·(1
 **Por que leve e por que multitarefa.** No Lab 2 (K4), uma espinha com três cabeças contra dois
 modelos separados: AUROC de legível 0,909 ± 0,003 contra 0,873 ± 0,012, cena dentro da tolerância de
 0,02, metade dos parâmetros (932.778 contra 1.859.786) e metade da latência em CPU (19,9 ms contra
-39,5 ms) ([`../lab-02/README.md`](../lab-02/README.md), K4). A entrada nativa 360×480 não melhorou
-nenhuma métrica em mais de 0,02 e custa 3× a latência (K1), por isso 224 com letterbox. O
+39,5 ms) ([`../lab-02/README.md`](../lab-02/README.md), K4). Na entrada nativa 480×360, nenhuma
+métrica de qualidade (legível, defeitos) melhorou mais de 0,02; a cena ganhou +0,058, mas não decide
+nada, e a latência em CPU cai 55% com 224 (19,4 → 8,7 ms) (K1). Por isso 224 com letterbox. O
 servidor de produção roda em CPU.
 
 ## 5. Treino
@@ -102,10 +109,12 @@ Dois estágios ([`train_quality.py`](../ml/src/mlinsp/train_quality.py),
    alvo. 6 épocas, AdamW, lr 3e-4 com cosseno.
 2. **Estágio 2, rótulos humanos.** Extrator com lr 5e-5 e cabeças com lr 1e-3, weight decay 1e-4,
    lote 32, lotes sintéticos do estágio 1 intercalados com peso 0,5 na perda.
-   Augmentation: flip horizontal (p = 0,5) e jitter de brilho e contraste de ±10%.
+   Augmentation: flip horizontal (p = 0,5) e jitter de brilho e contraste de ±10%. O flip espelha
+   os dígitos, o que seria errado para ler o número, mas a tarefa aqui é legibilidade, cena e
+   defeito, que não dependem da orientação.
    Parada antecipada com paciência 5, mínimo de 10 e teto de 30 épocas. No v1 o critério foi a
    macro-F1 de legível; no v2, a perda de validação (CE de cena + BCE de legível), escolhida pela
-   curva de aprendizado (seção 7).
+   curva de aprendizado (seção 8).
 3. **Sementes e reprodutibilidade.** 3 sementes (0, 1, 2) mais uma repetição da semente 0. A
    repetição dá diferença máxima de logits 0,0 em MPS (Apple)
    ([`qualidade_v2/relatorio.md`](../ml/reports/qualidade_v2/relatorio.md), seção 1). O estágio 1 é
@@ -129,14 +138,17 @@ Os limiares saem **só da validação** (22/05) e ficam congelados para o teste.
 ## 7. Resultados
 
 **Fonte única.** Todos os números abaixo saem dos arquivos citados, gerados pelo código do
-repositório. Teste = lote 03/07, nunca usado em treino, parada ou escolha de limiar. IC 95% por
-bootstrap (5.000 reamostras) de fotos do teste e de sementes; diferenças pareadas nas mesmas fotos.
+repositório. Teste = lote 03/07, nunca usado em treino, parada ou escolha de limiar. Ele foi
+consultado em várias rodadas (v1, curva do v1, rodada das 500 e rodada das 1.000), e a curva no
+teste da rodada das 500 informou a decisão de rotular mais 500 fotos: não é um conjunto virgem. IC
+95% por bootstrap (5.000 reamostras): de fotos do teste e de sementes para o v2; só de fotos para o
+v1 e a heurística, que têm uma execução cada. Diferenças pareadas nas mesmas fotos.
 
 | Modelo (versão, data) | Teste | AUROC rota | Precisão fila reprovar | Recall fila reprovar | Motivo top-1 / top-2 | Fonte |
 | --- | --- | --- | --- | --- | --- | --- |
 | heurística@v1 (M5, 16/10/2026) | 292 fotos, ponderado | 0,645 (0,585 a 0,703) | 79,6% | 9,2% | n/d | [relatório v2](../ml/reports/qualidade_v2/relatorio.md), seção 2 |
 | qualidade@v1 (M7, 16/10/2026), mesma rota | 292 fotos, ponderado | 0,886 (0,846 a 0,923) | 93,2% (86,5 a 98,4) | 43,8% (37,2 a 51,2) | 24,6% / 51,4% (mapeado) | [relatório v2](../ml/reports/qualidade_v2/relatorio.md), seções 2 e 3 |
-| **qualidade@v2** (07/11/2026), média de 3 sementes | 292 fotos, ponderado | **0,923 (0,890 a 0,951)** | **93,3% (87,7 a 97,8)** | **60,6% (52,9 a 68,6)** | 58,6% / 82,1% (80 fotos) | [relatório v2](../ml/reports/qualidade_v2/relatorio.md), seções 2 e 3; [`resumo.json`](../ml/reports/qualidade_v2/resumo.json) |
+| **qualidade@v2** (21/11/2026, rodada das 1.000, desenho `b9aecaf9856b`), média de 3 sementes | 292 fotos, ponderado | **0,923 (0,890 a 0,951)** | **93,3% (87,7 a 97,8)** | **60,6% (52,9 a 68,6)** | 58,6% / 82,1% (80 fotos) | [relatório v2](../ml/reports/qualidade_v2/relatorio.md), seções 2 e 3; [`resumo.json`](../ml/reports/qualidade_v2/resumo.json) |
 | qualidade@v2 exportado (semente 2, 27/11/2026) | 292 fotos, ponderado | 0,926 | 90,9% | 63,8% | 62,6% / 79,2% | [`contrato_qualidade@v2.json`](../ml/reports/qualidade_v2/contrato_qualidade@v2.json), chave `teste` |
 
 Pontos de leitura:
@@ -162,15 +174,18 @@ Pontos de leitura:
 
 - **v1 (M7, 20 a 163 rótulos):** AUROC no teste de 0,710 para 0,857 entre 20 e 120 rótulos; o degrau
   120 → 163 é inconclusivo e depende do critério de parada. Na validação, parar pela perda supera
-  parar pela macro-F1 (2,0 erros-padrão pareados) e empata com parar pela AUROC; por isso o v2 para
-  pela perda ([`curva_aprendizado/relatorio.md`](../ml/reports/curva_aprendizado/relatorio.md);
+  parar pela macro-F1 por 2,0 erros-padrão pareados, na fronteira da regra de 2 EP, e empata com
+  parar pela AUROC; por isso o v2 para pela perda. Na curva do v1 a perda comparada era só a BCE de
+  legível; o v2 usa CE de cena + BCE de legível, extensão que não foi testada à parte ([`curva_aprendizado/relatorio.md`](../ml/reports/curva_aprendizado/relatorio.md);
   figura [`figuras/v1_curva_aprendizado.png`](figuras/v1_curva_aprendizado.png)). A projeção para
   500 ou mais rótulos é extrapolação e está marcada como tal.
 - **v2 (153 a 613 fotos):** AUROC da rota +0,049 (+0,031 a +0,071) de 153 para 613; o último degrau
   460 → 613 dá +0,003 (−0,008 a +0,014), ausência de evidência e não platô
   ([`qualidade_v2/relatorio.md`](../ml/reports/qualidade_v2/relatorio.md), seção 5; figura
   [`figuras/v2_curva_aprendizado.png`](figuras/v2_curva_aprendizado.png)). Dobrar o principal de 500
-  para 1.000 fotos subiu a AUROC da rota de 0,909 para 0,923 (pareado: +0,014, +0,002 a +0,026).
+  para 1.000 fotos subiu a AUROC da rota de 0,909 para 0,923 (pareado: +0,014, +0,002 a +0,026),
+  classificado como "no limite": o IC exclui zero em alguma seed de bootstrap, mas não por 0,01 ou
+  mais em todas as 5.
 
 ## 9. OCR: o que foi testado e por que não está em produção
 
@@ -181,7 +196,7 @@ protocolo escrito antes da medida:
 | --- | --- | --- | --- |
 | M9 | Tesseract (receita do pipeline e 15 variações) e EasyOCR, recorte manual e foto inteira, 92 fotos lidas com segurança | 12,0% de acerto exato (6,8% a 20,2%) | [`ocr_viabilidade.md`](../ml/reports/ocr_viabilidade.md) |
 | M9b | Verificar a leitura declarada (CTC restrito do EasyOCR) em vez de ler às cegas | inviável com esse leitor | [`ocr_verificacao.md`](../ml/reports/ocr_verificacao.md) |
-| M9c | Varredura de localização, pré-processamento e motores; finalistas escolhidas no desenvolvimento | votação VLM `qwen2.5vl:3b` + PP-OCRv4 + Tesseract: 40/92 = 43,5% (33,8% a 53,7%) | [`ocr_m9c.md`](../ml/reports/ocr_m9c.md) |
+| M9c | Varredura de localização, pré-processamento e motores; finalistas escolhidas no desenvolvimento | votação VLM `qwen2.5vl:3b` + PP-OCRv4 + Tesseract: 40/92 = 43,5% (33,8% a 53,7%); as 92 fotos de teste já tinham sido usadas no M9 e no M9b | [`ocr_m9c.md`](../ml/reports/ocr_m9c.md) |
 | Gabarito v2 | O pipeline do M9c congelado contra o gabarito humano cego do rotulador v2 | 97/287 = 33,8% (28,6% a 39,5%) nas legíveis | [`ocr_gabarito_v2.md`](../ml/reports/ocr_gabarito_v2.md) |
 
 Pela régua definida no M9 (≥ 40% de acerto exato para "vale investir"), o resultado com gabarito
@@ -198,8 +213,9 @@ contrato JSON (entrada, pré-processamento, limiares, sha256 do `.onnx`, paridad
 backend ([`qualidade_onnx.py`](../app/backend/src/inspecao/inference/qualidade_onnx.py)) roda o
 `.onnx` com onnxruntime em CPU.
 
-- **v2:** 587 fotos, diferença máxima de logit 9,7e-5 e de `p_reprovar` 8,7e-6, tolerância 1e-4
-  ([`contrato_qualidade@v2.json`](../ml/reports/qualidade_v2/contrato_qualidade@v2.json), chave
+- **v2:** 587 fotos, tolerância 1e-4. Diferença máxima de logit 9,7e-5 nas cabeças da decisão
+  (cena, legível, motivo) e 8,7e-6 no `p_reprovar`; na cabeça de defeitos, que é só informativa,
+  3,1e-4, acima de 1e-4 ([`contrato_qualidade@v2.json`](../ml/reports/qualidade_v2/contrato_qualidade@v2.json), chave
   `paridade`). Uma das 295 fotos da validação, a que define o limiar, troca de fila por essa
   diferença; nenhuma do teste ([relatório v2](../ml/reports/qualidade_v2/relatorio.md), seção 6).
 - **v1:** torch × onnxruntime em 100 fotos abaixo de 1e-5 nas probabilidades; backend × torch nas

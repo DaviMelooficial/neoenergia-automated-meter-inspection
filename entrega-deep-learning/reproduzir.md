@@ -4,7 +4,7 @@
 
 As fotos e as planilhas da Neoenergia **não são públicas** e não estão no repositório. Sem elas:
 
-- **Roda:** a suíte de testes do pacote de ML (`ml/tests/`, 264 testes, ~40 s numa máquina Apple M5).
+- **Roda:** a suíte de testes do pacote de ML (`ml/tests/`, 268 testes, ~40 s numa máquina Apple M5).
   Os testes usam imagens e tabelas sintéticas geradas no próprio teste: partição e prova de
   vazamento, degradação sintética com semente, perdas mascaradas, métricas e bootstrap, curva de
   aprendizado, rota e pesos do v2, exportação ONNX com paridade (a mesma arquitetura, sem
@@ -31,7 +31,7 @@ registram commit, desenho (`desenho.json`, com hash de configuração e dos rót
 ```bash
 uv python install 3.12
 cd ml && uv sync              # dependências de treino e testes
-cd ml && uv run pytest -q     # 264 testes, sem dados do cliente
+cd ml && uv run pytest -q     # 268 testes, sem dados do cliente
 ```
 
 `make setup` instala também o backend e o frontend, que não são necessários para a parte de DL.
@@ -81,9 +81,10 @@ versionados ele é trocado por `foto_<12 primeiros hex do sha256 do nome>`
 - **Quem lê os rótulos do Lab 2** (`train_quality`, `evaluate`, `treino_qualidade_v2`,
   `curva_aprendizado`, `relatorio_heuristicas`, `scripts/m9_ocr.py`, `scripts/m9c_ocr.py`) recebe
   `../lab-02/rotulos/rotulos.csv` e troca pela cópia `rotulos_real.csv` ao lado quando ela existe
-  (`mlinsp.dados.rotulos_lab2`). Sem ela, usa o versionado e avisa: os rótulos não casam com as
-  fotos e o treino não tem o que usar. `lab-02/executar.sh` (`make lab02`) e
-  `rotulador_v2/preparar.py` só aceitam a cópia real; o executar.sh para com mensagem sem ela.
+  (`mlinsp.dados.rotulos_lab2`). Sem ela, param com mensagem: o versionado não casa com as fotos,
+  e seguir com ele juntaria 0 rótulos sem aviso. `lab-02/executar.sh` (`make lab02`) também para
+  sem a cópia real; `rotulador_v2/preparar.py` avisa no stderr que esses rótulos ficaram fora da
+  exclusão (e para se nenhuma fonte do Lab 2 sobrar).
 - **Os importadores do backend** (`make rotulos-importar*`) acham a foto no banco pelo nome real
   ou pelo `foto_<hash>`, então funcionam com as duas cópias.
 - **Os geradores** (`make relatorio-heuristicas`, `make m7-amostra-inspecao`) já gravam

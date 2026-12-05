@@ -20,7 +20,7 @@ As fotos do cliente **não** estão no repositório. O notebook lê de um caminh
 make lab02            # ou: bash lab-02/executar.sh
 ```
 
-O script parte de [`rotulos/rotulos.csv`](rotulos/rotulos.csv), que traz todos os rótulos humanos, uma linha por foto e rotulador:
+O script parte dos rótulos humanos, uma linha por foto e rotulador. No repositório, [`rotulos/rotulos.csv`](rotulos/rotulos.csv) traz `foto_<12 hex do sha256 do nome>` no lugar do nome da foto (o nome é dado do cliente); para casar rótulo e foto, o script lê a cópia com os nomes reais, `rotulos/rotulos_real.csv`, que fica fora do git junto com a base. Sem ela o script para com uma mensagem. Depois:
 1. remonta as pastas por rotulador (`rotulador/rotulos/`, que fica fora do git);
 2. consolida por maioria e calcula o kappa com `rotulador/consolidar.py`;
 3. executa o notebook no lugar (`nbconvert --execute`).

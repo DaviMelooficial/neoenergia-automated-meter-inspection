@@ -57,15 +57,43 @@ Base cliente/
   `Nota de Leitura Atual`.
 - O lote de cada foto é a data `AAMMDD` do nome da pasta; `particao.py` mapeia
   `200526`/`210526` → treino, `220526` → validação, `030726` → teste.
-- Rótulos do Lab 2: `lab-02/rotulos/rotulos.csv`, uma linha por foto × rotulador, com as colunas
-  `nome_arquivo, lote, rotulador, cena, reflexo, fora_de_foco, tampa_suja, enquadramento,
-  display_apagado, legivel, pulada, segundos_na_foto, gravado_em` (esquema em
-  `lab-02/rotulos/esquema.md`).
+- Rótulos do Lab 2: uma linha por foto × rotulador, com as colunas `nome_arquivo, lote, rotulador,
+  cena, reflexo, fora_de_foco, tampa_suja, enquadramento, display_apagado, legivel, pulada,
+  segundos_na_foto, gravado_em` (esquema em `lab-02/rotulos/esquema.md`). Existem em duas cópias
+  (ver "Nomes reais × id anônimo", abaixo).
 - Scores da heurística: `ml/artifacts/heuristicas_exportacao.csv`, exportado do banco da aplicação
   por `make relatorio-heuristicas` (consulta em `ml/reports/heuristicas_exportacao.sql`). O estágio 1
   usa esse score para escolher as fotos "limpas" que viram fonte da degradação sintética. Esse passo
   exige o banco Postgres da aplicação com os lotes ingeridos e triados pela heurística (alvos
   `db-up`, `migrate`, `seed-staging`, `ingest-todos` e `triagem-todos` do `Makefile`).
+
+## Nomes reais × id anônimo
+
+O nome do arquivo de foto identifica a leitura do cliente e não vai para o git. Nos arquivos
+versionados ele é trocado por `foto_<12 primeiros hex do sha256 do nome>`
+(`mlinsp.dados.id_foto`); o lote vira a data `AAMMDD`.
+
+| Arquivo | No git | Fora do git (junto com `Base cliente/`) |
+| --- | --- | --- |
+| Rótulos do Lab 2 | `lab-02/rotulos/rotulos.csv`, com `foto_<hash>` | `lab-02/rotulos/rotulos_real.csv`, com o nome real (ignorado pelo `.gitignore`) |
+| Amostras de inspeção e resumo da heurística | `ml/reports/heuristicas_amostra_200.csv`, `ml/reports/20261016-213656/inspecao_355.csv`, `ml/reports/heuristicas_resumo.json`, com `foto_<hash>` | `ml/reports/heuristicas_inspecao.html` (página que carrega as fotos pelo nome real) |
+
+- **Quem lê os rótulos do Lab 2** (`train_quality`, `evaluate`, `treino_qualidade_v2`,
+  `curva_aprendizado`, `relatorio_heuristicas`, `scripts/m9_ocr.py`, `scripts/m9c_ocr.py`) recebe
+  `../lab-02/rotulos/rotulos.csv` e troca pela cópia `rotulos_real.csv` ao lado quando ela existe
+  (`mlinsp.dados.rotulos_lab2`). Sem ela, usa o versionado e avisa: os rótulos não casam com as
+  fotos e o treino não tem o que usar. `lab-02/executar.sh` (`make lab02`) e
+  `rotulador_v2/preparar.py` só aceitam a cópia real; o executar.sh para com mensagem sem ela.
+- **Os importadores do backend** (`make rotulos-importar*`) acham a foto no banco pelo nome real
+  ou pelo `foto_<hash>`, então funcionam com as duas cópias.
+- **Os geradores** (`make relatorio-heuristicas`, `make m7-amostra-inspecao`) já gravam
+  `foto_<hash>` nos arquivos versionados; rodar de novo não põe nome real na árvore.
+- **Hashes de rótulo nos relatórios.** Os `desenho.json` guardam o sha256 do arquivo de rótulos
+  usado no treino. Ele é o da cópia com nomes reais: em
+  `ml/reports/curva_aprendizado/desenho.json`, `rotulos` = sha256 de `rotulos_real.csv`, e o
+  `curva_aprendizado --so-relatorio` confere esse hash. Em `ml/reports/qualidade_v2/desenho.json`,
+  `rotulos_lab2` também foi calculado sobre os nomes reais. O `rotulos.csv` versionado tem outro
+  sha256. Os relatórios não foram regravados.
 
 ## Ordem dos comandos (com a base do cliente)
 
@@ -100,6 +128,5 @@ Todos os alvos estão no `Makefile` da raiz (`make help` lista). Tempos medidos 
 - Os pesos (`.pt`) e os modelos exportados (`.onnx`, 3,6 MB cada) ficam em `ml/artifacts/`, ignorado
   pelo git. O sha256 do `.onnx` entregue está no contrato
   (`ml/reports/qualidade_v2/contrato_qualidade@v2.json`, chave `onnx_sha256`).
-- Nos arquivos versionados que listam fotos (`ml/reports/heuristicas_amostra_200.csv`,
-  `ml/reports/20261016-213656/inspecao_355.csv`, `ml/reports/heuristicas_resumo.json`) o nome do
-  arquivo foi trocado por `foto_<12 primeiros hex do sha256 do nome>`.
+- Os arquivos versionados que listam fotos usam `foto_<hash>` (seção "Nomes reais × id
+  anônimo"); casar rótulo e foto exige a cópia real, que acompanha a base do cliente.

@@ -259,7 +259,7 @@ O M8 (métricas, drift, auditoria amostral) foi escrito sem o código do M7 e en
   - `make m7-amostra-inspecao RODADA=20261016-213656` gerou `inspecao_355.csv` nesta pasta, com 355 fotos: 89 em
     030726, 108 em 200526, 80 em 210526 e 78 em 220526;
   - o CSV traz id da foto e scores, sem foto nem leitura (na cópia versionada o nome do arquivo virou
-    `foto_<12 hex do sha256 do nome>` e o lote virou a data; `make m7-amostra-inspecao` regrava com o nome real);
+    `foto_<12 hex do sha256 do nome>` e o lote virou a data; `make m7-amostra-inspecao` já grava assim e preserva o veredito preenchido);
   - 42 delas também estão na inspeção das 200 do M5 (`inspecao_m5`);
   - `make rotulos-importar-inspecao-m7` grava a rodada de calibração `inspecao_m7`;
   - com o detector onnx configurado, a métrica de auditoria acusa `exclusao_incompleta` até essa importação;

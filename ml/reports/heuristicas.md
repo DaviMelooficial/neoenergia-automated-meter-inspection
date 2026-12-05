@@ -144,7 +144,8 @@ O aceite do M5 exige zero falso positivo confirmado por inspeção humana de 200
 
 Na cópia versionada de `heuristicas_amostra_200.csv` e de `heuristicas_resumo.json`, o nome do
 arquivo virou `foto_<12 primeiros hex do sha256 do nome>` e o lote virou a data (`210526`). O
-relatório regenerado localmente volta a ter os nomes reais.
+relatório regenerado grava da mesma forma (`mlinsp.dados.anonimizar`); só a página de inspeção,
+fora do git, usa o nome real para carregar a foto.
 
 Como fechar: qualquer `sim` no grupo `pior` com `decisao_v1 = rejeitar` é falso positivo, e o
 limiar sobe acima do `p_ruim` dessa foto. Se o grupo `limitrofe` vier todo `nao`, o limiar pode

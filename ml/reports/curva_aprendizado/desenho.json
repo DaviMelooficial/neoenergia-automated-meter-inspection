@@ -1,0 +1,45 @@
+{
+ "chave": "0f3908b9ecf7",
+ "versao": 1,
+ "config": {
+  "n_fontes_sinteticas": 2500,
+  "semente_sintetico": 20261016,
+  "lote": 32,
+  "epocas_1": 6,
+  "lr_1": 0.0003,
+  "epocas_2": 30,
+  "min_epocas_2": 10,
+  "lr_2_extrator": 5e-05,
+  "lr_2_cabecas": 0.001,
+  "paciencia": 5,
+  "peso_sintetico_2": 0.5,
+  "jitter": 0.1,
+  "p_flip": 0.5,
+  "weight_decay": 0.0001,
+  "extra": {}
+ },
+ "sintetico": "d9517abe3161",
+ "n_total": 163,
+ "rotulos": "d8719b0666d8fd8db9b463d872161f4da7d6d13b78b6cfad733bea47076888ba",
+ "exportacao": "b5b4f0e3edae22ff1852ee605ce5a4bdfcbf4a870900b2def915d1efa7e2437e",
+ "semente_sorteio": 20261027,
+ "pretreinado": true,
+ "device": "mps",
+ "lotes": {
+  "treino": [
+   "200526",
+   "210526"
+  ],
+  "validacao": [
+   "220526"
+  ],
+  "teste": [
+   "030726"
+  ]
+ },
+ "n_rotuladas": {
+  "treino": 163,
+  "validacao": 82,
+  "teste": 84
+ }
+}

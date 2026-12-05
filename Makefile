@@ -2,7 +2,8 @@
 .PHONY: help setup env db-up db-down migrate revision seed-staging ingest ingest-todos triagem-todos recalcular-todos relatorio-heuristicas fila-resumo auditoria-sortear tipos-front \
         rotulos-importar rotulos-importar-inspecao rotulos-importar-inspecao-m7 rotulos-kappa rotulos-exportar \
         api-dev worker-dev front-dev test lint up down logs reset health lab02 seed-admin \
-        m7-treinar m7-calibrar m7-avaliar m7-exportar m7-paridade m7-amostra-inspecao \
+        m7-treinar m7-calibrar m7-avaliar m7-exportar m7-paridade m7-amostra-inspecao m7-curva \
+        m7-curva-passos m7-curva-parada m7-curva-criterio \
         qualidade-v2-consolidar qualidade-v2-treinar qualidade-v2-relatorio \
         qualidade-v2-modelo qualidade-v2-exportar
 
@@ -164,6 +165,23 @@ m7-paridade:  ## DetectorOnnx do backend contra o torch na base inteira, sem ban
 	  uv run python -m inspecao.inference.paridade_onnx \
 	  --referencia ../../ml/artifacts/m7/$(RODADA)/p_ilegivel_base.csv \
 	  --base "../../Base cliente" --saida ../../ml/reports/$(RODADA)/paridade_backend.json
+
+m7-curva:  ## curva de aprendizado: AUROC no teste x rotulos humanos (SORTEIOS=, padrao 6); continua de onde parou
+	cd ml && uv run python -m mlinsp.curva_aprendizado $(M7_ENTRADAS) $(if $(SORTEIOS),--sorteios $(SORTEIOS),)
+
+m7-curva-passos:  ## curva com passos fixos por epoca (6), 3 sorteios x sementes 0-2 em 20/40/80/120
+	cd ml && uv run python -m mlinsp.curva_aprendizado $(M7_ENTRADAS) --variante passos \
+	  --tamanhos 20 40 80 120 --sorteios 3 --sementes 0 1 2
+
+m7-curva-parada:  ## criterio de parada (CRITERIO=auroc|perda) em 120 (sorteio 0) e 163, sementes 0-6
+	@test -n "$(CRITERIO)" || (echo 'uso: make m7-curva-parada CRITERIO=auroc|perda'; exit 1)
+	cd ml && uv run python -m mlinsp.curva_aprendizado $(M7_ENTRADAS) --criterio $(CRITERIO) \
+	  --tamanhos 120 163 --sorteios 1 --sementes 0 1 2 3 4 5 6
+
+m7-curva-criterio:  ## curva completa com um criterio de parada (CRITERIO=perda): 20..163, sorteios 0-2, sementes 0-2
+	@test -n "$(CRITERIO)" || (echo 'uso: make m7-curva-criterio CRITERIO=auroc|perda'; exit 1)
+	cd ml && uv run python -m mlinsp.curva_aprendizado $(M7_ENTRADAS) --criterio $(CRITERIO) \
+	  --tamanhos 20 40 80 120 163 --sorteios 3 --sementes 0 1 2
 
 m7-amostra-inspecao:  ## grava ml/reports/<RODADA>/inspecao_355.csv: fotos que so o modelo rejeita (RODADA=...)
 	@test -n "$(RODADA)" || (echo 'uso: make m7-amostra-inspecao RODADA=AAAAMMDD-HHMMSS'; exit 1)

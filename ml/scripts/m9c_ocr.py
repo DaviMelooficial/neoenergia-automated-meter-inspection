@@ -186,8 +186,10 @@ def dev_sortear(args) -> None:
 
     repo = _repo_dados(args)
     from mlinsp import qualidade
+    from mlinsp.dados import rotulos_lab2
 
-    rot_csv = Path(os.environ.get("M9C_ROTULOS") or repo / "lab-02" / "rotulos" / "rotulos.csv")
+    rot_csv = rotulos_lab2(
+        Path(os.environ.get("M9C_ROTULOS") or repo / "lab-02" / "rotulos" / "rotulos.csv"))
     hum = qualidade.rotulos_humanos(RAIZ, rot_csv)
     onnx = Path(os.environ.get("M9C_QUALIDADE") or repo / "ml" / "artifacts" / "qualidade@v1.onnx")
     cache_q = dados / "qualidade_pool.parquet"

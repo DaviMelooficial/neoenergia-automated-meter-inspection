@@ -2,8 +2,10 @@
 
 Idempotente: a chave e (foto, rodada, rotulador externo). Rodar de novo nao
 duplica nada; uma linha cujo valor mudou no CSV e atualizada, e a contagem diz
-quantas. A foto e encontrada pelo nome do arquivo (`fotos.nome_arquivo`, unico);
-nome que nao existe no banco e contado como nao mapeado e fica de fora.
+quantas. A foto e encontrada pelo nome do arquivo (`fotos.nome_arquivo`, unico) ou pelo id
+anonimo `foto_<12 hex do sha256 do nome>` que o `rotulos.csv` versionado traz no lugar do nome
+(`id_foto`); o que nao existe no banco e contado como nao mapeado e fica de fora. A copia com os
+nomes reais (`rotulos_real.csv`, fora do git) da o mesmo resultado.
 
 O `gravado_em` do app e hora local sem fuso; e lido como America/Recife.
 
@@ -27,6 +29,7 @@ from inspecao.models import Foto, Rotulo
 from inspecao.rotulagem.consolidacao import DEFEITOS
 
 FUSO_APP = ZoneInfo("America/Recife")
+PREFIXO_ID = "foto_"
 COLUNAS_OBRIGATORIAS = {"nome_arquivo", "rotulador", "cena", *DEFEITOS, "legivel", "pulada"}
 CAMPOS = ("cena", *DEFEITOS, "legivel", "segundos_na_foto", "gravado_em")
 
@@ -103,6 +106,37 @@ def ler_controle(caminho: Path) -> set[str]:
     return hashes
 
 
+def id_foto(nome_arquivo: str) -> str:
+    """Id anonimo da foto nos CSVs versionados: `foto_` + 12 primeiros hex do sha256 do nome."""
+    return PREFIXO_ID + hashlib.sha256(nome_arquivo.encode("utf-8")).hexdigest()[:12]
+
+
+def nomes_no_banco(sessao: Session, chaves: list[str]) -> dict[str, str]:
+    """{chave do CSV: nome_arquivo no banco} para cada chave achada, seja ela o nome real ou o
+    `id_foto` dele. Chave que nao casa fica de fora."""
+    reais = set(sessao.scalars(select(Foto.nome_arquivo).where(Foto.nome_arquivo.in_(chaves))))
+    mapa = {c: c for c in chaves if c in reais}
+    ids = {c for c in chaves if c not in mapa and c.startswith(PREFIXO_ID)}
+    if ids:
+        for nome in sessao.scalars(select(Foto.nome_arquivo)):
+            if (c := id_foto(nome)) in ids:
+                mapa[c] = nome
+    return mapa
+
+
+def fotos_por_chave(sessao: Session, chaves: list[str]) -> dict[str, tuple[str, int]]:
+    """{chave do CSV: (nome_arquivo, foto_id)} das chaves achadas (ver `nomes_no_banco`)."""
+    nome = nomes_no_banco(sessao, chaves)
+    ids = dict(
+        sessao.execute(
+            select(Foto.nome_arquivo, Foto.id).where(Foto.nome_arquivo.in_(list(nome.values())))
+        )
+        .tuples()
+        .all()
+    )
+    return {c: (n, ids[n]) for c, n in nome.items()}
+
+
 def eh_controle(nome_arquivo: str, hashes: set[str]) -> bool:
     return hashlib.sha256(nome_arquivo.encode("utf-8")).hexdigest() in hashes
 
@@ -113,27 +147,26 @@ def importar(sessao: Session, caminho: Path, controle: set[str] | None = None) -
     resumo = ResumoImportacao(linhas=len(linhas) + puladas, puladas=puladas)
     nomes = sorted({r["nome_arquivo"] for _, r in linhas})
     resumo.fotos_csv = len(nomes)
-    foto_por_nome = dict(
-        sessao.execute(select(Foto.nome_arquivo, Foto.id).where(Foto.nome_arquivo.in_(nomes)))
-        .tuples()
-        .all()
-    )
+    foto_por_nome = fotos_por_chave(sessao, nomes)
     resumo.fotos_mapeadas = len(foto_por_nome)
     resumo.nao_mapeadas = [n for n in nomes if n not in foto_por_nome]
     if controle is not None:
-        resumo.fotos_controle = sum(1 for n in foto_por_nome if eh_controle(n, controle))
+        resumo.fotos_controle = sum(
+            1 for nome, _ in foto_por_nome.values() if eh_controle(nome, controle)
+        )
 
     existentes = {
         (r.foto_id, r.rotulador_externo): r
         for r in sessao.scalars(select(Rotulo).where(Rotulo.rodada == RodadaRotulagem.LAB02.value))
     }
     for _, r in linhas:
-        foto_id = foto_por_nome.get(r["nome_arquivo"])
-        if foto_id is None:
+        achada = foto_por_nome.get(r["nome_arquivo"])
+        if achada is None:
             continue
+        nome_real, foto_id = achada
         valores = {k: r[k] for k in CAMPOS if not (k == "gravado_em" and r[k] is None)}
         if controle is not None:
-            valores["controle"] = eh_controle(r["nome_arquivo"], controle)
+            valores["controle"] = eh_controle(nome_real, controle)
         atual = existentes.get((foto_id, r["rotulador"]))
         if atual is None:
             sessao.add(

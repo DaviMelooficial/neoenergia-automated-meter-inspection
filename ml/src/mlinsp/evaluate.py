@@ -49,7 +49,7 @@ from sklearn.metrics import (
 
 from mlinsp import modelo, qualidade, seletiva
 from mlinsp.calibrate import limiar_zero_fp
-from mlinsp.dados import CENAS, DEFEITOS
+from mlinsp.dados import CENAS, DEFEITOS, rotulos_lab2
 from mlinsp.relatorio_heuristicas import ler_exportacao
 
 LIMIAR_V1 = 0.85  # politica@v1 (app/backend/src/inspecao/inference/politica.py)
@@ -214,6 +214,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--reports", type=Path, default=Path("reports"))
     ap.add_argument("--artefatos", type=Path, default=Path("artifacts"))
     args = ap.parse_args(argv)
+    args.rotulos = rotulos_lab2(args.rotulos)
     dir_rep, dir_art = args.reports / args.rodada, args.artefatos / "m7" / args.rodada
     cal = json.loads((dir_rep / "calibracao.json").read_text())
     humanos = qualidade.rotulos_humanos(args.repo, args.rotulos)

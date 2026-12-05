@@ -289,3 +289,7 @@ ml/reports/heuristicas_inspecao.html
 # Worktrees de agentes e material de terceiros (enunciado do Lab 2, nao e deste repo)
 .claude/
 lab02-arquitetura/
+
+# Rotulos do Lab 2 com os nomes reais das fotos (dado do cliente). O versionado
+# lab-02/rotulos/rotulos.csv tem foto_<12 hex do sha256 do nome>; o codigo prefere esta copia.
+lab-02/rotulos/rotulos_real.csv

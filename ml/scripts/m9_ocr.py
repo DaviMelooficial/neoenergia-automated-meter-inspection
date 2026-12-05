@@ -28,7 +28,7 @@ import numpy as np
 import pandas as pd
 
 from mlinsp import ocr
-from mlinsp.dados import PADRAO_PASTA, carregar_consolidar
+from mlinsp.dados import PADRAO_PASTA, carregar_consolidar, rotulos_lab2
 from mlinsp.heuristicas import features_v0_lote
 
 RAIZ = Path(__file__).resolve().parents[2]
@@ -70,7 +70,7 @@ def _ler_csvs(base: Path) -> pd.DataFrame:
 def _rotulos_maioria() -> pd.DataFrame:
     """cena e legivel por maioria dos rotuladores do Lab 2 (empate -> '')."""
     maioria = carregar_consolidar(RAIZ).maioria
-    r = pd.read_csv(ROTULOS, dtype=str, keep_default_na=False)
+    r = pd.read_csv(rotulos_lab2(ROTULOS), dtype=str, keep_default_na=False)
     r = r[r["pulada"] != "1"]
     saida = {}
     for arquivo, g in r.groupby("nome_arquivo"):

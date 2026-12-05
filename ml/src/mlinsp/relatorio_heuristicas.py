@@ -30,7 +30,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from mlinsp.dados import ler_manifesto
+from mlinsp.dados import anonimizar, ler_manifesto, lote_curto, rotulos_lab2
 from mlinsp.heuristicas import NOMES_V0, features_v0_lote
 
 CLASSES = ["fora_de_foco", "glare", "tampa_suja", "enquadramento_incorreto", "display_apagado"]
@@ -281,6 +281,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--saida", type=Path, default=Path("reports"))
     ap.add_argument("--limiar", type=float, required=True, help="limiar_rejeita da politica v1")
     args = ap.parse_args(argv)
+    args.rotulos = rotulos_lab2(args.rotulos)
     args.saida.mkdir(parents=True, exist_ok=True)
 
     man = ler_manifesto(args.base)
@@ -294,7 +295,11 @@ def main(argv: list[str] | None = None) -> int:
     figura_limiar(tab, args.limiar, args.saida / "heuristicas_limiar.png")
 
     am = amostra_inspecao(exp, args.limiar)
-    am.to_csv(args.saida / "heuristicas_amostra_200.csv", index_label="arquivo")
+    # O CSV e o resumo sao versionados: id anonimo no lugar do nome da foto e lote pela data. A
+    # pagina de inspecao (fora do git) precisa do nome real para carregar a foto.
+    am_versionada = am.assign(lote=am["lote"].map(lote_curto))
+    am_versionada.index = am_versionada.index.map(anonimizar)
+    am_versionada.to_csv(args.saida / "heuristicas_amostra_200.csv", index_label="arquivo")
     base_rel = os.path.relpath(args.base.resolve(), args.saida.resolve())
     pagina_inspecao(am, base_rel, args.saida / "heuristicas_inspecao.html")
 
@@ -309,7 +314,8 @@ def main(argv: list[str] | None = None) -> int:
         "auto_rejeitadas": len(rej),
         "cobertura": round(len(rej) / len(exp), 4),
         "por_lote": {
-            lote: {"leituras": len(g), "auto_rejeitadas": int((g.p_ruim >= args.limiar).sum())}
+            lote_curto(lote): {"leituras": len(g),
+                               "auto_rejeitadas": int((g.p_ruim >= args.limiar).sum())}
             for lote, g in exp.groupby("lote")
         },
         "evidencia": {
@@ -320,7 +326,7 @@ def main(argv: list[str] | None = None) -> int:
             "falsos_positivos": int(ev_rej.legivel.sum()),
             "maior_p_ruim_de_legivel": float(legiveis.p_ruim.iloc[0]),
             "legiveis_mais_altas": [
-                {"arquivo": a, "p_ruim": round(float(r.p_ruim), 4), "classe": r.classe_max,
+                {"arquivo": anonimizar(a), "p_ruim": round(float(r.p_ruim), 4), "classe": r.classe_max,
                  "fonte": r.fonte}
                 for a, r in legiveis.head(5).iterrows()
             ],

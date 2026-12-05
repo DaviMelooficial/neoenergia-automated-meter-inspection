@@ -39,6 +39,7 @@ from sklearn.metrics import roc_auc_score
 from mlinsp import curva_aprendizado as curva
 from mlinsp import modelo, qualidade
 from mlinsp import qualidade_v2 as q2
+from mlinsp.dados import rotulos_lab2
 from mlinsp.relatorio_heuristicas import ler_exportacao
 
 SPLITS = ("treino", "validacao", "teste")
@@ -417,6 +418,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--threads", type=int, default=4,
                     help="threads de CPU do torch (o treino roda no MPS; a CPU e dividida)")
     args = ap.parse_args(argv)
+    args.rotulos_lab2 = rotulos_lab2(args.rotulos_lab2)
     args.rotulador_v2 = args.rotulador_v2 or args.base / "_rotulador_v2"
     if args.referencia is None and (args.rotulador_v2 / REFERENCIA).exists():
         args.referencia = args.rotulador_v2 / REFERENCIA

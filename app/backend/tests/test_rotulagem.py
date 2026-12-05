@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 
 from inspecao.enums import Papel
 from inspecao.models import Foto, Leitura, Lote, ResultadoInferencia, RevisaoHumana, Rotulo
-from inspecao.rotulagem import importador
+from inspecao.rotulagem import importador, inspecao_m5
 from inspecao.rotulagem.consolidacao import DEFEITOS
 from inspecao.routers.rotulagem import FOTO_INDISPONIVEL
 from tests.usuarios_fixture import criar_usuario, login
@@ -260,6 +260,40 @@ def test_importador_marca_controle_e_export_traz_a_coluna(
     arq_controle.write_text("nao-e-hash\n", encoding="ascii")
     with pytest.raises(importador.CsvInvalido, match="sha256"):
         importador.ler_controle(arq_controle)
+
+
+def test_importador_casa_o_id_anonimo_do_csv_versionado(db_session, fotos, tmp_path):
+    """O rotulos.csv versionado traz foto_<hash> no lugar do nome: a foto e achada pelo hash
+    do nome no banco, e o controle (sha256 do nome real) continua marcado."""
+    caminho = tmp_path / "rotulos.csv"
+    escrever_csv(caminho, [linha(1, "ext_x", "digital", legivel=1), linha(99, "ext_x", "digital")])
+    texto = caminho.read_text(encoding="utf-8")
+    for i in (1, 99):
+        texto = texto.replace(nome(i), importador.id_foto(nome(i)))
+    caminho.write_text(texto, encoding="utf-8")
+    controle = {hashlib.sha256(nome(1).encode()).hexdigest()}
+
+    r = importador.importar(db_session, caminho, controle)
+    assert (r.fotos_mapeadas, r.fotos_controle, r.inseridos) == (1, 1, 1)
+    assert r.nao_mapeadas == [importador.id_foto(nome(99))]
+    rotulo = db_session.scalar(select(Rotulo).where(Rotulo.foto_id == fotos[1].id))
+    assert rotulo.controle and rotulo.legivel
+    esperado = "foto_" + hashlib.sha256(nome(1).encode()).hexdigest()[:12]
+    assert importador.id_foto(nome(1)) == esperado
+
+
+def test_inspecao_m5_casa_o_id_anonimo_da_amostra_versionada(db_session, fotos, tmp_path):
+    caminho = tmp_path / "inspecao.csv"
+    caminho.write_text(
+        "arquivo,lote,legivel_inspecao,inspetor\n"
+        f"{importador.id_foto(nome(2))},010199,0,ana\n"
+        f"{nome(3)},010199,,\n",
+        encoding="utf-8",
+    )
+    r = inspecao_m5.importar(db_session, caminho)
+    assert (r.gravados, r.inspecionados, r.pendentes, r.nao_mapeadas) == (2, 1, 1, [])
+    rotulo = db_session.scalar(select(Rotulo).where(Rotulo.foto_id == fotos[2].id))
+    assert rotulo.rotulador_externo == "ana" and rotulo.legivel is False
 
 
 @pytest.mark.parametrize(

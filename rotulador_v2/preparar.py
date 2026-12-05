@@ -115,7 +115,9 @@ def exclusoes_padrao(base, repo):
     lab2 = nomes_de_csv(repo / "rotulador" / "manifesto.csv", "arquivo")
     for caminho in sorted((repo / "rotulador" / "rotulos").glob("*/*.csv")):
         lab2 |= nomes_de_csv(caminho, "nome_arquivo")
-    lab2 |= nomes_de_csv(repo / "lab-02" / "rotulos" / "rotulos.csv", "nome_arquivo")
+    # O lab-02/rotulos/rotulos.csv versionado tem foto_<hash> no lugar do nome; o que casa com as
+    # fotos e a copia com nomes reais, fora do git, ao lado dele.
+    lab2 |= nomes_de_csv(repo / "lab-02" / "rotulos" / "rotulos_real.csv", "nome_arquivo")
     exclusoes = {
         "gabarito_m9": nomes_de_csv(base / "_m9_ocr" / "ocr_gabarito.csv", "arquivo"),
         "dev_m9c": nomes_de_csv(base / "_m9c_ocr" / "dev.csv", "arquivo"),

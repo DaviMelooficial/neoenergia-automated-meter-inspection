@@ -10,8 +10,10 @@ app/backend/src/inspecao/ingest/parser.py; aqui so o necessario para o Lab 2.
 from __future__ import annotations
 
 import csv
+import hashlib
 import importlib.util
 import re
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -26,6 +28,49 @@ PADRAO_FOTO = re.compile(
 )
 PADRAO_PASTA = re.compile(r"^PSP_EXTRATLEITIMPL_(?P<data>\d{6})_\d{4}$")
 VAZIOS = {"", "NA"}
+
+# Rotulos do Lab 2: o `rotulos.csv` versionado traz `foto_<hash>` no lugar do nome da foto
+# (dado do cliente); a copia com os nomes reais fica ao lado, fora do git.
+ROTULOS_LAB2_REAL = "rotulos_real.csv"
+
+
+def id_foto(nome: str) -> str:
+    """Id estavel e nao reversivel do nome da foto: `foto_` + 12 primeiros hex do sha256."""
+    return "foto_" + hashlib.sha256(nome.encode("utf-8")).hexdigest()[:12]
+
+
+def anonimizar(nome: str) -> str:
+    """Nome de foto do cliente (PADRAO_FOTO) -> `id_foto(nome)`; qualquer outro valor passa igual.
+
+    E o que os relatorios versionados gravam no lugar do nome do arquivo."""
+    return id_foto(nome) if PADRAO_FOTO.match(nome) else nome
+
+
+def lote_curto(lote: str) -> str:
+    """Pasta do lote (`PSP_EXTRATLEITIMPL_<AAMMDD>_<HHMM>`) -> `AAMMDD`; outro valor passa igual."""
+    m = PADRAO_PASTA.match(lote)
+    return m.group("data") if m else lote
+
+
+def rotulos_lab2(caminho: Path) -> Path:
+    """Prefere a copia com nomes reais (`rotulos_real.csv`) ao lado do `rotulos.csv` pedido.
+
+    Sem ela, avisa e devolve `caminho`: o versionado nao casa com as fotos de `Base cliente/`.
+    Outro nome de arquivo (ex.: um CSV de teste) passa direto.
+    """
+    caminho = Path(caminho)
+    if caminho.name != "rotulos.csv":
+        return caminho
+    real = caminho.with_name(ROTULOS_LAB2_REAL)
+    if real.is_file():
+        return real
+    print(
+        f"aviso: {real} ausente; usando {caminho}, que tem id anonimo (foto_<hash>) no lugar do "
+        "nome da foto. Sem a copia com os nomes reais (fora do git, junto com Base cliente/) os "
+        "rotulos nao casam com as fotos.",
+        file=sys.stderr,
+    )
+    return caminho
 
 
 def _limpar(valor: str | None) -> str | None:

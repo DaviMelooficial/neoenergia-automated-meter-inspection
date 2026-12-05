@@ -25,7 +25,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-from mlinsp import modelo, qualidade
+from mlinsp import dados, modelo, qualidade
 from mlinsp.relatorio_heuristicas import ler_exportacao
 
 
@@ -50,6 +50,7 @@ def main(argv: list[str] | None = None) -> int:
                     help="fontes sinteticas (menor so para teste de fumaca)")
     ap.add_argument("--epocas-1", type=int, default=qualidade.Config.epocas_1)
     args = ap.parse_args(argv)
+    args.rotulos = dados.rotulos_lab2(args.rotulos)
 
     cfg = qualidade.Config(sementes=tuple(args.sementes), n_fontes_sinteticas=args.n_fontes,
                            epocas_1=args.epocas_1)

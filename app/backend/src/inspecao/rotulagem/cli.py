@@ -22,7 +22,8 @@ from inspecao.rotulagem.consolidacao import CLASSES, LIMIAR_KAPPA
 
 log = logging.getLogger(__name__)
 
-CSV_LAB02 = Path("lab-02/rotulos/rotulos.csv")
+CSV_LAB02 = Path("lab-02/rotulos/rotulos.csv")  # versionado: foto_<hash> no lugar do nome
+CSV_LAB02_REAL = Path("lab-02/rotulos/rotulos_real.csv")  # fora do git: nomes reais
 CONTROLE_LAB02 = Path("rotulador/controle.dat")  # fora do git
 SAIDA_PADRAO = Path("ml/artifacts/rotulos.csv")
 CSV_INSPECAO_M5 = Path("ml/reports/heuristicas_amostra_200.csv")
@@ -35,6 +36,8 @@ def _fmt(k: float | None) -> str:
 
 
 def importar_lab02(caminho: Path, caminho_controle: Path) -> int:
+    if caminho == CSV_LAB02 and get_settings().caminho_absoluto(CSV_LAB02_REAL).is_file():
+        caminho = CSV_LAB02_REAL
     caminho = get_settings().caminho_absoluto(caminho)
     caminho_controle = get_settings().caminho_absoluto(caminho_controle)
     if not caminho.is_file():

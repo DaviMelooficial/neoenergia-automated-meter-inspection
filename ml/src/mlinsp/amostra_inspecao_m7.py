@@ -6,7 +6,8 @@ As fotos da base com `ilegivel` >= limiar da `politica@v2` (o `limiar_rejeita` d
 
 Fonte: `artifacts/m7/<rodada>/p_ilegivel_base.csv` (`make m7-avaliar`, fora do git). Saida:
 `reports/<rodada>/inspecao_355.csv`, versionada como a amostra do M5
-(`heuristicas_amostra_200.csv`): nome de arquivo e scores, sem foto nem leitura. As colunas
+(`heuristicas_amostra_200.csv`): id anonimo da foto (`dados.anonimizar`) e scores, sem foto nem
+leitura. As colunas
 `legivel_inspecao` (1/0) e `inspetor` sao preenchidas na inspecao; regerar a amostra
 preserva o que ja foi preenchido. O backend importa o CSV como rodada de calibracao
 `inspecao_m7` (`make rotulos-importar-inspecao-m7`), antes de ligar `DETECTOR_QUALIDADE=onnx`.
@@ -22,6 +23,8 @@ import logging
 from pathlib import Path
 
 import pandas as pd
+
+from mlinsp.dados import anonimizar, lote_curto
 
 # politica@v1 (app/backend/src/inspecao/inference/politica.py), o mesmo de mlinsp.evaluate,
 # que nao e importado aqui para nao carregar o torch.
@@ -72,8 +75,12 @@ def gerar(rodada: str, raiz: Path = RAIZ_ML) -> tuple[Path, int]:
     contrato = json.loads((raiz / "reports" / rodada / "qualidade.json").read_text("utf-8"))
     base = pd.read_csv(raiz / "artifacts" / "m7" / rodada / "p_ilegivel_base.csv")
     nova = so_o_modelo_rejeita(base, float(contrato["limiar_rejeita"]))
+    # Versionado: id anonimo no lugar do nome da foto e lote pela data (como na amostra do M5).
+    nova = nova.assign(arquivo=nova["arquivo"].map(anonimizar), lote=nova["lote"].map(lote_curto))
     destino = raiz / "reports" / rodada / "inspecao_355.csv"
     anterior = pd.read_csv(destino, dtype=str, keep_default_na=False) if destino.is_file() else None
+    if anterior is not None:  # amostra gravada antes da anonimizacao ainda traz o nome real
+        anterior["arquivo"] = anterior["arquivo"].map(anonimizar)
     preservar_inspecao(nova, anterior).to_csv(destino, index=False)
     return destino, len(nova)
 

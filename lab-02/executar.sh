@@ -13,14 +13,20 @@ set -euo pipefail
 RAIZ="$(cd "$(dirname "$0")/.." && pwd)"
 
 # Quem clona o repo não tem rotulador/rotulos/ (ignorado pelo git): remonta uma pasta por
-# rotulador a partir do lab-02/rotulos/rotulos.csv entregue, para o consolidar.py rodar igual.
-if [ -z "${LAB02_ROTULOS_DIR:-}" ] && ! ls "$RAIZ"/rotulador/rotulos/*/rotulos.csv >/dev/null 2>&1 \
-   && [ -f "$RAIZ/lab-02/rotulos/rotulos.csv" ]; then
-  echo "remontando rotulador/rotulos/ a partir de lab-02/rotulos/rotulos.csv ..."
+# rotulador a partir dos rotulos do Lab 2, para o consolidar.py rodar igual. O notebook casa
+# rotulo e foto pelo nome do arquivo, entao a fonte e a copia com nomes reais
+# (lab-02/rotulos/rotulos_real.csv, fora do git); o rotulos.csv versionado tem foto_<hash>.
+if [ -z "${LAB02_ROTULOS_DIR:-}" ] && ! ls "$RAIZ"/rotulador/rotulos/*/rotulos.csv >/dev/null 2>&1; then
+  if [ ! -f "$RAIZ/lab-02/rotulos/rotulos_real.csv" ]; then
+    echo "lab-02/rotulos/rotulos_real.csv ausente: o rotulos.csv versionado tem id anonimo" \
+         "(foto_<hash>) e nao casa com as fotos de Base cliente/." >&2
+    exit 1
+  fi
+  echo "remontando rotulador/rotulos/ a partir de lab-02/rotulos/rotulos_real.csv ..."
   python3 - "$RAIZ" <<'PY'
 import csv, os, sys
 raiz = sys.argv[1]
-with open(os.path.join(raiz, "lab-02/rotulos/rotulos.csv"), encoding="utf-8") as f:
+with open(os.path.join(raiz, "lab-02/rotulos/rotulos_real.csv"), encoding="utf-8") as f:
     leitor = csv.DictReader(f)
     por_pessoa = {}
     for linha in leitor:

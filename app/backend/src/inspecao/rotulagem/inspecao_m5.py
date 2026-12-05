@@ -10,7 +10,9 @@ Cena e defeitos nao sao declarados pela inspecao e ficam nulos.
 
 Idempotente: cada foto tem no maximo um rotulo `inspecao_m5`; rodar de novo depois de
 preencher o CSV troca o rotulo pendente pelo veredito. A foto e achada pelo nome do
-arquivo; nome que nao existe no banco e contado como nao mapeado e fica de fora. A
+arquivo ou pelo id anonimo `foto_<hash>` que a amostra versionada traz
+(`importador.fotos_por_chave`); o que nao existe no banco e contado como nao mapeado e fica
+de fora. A
 inspecao das 355 do M7 (`inspecao_m7`) usa o mesmo formato e este `importar`, com `rodada`.
 """
 
@@ -18,11 +20,12 @@ import csv
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
 from inspecao.enums import RodadaRotulagem
-from inspecao.models import Foto, Rotulo
+from inspecao.models import Rotulo
+from inspecao.rotulagem import importador
 
 RODADA = RodadaRotulagem.INSPECAO_M5.value
 PENDENTE = "pendente"
@@ -65,16 +68,13 @@ def importar(sessao: Session, caminho: Path, rodada: str = RODADA) -> Resumo:
         linhas = list(leitor)
     resumo = Resumo(linhas=len(linhas))
     nomes = [linha["arquivo"] for linha in linhas]
-    fotos = dict(
-        sessao.execute(select(Foto.nome_arquivo, Foto.id).where(Foto.nome_arquivo.in_(nomes)))
-        .tuples()
-        .all()
-    )
+    fotos = importador.fotos_por_chave(sessao, nomes)
     for linha in linhas:
-        foto_id = fotos.get(linha["arquivo"])
-        if foto_id is None:
+        achada = fotos.get(linha["arquivo"])
+        if achada is None:
             resumo.nao_mapeadas.append(linha["arquivo"])
             continue
+        foto_id = achada[1]
         legivel = _legivel(linha["legivel_inspecao"])
         inspetor = (linha["inspetor"] or "").strip() or PENDENTE
         sessao.execute(delete(Rotulo).where(Rotulo.foto_id == foto_id, Rotulo.rodada == rodada))

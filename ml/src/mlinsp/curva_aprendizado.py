@@ -51,7 +51,7 @@ from scipy.special import expit
 from scipy.stats import rankdata
 
 from mlinsp import modelo, qualidade
-from mlinsp.dados import carregar_consolidar
+from mlinsp.dados import carregar_consolidar, rotulos_lab2
 from mlinsp.evaluate import melhor_limiar_macro_f1, metricas_legivel
 from mlinsp.relatorio_heuristicas import ler_exportacao
 from mlinsp.train_quality import dados_rotulados
@@ -1548,6 +1548,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--so-treino", action="store_true",
                     help="treina e grava o csv, sem refazer o relatorio (blocos em sequencia)")
     args = ap.parse_args(argv)
+    args.rotulos = rotulos_lab2(args.rotulos)
     if not args.so_relatorio:
         if args.base is None or args.exportacao is None:
             ap.error("--base e --exportacao sao obrigatorios para treinar")

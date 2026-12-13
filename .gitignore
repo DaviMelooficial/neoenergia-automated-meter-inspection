@@ -296,3 +296,4 @@ lab-02/rotulos/rotulos_real.csv
 
 # entrega final de DL: copias dos rotulos v2.2 com o nome real da foto (dado do cliente)
 entrega-deep-learning/rotulos/*_real.csv
+entrega-deep-learning/.entrega_final.executando.ipynb

@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import csv
 import importlib.util
+import re
 from pathlib import Path
 
 from mlinsp.dados import id_foto, lote_curto
@@ -52,6 +53,8 @@ COLS_FINAL = ["id_foto", "lote", "conjunto", "rotulador", "esquema", "origem", "
               "motivo", "origem_motivo", "quadro", "estrato", "peso"]
 # o que nunca pode sair da base: a leitura digitada (leitura real do medidor) e o nome da foto
 PROIBIDAS = ("leitura", "nome_arquivo", "arquivo")
+# valor que denuncia a foto do cliente: prefixo do nome, extensao de imagem ou o id de 20 digitos
+VALOR_PROIBIDO = re.compile(r"^PSP_|\.jpe?g$|(?<!\d)\d{20}(?!\d)", re.IGNORECASE)
 
 
 def carregar_consolidar_v2(repo: Path = RAIZ):
@@ -111,6 +114,8 @@ def linhas_finais(consolidado: Path, rotulador: str | None) -> list[dict]:
 
 def _rotulador_unico(pasta: Path) -> str:
     nomes = {r["rotulador"] for arq in pasta.glob("*/principal.csv") for r in _ler(arq)[1]}
+    if not nomes:
+        raise SystemExit(f"nenhuma rotulagem em {pasta}/*/principal.csv")
     if len(nomes) != 1:
         raise SystemExit(f"principal com {len(nomes)} rotuladores; esperado 1")
     return nomes.pop()
@@ -123,10 +128,17 @@ def gerar(orig: Path, destino: Path) -> dict[str, int]:
     rot = linhas_rotulador(orig, caixa)
     piloto = linhas_finais(orig / ORIG_PILOTO, None)
     principal = linhas_finais(orig / ORIG_PRINCIPAL, _rotulador_unico(orig / ORIG_PRINCIPAL_BRUTO))
+    for nome, linhas in ((PILOTO_ROTULADOR, rot), (PILOTO_ADJ, piloto), (PRINCIPAL, principal)):
+        if not linhas:
+            raise SystemExit(f"{nome}: 0 linhas lidas de {orig}; nada foi gravado")
     ids = [r["id_foto"] for r in piloto + principal]
     if len(set(ids)) != len(ids):
         raise SystemExit("id_foto repetido entre piloto e principal (colisao ou foto em dois "
                          "conjuntos)")
+    # confere o anonimato ANTES de gravar qualquer arquivo versionado
+    conferir_linhas(PILOTO_ROTULADOR, COLS_ROTULADOR, rot)
+    for nome, linhas in ((PILOTO_ADJ, piloto), (PRINCIPAL, principal)):
+        conferir_linhas(nome, COLS_FINAL, linhas)
     _gravar(destino / PILOTO_ROTULADOR, COLS_ROTULADOR, rot)
     for nome, linhas in ((PILOTO_ADJ, piloto), (PRINCIPAL, principal)):
         _gravar(destino / nome, COLS_FINAL, linhas)
@@ -135,15 +147,23 @@ def gerar(orig: Path, destino: Path) -> dict[str, int]:
     return {PILOTO_ROTULADOR: len(rot), PILOTO_ADJ: len(piloto), PRINCIPAL: len(principal)}
 
 
+def conferir_linhas(nome: str, colunas: list[str], linhas: list[dict]) -> None:
+    """Para (SystemExit) se as colunas gravadas incluem leitura ou nome da foto, ou se alguma
+    celula parece nome de foto do cliente (PSP_..., .jpg/.jpeg em qualquer caixa, id de 20
+    digitos)."""
+    ruins = sorted(c for c in colunas if c in PROIBIDAS or c.startswith("leitura"))
+    if ruins:
+        raise SystemExit(f"{nome}: coluna proibida {ruins}")
+    for r in linhas:
+        if any(VALOR_PROIBIDO.search(str(r.get(c, "") or "")) for c in colunas):
+            raise SystemExit(f"{nome}: nome de foto do cliente numa celula")
+
+
 def conferir_anonimo(destino: Path) -> None:
-    """Para (SystemExit) se um CSV versionado tem coluna proibida ou valor que nao e id anonimo."""
+    """Confere os CSVs versionados ja gravados (ver `conferir_linhas`)."""
     for nome in (PILOTO_ROTULADOR, PILOTO_ADJ, PRINCIPAL):
         cab, linhas = _ler(destino / nome)
-        if set(cab) & set(PROIBIDAS):
-            raise SystemExit(f"{nome}: coluna proibida {sorted(set(cab) & set(PROIBIDAS))}")
-        for r in linhas:
-            if any(v.startswith("PSP_") or v.endswith(".jpg") for v in r.values()):
-                raise SystemExit(f"{nome}: nome de foto do cliente numa celula")
+        conferir_linhas(nome, cab, linhas)
 
 
 def caminhos_reais(destino: Path) -> list[Path]:
@@ -176,6 +196,10 @@ def kappas(linhas: list[dict], reamostras: int = REAMOSTRAS, cons=None) -> list[
     consolidar.py (`comparaveis`): legivel so com display para os dois, motivo so ilegivel."""
     cons = cons or carregar_consolidar_v2()
     por_foto, rotuladores = _por_foto(linhas)
+    if len(rotuladores) != 2:
+        # o piloto do v2 tem exatamente dois rotuladores; o texto (kappa.md) descreve um par
+        raise SystemExit(f"piloto com {len(rotuladores)} rotulador(es) ({', '.join(rotuladores)}); "
+                         "o kappa de Cohen aqui compara exatamente 2")
     saida = []
     for i, a in enumerate(rotuladores):
         for b in rotuladores[i + 1:]:
@@ -252,8 +276,9 @@ def texto_kappa(linhas: list[dict], ks: list[dict], cons) -> str:
         if k["caixa"] is None:
             continue
         rot = "com quadro" if k["caixa"] == "1" else "sem quadro"
+        conc = "n/d" if k["concordancia"] is None else f"{_f(100 * k['concordancia'], 1)}%"
         md.append(f"| {nome_campo[k['campo']]}, {rot} | {k['n']} | {_f(k['kappa'])} | "
-                  f"{_f(k['ic'][0])} a {_f(k['ic'][1])} | {_f(100 * k['concordancia'], 1)}% |")
+                  f"{_f(k['ic'][0])} a {_f(k['ic'][1])} | {conc} |")
     md += ["", f"## Matrizes de confusão (linhas: {a}; colunas: {b})"]
     for k in ks:
         if k["caixa"] is None and k["n"]:

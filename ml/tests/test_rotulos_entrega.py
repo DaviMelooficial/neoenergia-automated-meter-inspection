@@ -136,3 +136,66 @@ def test_rotulos_versionados_da_entrega_sao_anonimos_e_o_kappa_md_confere():
     ks = rotent.kappas(linhas)
     texto = rotent.texto_kappa(linhas, ks, rotent.carregar_consolidar_v2())
     assert texto == (ENTREGA / "kappa.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("valor", ["FOTO.JPG", "x.jpeg", "PSP_qualquer", "12345678901234567890"])
+def test_conferir_linhas_pega_nome_de_foto_em_qualquer_forma(valor):
+    with pytest.raises(SystemExit, match="nome de foto do cliente"):
+        rotent.conferir_linhas("x.csv", ["id_foto", "estrato"], [{"id_foto": "foto_ab", "estrato": valor}])
+    # peso com muitas casas decimais nao e id de 20 digitos
+    rotent.conferir_linhas("x.csv", ["peso"], [{"peso": "10.476190476190476"}])
+
+
+@pytest.mark.parametrize("coluna", ["leitura", "leitura_humana", "nome_arquivo", "arquivo"])
+def test_conferir_linhas_recusa_coluna_de_leitura_ou_nome(coluna):
+    with pytest.raises(SystemExit, match="coluna proibida"):
+        rotent.conferir_linhas("x.csv", ["id_foto", coluna], [])
+
+
+def test_gerar_confere_antes_de_gravar(base, tmp_path):
+    cons = base / "principal" / "saida" / "principal_consolidado.csv"
+    cons.write_text(cons.read_text(encoding="utf-8").replace(",comum,3.0", ",FOTO.JPEG,3.0"),
+                    encoding="utf-8")
+    destino = tmp_path / "rotulos"
+    with pytest.raises(SystemExit, match="nome de foto do cliente"):
+        rotent.gerar(base, destino)
+    assert not list(destino.glob("*.csv"))
+
+
+def test_gerar_sem_rotulagens_para(base, tmp_path):
+    for arq in (base / "piloto" / "rotulos_v2").glob("*/piloto.csv"):
+        arq.unlink()
+    destino = tmp_path / "rotulos"
+    with pytest.raises(SystemExit, match="0 linhas"):
+        rotent.gerar(base, destino)
+    assert not list(destino.glob("*.csv"))
+    for arq in (base / "principal" / "rotulos_v2").glob("*/principal.csv"):
+        arq.unlink()
+    with pytest.raises(SystemExit, match="nenhuma rotulagem"):
+        rotent.gerar(base, destino)
+
+
+def test_kappa_exige_exatamente_dois_rotuladores(base, tmp_path):
+    destino = tmp_path / "rotulos"
+    rotent.gerar(base, destino)
+    _, linhas = _ler(destino / "piloto_por_rotulador.csv")
+    so_ana = [r for r in linhas if r["rotulador"] == "ana"]
+    with pytest.raises(SystemExit, match="1 rotulador"):
+        rotent.kappas(so_ana, reamostras=10)
+    with pytest.raises(SystemExit, match="0 rotulador"):
+        rotent.kappas([], reamostras=10)
+    tres = linhas + [{**r, "rotulador": "caio"} for r in so_ana]
+    with pytest.raises(SystemExit, match="3 rotulador"):
+        rotent.kappas(tres, reamostras=10)
+
+
+def test_texto_kappa_com_recorte_vazio_escreve_nd(base, tmp_path):
+    destino = tmp_path / "rotulos"
+    rotent.gerar(base, destino)
+    _, linhas = _ler(destino / "piloto_por_rotulador.csv")
+    linhas = [{**r, "caixa_detector": "1"} for r in linhas]  # nenhuma foto sem quadro
+    cons = rotent.carregar_consolidar_v2()
+    ks = rotent.kappas(linhas, reamostras=10, cons=cons)
+    assert ks[-1]["caixa"] == "0" and ks[-1]["n"] == 0
+    md = rotent.texto_kappa(linhas, ks, cons)
+    assert "| legível, sem quadro | 0 | n/d | n/d a n/d | n/d |" in md

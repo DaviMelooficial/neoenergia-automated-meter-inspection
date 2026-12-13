@@ -293,3 +293,6 @@ lab02-arquitetura/
 # Rotulos do Lab 2 com os nomes reais das fotos (dado do cliente). O versionado
 # lab-02/rotulos/rotulos.csv tem foto_<12 hex do sha256 do nome>; o codigo prefere esta copia.
 lab-02/rotulos/rotulos_real.csv
+
+# entrega final de DL: copias dos rotulos v2.2 com o nome real da foto (dado do cliente)
+entrega-deep-learning/rotulos/*_real.csv

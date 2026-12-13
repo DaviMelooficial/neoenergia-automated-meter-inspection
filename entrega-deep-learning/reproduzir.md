@@ -4,11 +4,13 @@
 
 As fotos e as planilhas da Neoenergia **não são públicas** e não estão no repositório. Sem elas:
 
-- **Roda:** a suíte de testes do pacote de ML (`ml/tests/`, 268 testes, ~40 s numa máquina Apple M5).
+- **Roda:** a suíte de testes do pacote de ML (`ml/tests/`, 273 testes, ~40 s numa máquina Apple M5).
   Os testes usam imagens e tabelas sintéticas geradas no próprio teste: partição e prova de
   vazamento, degradação sintética com semente, perdas mascaradas, métricas e bootstrap, curva de
   aprendizado, rota e pesos do v2, exportação ONNX com paridade (a mesma arquitetura, sem
   pesos do ImageNet e sem treino), pré-processamento e scripts do OCR.
+  Roda também `make entrega-kappa`, que refaz `entrega-deep-learning/rotulos/kappa.md` a partir do
+  CSV versionado do piloto.
 - **Não roda:** treino, calibração, avaliação, curva, exportação e OCR. Todos leem as fotos de
   `Base cliente/`. Os pesos treinados e os logits ficam em `ml/artifacts/` (fora do git), então os
   relatórios em `ml/reports/` também não se regeneram num clone limpo. Não há um caminho de
@@ -31,7 +33,7 @@ registram commit, desenho (`desenho.json`, com hash de configuração e dos rót
 ```bash
 uv python install 3.12
 cd ml && uv sync              # dependências de treino e testes
-cd ml && uv run pytest -q     # 268 testes, sem dados do cliente
+cd ml && uv run pytest -q     # 273 testes, sem dados do cliente
 ```
 
 `make setup` instala também o backend e o frontend, que não são necessários para a parte de DL.
@@ -76,6 +78,7 @@ versionados ele é trocado por `foto_<12 primeiros hex do sha256 do nome>`
 | Arquivo | No git | Fora do git (junto com `Base cliente/`) |
 | --- | --- | --- |
 | Rótulos do Lab 2 | `lab-02/rotulos/rotulos.csv`, com `foto_<hash>` | `lab-02/rotulos/rotulos_real.csv`, com o nome real (ignorado pelo `.gitignore`) |
+| Rótulos v2.2 (entrega final) | `entrega-deep-learning/rotulos/piloto_por_rotulador.csv`, `piloto_adjudicado.csv`, `principal.csv`, com `foto_<hash>` e sem a leitura digitada | `entrega-deep-learning/rotulos/piloto_adjudicado_real.csv` e `principal_real.csv`, com o nome real (`make entrega-rotulos`; ignorados pelo `.gitignore`) |
 | Amostras de inspeção e resumo da heurística | `ml/reports/heuristicas_amostra_200.csv`, `ml/reports/20261016-213656/inspecao_355.csv`, `ml/reports/heuristicas_resumo.json`, com `foto_<hash>` | `ml/reports/heuristicas_inspecao.html` (página que carrega as fotos pelo nome real) |
 
 - **Quem lê os rótulos do Lab 2** (`train_quality`, `evaluate`, `treino_qualidade_v2`,
@@ -115,6 +118,9 @@ Todos os alvos estão no `Makefile` da raiz (`make help` lista). Tempos medidos 
 | v2: relatório | `make qualidade-v2-relatorio` | `ml/reports/qualidade_v2/` |
 | v2: modelo de produção | `make qualidade-v2-modelo` | retreina a semente de menor perda de validação e confere os logits gravados |
 | v2: exportar + paridade | `make qualidade-v2-exportar` | `ml/artifacts/qualidade@v2.onnx` + `contrato_qualidade@v2.json` |
+| Entrega final: rótulos | `make entrega-rotulos` | CSVs anônimos e cópias reais em `entrega-deep-learning/rotulos/` |
+| Entrega final: notebook | `make entrega` | `entrega-deep-learning/entrega_final.ipynb` executado do zero, `figuras/final_*.png` (~9 min) |
+| Entrega final: zip | `make entrega-zip` | `dist/korvian_entrega_dl_<commit>.zip`, só arquivos versionados |
 | OCR M9 | `cd ml && uv run --group ocr python scripts/m9_ocr.py rodar` | `ml/reports/ocr_metricas.csv` |
 | OCR M9b | `cd ml && uv run --group ocr python scripts/m9b_verificacao.py avaliar` | `ml/reports/ocr_verificacao_*.csv` |
 | OCR M9c | `cd ml && uv run --group ocr python scripts/m9c_ocr.py ...` (subcomandos no topo do script) | `ml/reports/ocr_m9c_*` |

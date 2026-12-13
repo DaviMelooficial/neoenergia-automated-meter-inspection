@@ -56,24 +56,23 @@ fixou cinco regras, que valem para todo o principal:
 
 ## 4. Exemplos-limite reais (descritos em palavras)
 
-São casos do piloto em que os dois rotuladores discordaram, com a decisão da reunião. As fotos são
-do cliente e não podem ser mostradas; a contagem é das 91 decisões.
+São as fotos do piloto em que os dois rotuladores discordaram, com a decisão da reunião. As fotos são
+do cliente e não podem ser mostradas. Contagem das 91 fotos em desacordo
+(`Base cliente/_rotulador_v2/piloto/decisoes_calibracao.csv`); uma foto pode ter mais de um tipo de
+desacordo.
 
-| Situação na foto | Decisão | Fotos |
-| --- | --- | --- |
-| Dá para ver que é um medidor digital ou eletromecânico, mas não os detalhes do display | cena com display, legível = não | 11 |
-| Medidor tão longe que não dá para dizer o tipo nem achar o display | sem_display | 8 |
-| Medidor distante ou com um pouco de reflexo, mas todos os dígitos legíveis | legível = sim | 4 |
-| Reflexo junto com foco, ou reflexo junto com enquadramento ruim | motivo = reflexo (o que mais impede) | 12 |
-| Vidro ou tampa com aparência de sujeira cobrindo os dígitos | motivo = obstrução | 4 |
-| Display digital parcialmente apagado, segmentos fracos | motivo = display apagado | 4 |
-| Falta de iluminação | motivo = outro | 1 |
-| Display com dois números | vale só o de consumo (o de cima, no modelo visto) | 1 |
-| Quadro amarelo que corta parte dos dígitos ou marca outra coisa | quadro = errado | 13 |
+| Desacordo | Fotos | Decisão |
+| --- | --: | --- |
+| Um rotulador viu um medidor, o outro marcou sem display (medidor longe, escuro ou coberto) | 21 | 8 viraram sem_display: medidor tão longe que não dá para dizer o tipo. 13 ficaram com display (digital ou eletromecânico) porque o tipo é identificável; 11 delas ilegíveis, com o motivo quando havia (obstrução em 3, foco em 1) |
+| Digital × eletromecânico | 1 | eletromecânico |
+| Legível × ilegível | 7 | 5 legíveis (todos os dígitos lidos com certeza, mesmo com o medidor distante ou um reflexo leve); 2 ilegíveis por reflexo |
+| Motivos diferentes (no v2.0 cada um marcava vários) | 31 | um motivo principal: reflexo em 16 (reflexo junto com foco ou enquadramento fica reflexo, o que mais impede a leitura), display apagado em 4 (segmentos fracos ou parcialmente apagados), obstrução em 4 (vidro ou tampa com aparência de sujeira), foco em 3, outro em 1 (falta de iluminação), sem motivo único em 3 |
+| Quadro do detector certo × errado | 17 | errado quando o quadro não cobre 100% dos dígitos ou marca outra coisa |
+| Leitura digitada diferente | 20 | decidida olhando os dígitos; com dois números no display vale só o de consumo |
 
-As demais escolhem o motivo quando só um problema foi apontado, ou corrigem cena e leitura em
-fotos legíveis. A maior fonte de discordância de cena
-foi a fronteira "display ilegível" × "sem display" (seção 5): é exatamente a regra 1.
+Outras 10 fotos foram levadas à reunião por causa da leitura declarada no sistema, não por desacordo,
+e não tiveram decisão registrada. A maior fonte de discordância de cena foi a fronteira "medidor
+visível mas ilegível" × "sem display": é exatamente a regra 1.
 
 ## 5. Processo e números
 

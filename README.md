@@ -6,7 +6,11 @@ ordena em filas para o analista. O modelo só sugere; quem aprova ou reprova é 
 
 > **Correção da disciplina de Deep Learning: comece por
 > [`entrega-deep-learning/README.md`](entrega-deep-learning/README.md).**
-> Lá estão o problema, os dados, a arquitetura, o treino, os resultados com fonte, as decisões
+> Lá estão a tabela de entregáveis, as respostas com os resultados e a fonte de cada número, a
+> ficha de arquitetura final ([`ARQUITETURA.md`](entrega-deep-learning/ARQUITETURA.md)), o notebook
+> executado do zero ([`entrega_final.ipynb`](entrega-deep-learning/entrega_final.ipynb)), os rótulos
+> com esquema e kappa ([`rotulos/`](entrega-deep-learning/rotulos/)), o uso de IA
+> ([`USO-DE-IA.md`](entrega-deep-learning/USO-DE-IA.md)), as decisões
 > ([`decisoes.md`](entrega-deep-learning/decisoes.md)) e como reproduzir
 > ([`reproduzir.md`](entrega-deep-learning/reproduzir.md)).
 
@@ -14,7 +18,7 @@ ordena em filas para o analista. O modelo só sugere; quem aprova ou reprova é 
 
 | Pasta | Conteúdo |
 | --- | --- |
-| `entrega-deep-learning/` | Porta de entrada da entrega de DL |
+| `entrega-deep-learning/` | Porta de entrada da entrega final de DL (`make entrega`, `make entrega-zip`) |
 | `ml/` | Pacote `mlinsp` (modelo, treino, avaliação, exportação ONNX, OCR), testes e relatórios |
 | `lab-02/` | Lab 2 da disciplina: ficha de arquitetura e notebook executado |
 | `rotulador/`, `rotulador_v2/` | Apps locais de rotulagem humana |

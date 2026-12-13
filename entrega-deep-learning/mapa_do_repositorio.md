@@ -8,7 +8,8 @@ esta pasta.
 
 | Caminho | O que é |
 | --- | --- |
-| [`entrega-deep-learning/`](./) | Esta entrega: narrativa, decisões, reprodução e figuras |
+| [`entrega-deep-learning/`](./) | Esta entrega: README com as respostas, ficha de arquitetura final, notebook executado (`entrega_final.ipynb` + `executar.sh`), rótulos v2.2 anônimos com esquema e kappa (`rotulos/`), uso de IA, decisões, reprodução, figuras e `empacotar.sh` (zip da entrega) |
+| [`ml/src/mlinsp/rotulos_entrega.py`](../ml/src/mlinsp/rotulos_entrega.py) | Gera os CSVs anônimos de `entrega-deep-learning/rotulos/` a partir dos rótulos do `rotulador_v2` e calcula o `kappa.md` do piloto |
 | [`ml/src/mlinsp/`](../ml/src/mlinsp/) | Pacote Python do modelo. `modelo.py` (MobileNetV3-Small multitarefa), `qualidade.py` e `train_quality.py` (treino do v1 em dois estágios), `qualidade_v2.py` e `treino_qualidade_v2.py` (v2), `degradacao.py` (defeitos sintéticos), `particao.py` (partição por lote), `calibracao.py`/`calibrate.py` (temperatura e limiar), `evaluate.py`/`avaliacao.py` (métricas e bootstrap), `curva_aprendizado.py`, `export_onnx.py`/`export_onnx_v2.py` (ONNX e contrato), `relatorio_qualidade_v2.py` (relatório do v2), `heuristicas.py` (linha de base clássica), `ocr*.py` e `verificacao.py` (OCR) |
 | [`ml/tests/`](../ml/tests/) | Testes do pacote; rodam sem os dados do cliente |
 | [`ml/reports/`](../ml/reports/) | Saídas das execuções (relatórios, JSON, CSV agregados, gráficos). Ver índice abaixo |

@@ -4,7 +4,7 @@
 
 As fotos e as planilhas da Neoenergia **não são públicas** e não estão no repositório. Sem elas:
 
-- **Roda:** a suíte de testes do pacote de ML (`ml/tests/`, 273 testes, ~40 s numa máquina Apple M5).
+- **Roda:** a suíte de testes do pacote de ML (`ml/tests/`, 289 testes, ~40 s numa máquina Apple M5).
   Os testes usam imagens e tabelas sintéticas geradas no próprio teste: partição e prova de
   vazamento, degradação sintética com semente, perdas mascaradas, métricas e bootstrap, curva de
   aprendizado, rota e pesos do v2, exportação ONNX com paridade (a mesma arquitetura, sem
@@ -33,7 +33,7 @@ registram commit, desenho (`desenho.json`, com hash de configuração e dos rót
 ```bash
 uv python install 3.12
 cd ml && uv sync              # dependências de treino e testes
-cd ml && uv run pytest -q     # 273 testes, sem dados do cliente
+cd ml && uv run pytest -q     # 289 testes, sem dados do cliente
 ```
 
 `make setup` instala também o backend e o frontend, que não são necessários para a parte de DL.

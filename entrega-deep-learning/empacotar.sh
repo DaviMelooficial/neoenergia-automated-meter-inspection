@@ -5,7 +5,8 @@
 #
 # Conteudo: entrega-deep-learning/ (README, ARQUITETURA, USO-DE-IA, rotulos/ anonimos, notebook
 # executado, executar.sh, figuras/, documentos de apoio), o codigo e os relatorios agregados de ml/
-# (src, tests, scripts, reports, pyproject.toml, uv.lock), o codigo do rotulador_v2/ e o Makefile.
+# (src, tests, scripts, reports, pyproject.toml, uv.lock), o codigo do rotulador_v2/, o lab-02/
+# (linkado pelo README), o leitor ONNX do backend, o README da raiz e o Makefile.
 # Fica de fora tudo o que nao esta no git: Base cliente/, ml/artifacts/ (pesos, logits, .onnx),
 # .venv, caches e as copias de rotulos com o nome real (rotulos/*_real.csv).
 #
@@ -18,7 +19,7 @@ cd "$RAIZ"
 COMMIT="$(git rev-parse --short HEAD)"
 DESTINO="${ENTREGA_ZIP:-$RAIZ/dist/korvian_entrega_dl_$COMMIT.zip}"
 CAMINHOS=(entrega-deep-learning ml/src ml/tests ml/scripts ml/reports ml/pyproject.toml ml/uv.lock
-          rotulador_v2 Makefile)
+          rotulador_v2 lab-02 app/backend/src/inspecao/inference/qualidade_onnx.py README.md Makefile)
 
 if [ -n "$(git status --porcelain -- "${CAMINHOS[@]}")" ]; then
   echo "aviso: ha mudancas nao commitadas nesses caminhos; o zip leva o que esta no commit $COMMIT" >&2

@@ -72,8 +72,8 @@ erro de cena entre digital e eletromecânico não muda `p_reprovar`.
 
 O contrato inteiro (entrada, saídas, fórmula, limiares, sha256 do `.onnx`) está em
 [`contrato_qualidade@v2.json`](../ml/reports/qualidade_v2/contrato_qualidade@v2.json). A escolha de 224
-veio do Lab 2 (K1): na entrada nativa nenhuma métrica de qualidade melhorou mais de 0,02 e a
-latência em CPU era 55% maior (D5).
+veio do Lab 2 (K1): na entrada nativa nenhuma métrica de qualidade melhorou mais de 0,02, e a
+latência em CPU cai 55% com 224 (19,4 → 8,7 ms) (D5).
 
 ## 5. Espinha dorsal
 
@@ -197,7 +197,9 @@ Curva de aprendizado (AUROC da rota no teste, 3 sorteios × 3 sementes por taman
 | Teste | 03/07 | 2.992 | 292 |
 
 **Prova numérica (notebook, seção 2):** zero `id_externo` e zero medidor em comum entre os três
-pares de conjuntos, na base inteira e no subconjunto rotulado; os `assert` passam e a remoção por
+pares de conjuntos, na base inteira e no subconjunto rotulado. O medidor só é conhecido nas fotos
+com linha na planilha: 866 fotos (427 / 242 / 197) não têm linha, ficam fora do pool do sorteio
+(`Base cliente/_rotulador_v2/sorteio.md`) e entram na prova só pelo id; os `assert` passam e a remoção por
 vazamento tirou 0 fotos ([`particao.py`](../ml/src/mlinsp/particao.py),
 [`test_particao.py`](../ml/tests/test_particao.py)).
 
@@ -215,9 +217,9 @@ vazamento tirou 0 fotos ([`particao.py`](../ml/src/mlinsp/particao.py),
 | Verificação | Resultado (notebook, seção 3) |
 |---|---|
 | Formas | (1, 3, 224, 224) → extrator (1, 576, 7, 7) → pool (1, 576, 1, 1) → cena (1, 3), legível (1, 1), motivo (1, 4), defeitos (1, 5) |
-| Perda inicial (cabeças novas, 64 fotos do treino) | CE de cena 1,088 (ln 3 = 1,099); BCE de legível 0,678 (ln 2 = 0,693); CE de motivo 1,324 (ln 4 = 1,386) |
+| Perda inicial (cabeças novas sorteadas com semente 0, 64 fotos do treino) | CE de cena 1,153 (ln 3 = 1,099); BCE de legível 0,710 (ln 2 = 0,693); CE de motivo 1,462 (ln 4 = 1,386) |
 | Sobreajuste de 16 fotos **reais** | 3,170 → 0,0085 em 60 passos |
-| Reprodutibilidade | as 3 sementes treinadas do zero no notebook (estágios 1 e 2) dão pesos e logits idênticos aos do relatório (diferença máxima 0,0); a repetição da semente 0 no relatório também dá 0,0 |
+| Reprodutibilidade | treinadas do zero no notebook, as 3 sementes dão pesos do fim do estágio 1 e logits do modelo final idênticos aos do relatório (diferença máxima 0,0); os pesos finais do estágio 2 são comparados só na semente 2, contra os do `.onnx` exportado (0,0). A repetição da semente 0 no relatório também dá 0,0 |
 | Linha de base | heurística@v1 e qualidade@v1 (Lab 2/M7) nas mesmas 292 fotos, abaixo |
 
 | Modelo (teste 03/07) | AUROC rota | Precisão "sugere reprovar" | Recall "sugere reprovar" |
@@ -238,8 +240,8 @@ recall com folga.
 |---|---|
 | Formato | ONNX (opset 17) + contrato JSON com pré-processamento, limiares, fórmula e sha256 ([`export_onnx_v2.py`](../ml/src/mlinsp/export_onnx_v2.py)) |
 | Onde roda | worker do backend, onnxruntime em CPU ([`qualidade_onnx.py`](../app/backend/src/inspecao/inference/qualidade_onnx.py)) |
-| Paridade torch × onnxruntime | 587 fotos (validação + teste): diferença máxima de logit 9,7e-5 nas cabeças da decisão, 8,7e-6 no `p_reprovar`; tolerância 1e-4. Na cabeça de defeitos, só informativa, 3,1e-4 |
-| Latência (onnxruntime CPU, 1 foto, sem decodificar o JPEG) | p50 1,6 ms, p95 2,9 ms (notebook, seção 8) |
+| Paridade torch × onnxruntime | 587 fotos (validação + teste): diferença máxima de logit 9,7e-5 nas cabeças do critério do contrato (cena, legível e motivo, e as probabilidades), 8,7e-6 no `p_reprovar`; tolerância 1e-4. Na cabeça de defeitos, fora do critério, 3,1e-4 |
+| Latência do modelo (1 foto) | onnxruntime em CPU num Apple M5, threads no padrão, a mesma foto 200 vezes depois de 10 de aquecimento, sem decodificar o JPEG: p50 1,4 ms, p95 1,8 ms (notebook, seção 8). Não se compara com os 8,7 ms do Lab 2 (1 thread, com outra medição) nem com o servidor de produção |
 | Tempo do lote | No worker, o `qualidade@v1` (mesma espinha e entrada) mediu 5,4 ms por foto com a decodificação; uma extração de ~3.000 fotos levaria uns 16 s (estimativa, não medida com o v2) |
 | Licenças | MobileNetV3/torchvision: BSD-3; OpenCV: Apache-2.0; ONNX Runtime: MIT |
 | Pesos | `.pt` e `.onnx` ficam fora do git (`ml/artifacts/`); o sha256 do `.onnx` está no contrato |
@@ -271,5 +273,5 @@ recall com folga.
 | Flip horizontal | proibido na ficha | usado desde o M7 (não medido à parte) | seção 10 |
 | Parada | macro-F1 de legível | perda de validação (curva do M7) | D9 |
 | Avaliação | 83 fotos do teste, sem peso | 292 fotos, ponderadas, IC por bootstrap de fotos e sementes | seção 12 |
-| Implantação | planejada | ONNX + contrato em produção, paridade < 1e-4 | seção 13 |
+| Implantação | planejada | ONNX + contrato em produção; paridade < 1e-4 nas cabeças do critério do contrato, defeitos 3,1e-4 | seção 13 |
 | Resultado | não venceu a heurística na faixa de alta confiança; não entrou em produção | AUROC da rota 0,923 contra 0,645 da heurística e 0,886 do v1 | seção 12 |

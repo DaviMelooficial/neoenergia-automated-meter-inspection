@@ -11,7 +11,7 @@ o produziu.
 | Pedido | Onde | Situação |
 | --- | --- | --- |
 | Ficha de arquitetura, versão final | [`ARQUITETURA.md`](ARQUITETURA.md) | As 14 seções do Lab 2, com o modelo final e números medidos, e a seção "O que mudou desde o Lab 2" |
-| Código executado do zero, com saídas | [`entrega_final.ipynb`](entrega_final.ipynb) + [`executar.sh`](executar.sh) (`make entrega`); código em [`../ml/src/mlinsp/`](../ml/src/mlinsp/) | Executado do zero em 8,9 min num Apple M5 (MPS): rótulos e kappa, partição, sanidade, treino das 3 sementes (estágios 1 e 2), limiares, teste com IC, curva, paridade ONNX |
+| Código executado do zero, com saídas | [`entrega_final.ipynb`](entrega_final.ipynb) + [`executar.sh`](executar.sh) (`make entrega`); código em [`../ml/src/mlinsp/`](../ml/src/mlinsp/) | Executado do zero em 9,2 min num Apple M5 (MPS): rótulos e kappa, partição, sanidade, treino das 3 sementes (estágios 1 e 2), limiares, teste com IC, curva, paridade ONNX |
 | Rótulos: esquema e ≥ 300 fotos rotuladas | [`rotulos/esquema.md`](rotulos/esquema.md), [`rotulos/*.csv`](rotulos/) | **1.200 fotos distintas**, 1.400 rotulagens humanas |
 | 50 fotos com dupla rotulagem às cegas e kappa de Cohen | [`rotulos/piloto_por_rotulador.csv`](rotulos/piloto_por_rotulador.csv), [`rotulos/kappa.md`](rotulos/kappa.md) | **200 fotos** com dupla rotulagem cega; κ por campo com IC por bootstrap (seção C3) |
 | README com respostas, tabelas e leitura dos resultados | este arquivo | Seções 0 a I |
@@ -37,8 +37,10 @@ a partir do CSV versionado) e os testes (`cd ml && uv run pytest -q`). O noteboo
 o nome real da foto de `rotulos/*_real.csv`, fora do git, gerados por `make entrega-rotulos`; sem
 eles, para com uma mensagem. Detalhes em [`reproduzir.md`](reproduzir.md).
 
-**O que o notebook prova.** Treinadas do zero (estágio sintético e estágio humano), as 3 sementes
-dão logits idênticos aos do treino que gerou o relatório (diferença máxima 0,0); a partir deles, os
+**O que o notebook prova.** O conjunto sintético do estágio 1, gerado de novo, é idêntico ao do
+treino do relatório. Treinadas do zero (estágio sintético e estágio humano), as 3 sementes dão pesos
+do fim do estágio 1 e logits do modelo final idênticos aos do relatório (diferença máxima 0,0); os
+pesos finais da semente 2 são idênticos aos do `.onnx` exportado. A partir dos logits, os
 limiares, os pontos e os IC de AUROC, precisão e recall são os mesmos de
 [`resumo.json`](../ml/reports/qualidade_v2/resumo.json) (o notebook faz `assert`), e a semente de
 produção reproduz as métricas do contrato do `.onnx`. Não refaz a curva de aprendizado (27 treinos;
@@ -78,7 +80,10 @@ reais de discordância do piloto, descritos em palavras, com a decisão da reuni
 - **Rótulos humanos.** Os rótulos de qualidade (cena, legível, motivo) e o gabarito v2 do OCR são
   100% humanos; nenhum foi gerado ou pré-preenchido por modelo. O gabarito do OCR do M9/M9c foi
   conferido por um agente de IA e por isso foi substituído pelo gabarito humano cego (seção H).
-  O registro do uso de IA está em [`USO-DE-IA.md`](USO-DE-IA.md).
+  Um passo automático: em 10 fotos do piloto, ilegíveis com motivo vazio porque a opção distância
+  ainda não existia na reunião, o `consolidar.py` (escrito com IA) pôs `distancia`
+  (`origem_motivo = adjudicado_distancia`); o Davi confirmou a regra em 06/11. O registro do uso de
+  IA está em [`USO-DE-IA.md`](USO-DE-IA.md).
 - **Quadro do detector na tela de rotulagem.** O `rotulador_v2` mostra o quadro de um detector
   automático do display e pede "quadro certo / errado". Ele não pré-preenche nenhum rótulo, mas pode
   ancorar a resposta de legibilidade; esse efeito não foi medido.
@@ -141,7 +146,8 @@ versionado; 2.000 reamostras):
 validação toda foto cujo id ou número de medidor já está no treino, e sai do teste o que já está em
 treino ou validação. Na base inteira (6.285 / 3.063 / 2.992 fotos) e no subconjunto rotulado, o
 notebook (seção 2) mostra zero `id_externo` e zero medidor em comum entre os três pares de
-conjuntos, com `assert`; o teste [`test_particao.py`](../ml/tests/test_particao.py) acusa vazamento
+conjuntos, com `assert`. O medidor só é conhecido nas fotos com linha na planilha: 866 fotos
+(427 / 242 / 197) não têm linha, ficam fora do pool do sorteio e entram na prova só pelo id; o teste [`test_particao.py`](../ml/tests/test_particao.py) acusa vazamento
 numa partição aleatória sintética.
 
 - A remoção tirou 0 fotos: entre fotos, só 5 compartilham medidor com outra, todas no mesmo lote. O
@@ -199,7 +205,8 @@ servidor de produção roda em CPU.
    repetição dá diferença máxima de logits 0,0 em MPS (Apple)
    ([`qualidade_v2/relatorio.md`](../ml/reports/qualidade_v2/relatorio.md), seção 1). No notebook,
    as 3 sementes treinadas do zero, inclusive o estágio 1, também dão 0,0 contra os logits do
-   relatório. Melhor época: 12, 18 e 15. Curvas de treino:
+   relatório (e contra os pesos do fim do estágio 1; os pesos finais, só na semente 2, contra os
+   exportados). Melhor época: 12, 18 e 15. Curvas de treino:
    [`figuras/final_curvas_treino.png`](figuras/final_curvas_treino.png).
 
 ---
@@ -208,9 +215,9 @@ servidor de produção roda em CPU.
 
 | Verificação (notebook, seção 3) | Esperado | Medido |
 | --- | --: | --: |
-| CE inicial de cena (cabeça nova) | ln 3 = 1,099 | 1,088 |
-| BCE inicial de legível | ln 2 = 0,693 | 0,678 |
-| CE inicial de motivo | ln 4 = 1,386 | 1,324 |
+| CE inicial de cena (cabeças novas, semente 0) | ln 3 = 1,099 | 1,153 |
+| BCE inicial de legível | ln 2 = 0,693 | 0,710 |
+| CE inicial de motivo | ln 4 = 1,386 | 1,462 |
 | Sobreajuste de 16 fotos reais | ~0 | 3,170 → 0,0085 em 60 passos |
 
 **Linhas de base** nas mesmas 292 fotos do teste: a heurística clássica `heuristica@v1` (marco M5,
@@ -335,14 +342,14 @@ contrato JSON (entrada, pré-processamento, limiares, sha256 do `.onnx`, paridad
 backend ([`qualidade_onnx.py`](../app/backend/src/inspecao/inference/qualidade_onnx.py)) roda o
 `.onnx` com onnxruntime em CPU.
 
-- **v2:** 587 fotos, tolerância 1e-4. Diferença máxima de logit 9,7e-5 nas cabeças da decisão
-  (cena, legível, motivo) e 8,7e-6 no `p_reprovar`; na cabeça de defeitos, que é só informativa,
-  3,1e-4, acima de 1e-4 ([`contrato_qualidade@v2.json`](../ml/reports/qualidade_v2/contrato_qualidade@v2.json), chave
+- **v2:** 587 fotos, tolerância 1e-4. Diferença máxima de logit 9,7e-5 nas cabeças do critério do
+  contrato (cena, legível e motivo, e as probabilidades) e 8,7e-6 no `p_reprovar`; na cabeça de
+  defeitos, fora do critério, 3,1e-4, acima de 1e-4 ([`contrato_qualidade@v2.json`](../ml/reports/qualidade_v2/contrato_qualidade@v2.json), chave
   `paridade`). Uma das 295 fotos da validação, a que define o limiar, troca de fila por essa
   diferença; nenhuma do teste ([relatório v2](../ml/reports/qualidade_v2/relatorio.md), seção 6).
   O notebook (seção 8) confere o sha256 do `.onnx`, mostra que os pesos da semente 2 treinada do
-  zero são idênticos aos exportados e mede de novo a paridade e a latência (onnxruntime CPU, 1 foto,
-  sem decodificar o JPEG: p50 1,6 ms, p95 2,9 ms).
+  zero são idênticos aos exportados e mede de novo a paridade e a latência do modelo (onnxruntime em CPU num Apple M5, threads no padrão, a mesma foto 200 vezes depois de 10 de aquecimento, sem decodificar o JPEG: p50 1,4 ms, p95 1,8 ms). Esse número não se compara com os
+  8,7 ms do Lab 2 (1 thread, outra medição) nem com o servidor de produção.
 - **v1:** torch × onnxruntime em 100 fotos abaixo de 1e-5 nas probabilidades; backend × torch nas
   11.419 fotos, máximo 6,0e-6 e 0 decisões diferentes; latência no worker 5,4 ms por foto
   ([`20261016-213656/relatorio.md`](../ml/reports/20261016-213656/relatorio.md), resumo).

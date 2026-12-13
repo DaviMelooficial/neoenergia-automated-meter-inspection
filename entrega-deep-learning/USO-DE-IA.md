@@ -19,7 +19,7 @@ as decisões de produto e de desenho, rotulou as fotos e decidiu o que aceitar.
 | Linha de base e aplicação (M2 a M8) | Ingestão, heurísticas, banco, filas, auditoria, API e interface | O código, depois de passar nos gates | Várias versões reprovadas pelos gates (abaixo). A decisão de **não aprovar nem reprovar nada sem humano** foi do grupo (28/10) e obrigou a refazer filas, backend e métricas |
 | Apps de rotulagem (`rotulador/`, `rotulador_v2/`) | App local só com biblioteca padrão, dupla rotulagem cega, kappa, página de calibração, consolidação com adjudicação | Os apps e o `consolidar.py` | **Pré-rótulo de modelo recusado** (ancora o rotulador e infla o kappa). O `rotulador_v2` mostra o **quadro de um detector automático** do display e pede "quadro certo / errado": ele não preenche nenhum rótulo, mas pode ancorar a resposta de legibilidade. Esse efeito **não foi medido**; a comparação com e sem quadro em [`rotulos/kappa.md`](rotulos/kappa.md) mistura ancoragem com dificuldade da foto |
 | Esquema de rótulos v2 | Proposta de esquema a partir dos desacordos do Lab 2 | Cena com 3 classes, legível só com display, motivo | As **regras finais (v2.2) saíram da reunião de calibração** entre Davi e Ivan, foto a foto, sobre os 91 desacordos do piloto. O reforço do sorteio (sem display e eletromecânico) foi aprovado pelo Davi |
-| Rótulos | **Nada.** A IA não rotulou, não sugeriu e não corrigiu rótulo de qualidade | — | Todos os rótulos de qualidade são humanos (abaixo) |
+| Rótulos | **Nenhuma escolha de rótulo.** A IA não rotulou nem sugeriu rótulo de qualidade (cena, legível, motivo) nem leitura do gabarito v2 | O `consolidar.py`, escrito com IA, aplica uma regra a rótulos humanos (abaixo) | Os rótulos de qualidade e o gabarito v2 do OCR são 100% humanos (D19). O gabarito do OCR do M9/M9c **não** é: foi conferido por um agente de IA e por isso foi substituído (linha do OCR) |
 | Modelo (`ml/`) | Treino em dois estágios, rota, limiares, bootstrap, curva de aprendizado, exportação ONNX, relatórios | O código e os relatórios que passaram nos gates de código e de dados | Critério de parada trocado para a perda depois da curva de aprendizado; régua de "diferença detectável" endurecida depois da primeira leitura (D15) |
 | OCR (M9, M9b, M9c) | Varredura de motores, pré-processamento e localização; o M9c testou também um modelo de visão e linguagem local (`qwen2.5vl:3b` via Ollama) **como leitor sob teste** | Os protocolos escritos antes da medida e os resultados | O **gabarito do M9 e do M9c foi conferido por um agente de IA**, não por um integrante. Por isso o grupo o substituiu por um **gabarito humano cego** (leitura digitada no `rotulador_v2`), e o número que vale é o desse gabarito: 33,8%. O OCR ficou fora da solução |
 | Esta entrega | Notebook final, ficha de arquitetura, README, esquema e kappa dos rótulos, empacotamento | O texto, depois de conferir cada número contra o arquivo que o produziu; o notebook confere sozinho que reproduz o relatório | Números que não tinham fonte medida foram cortados ou marcados como "não medido" |
@@ -31,7 +31,16 @@ as decisões de produto e de desenho, rotulou as fotos e decidiu o que aceitar.
   reunião pelos dois; principal de 1.000 fotos rotulado por Davi.
 - **Gabarito do OCR v2:** a leitura digitada pelos mesmos rotuladores no `rotulador_v2`.
 - Nenhum rótulo de qualidade (cena, legível, motivo) nem leitura do gabarito v2 foi gerado,
-  pré-preenchido ou alterado por modelo. Os CSVs de [`rotulos/`](rotulos/) só tiram a coluna de
+  pré-preenchido ou alterado por modelo.
+- **Uma regra de código mexeu no motivo de 10 fotos do piloto.** Na reunião de calibração a opção
+  distância/enquadramento ainda não existia, e as fotos ilegíveis em que o problema era esse
+  ficaram com o motivo vazio. O `rotulador_v2/consolidar.py`, escrito com IA, transforma "ilegível
+  com display e motivo vazio" em `distancia`; essas linhas têm `origem_motivo =
+  adjudicado_distancia` em [`rotulos/piloto_adjudicado.csv`](rotulos/piloto_adjudicado.csv). A regra
+  foi confirmada pelo Davi em 06/11 (o registro do dia fala em 7 imputações; o relatório da
+  adjudicação conta 10). Ver [`rotulos/esquema.md`](rotulos/esquema.md), seção 4.
+- **Gabarito do OCR do M9 e do M9c:** conferido por um agente de IA, não por um integrante;
+  substituído pelo gabarito humano cego v2, que é o que vale. Os CSVs de [`rotulos/`](rotulos/) só tiram a coluna de
   leitura e trocam o nome da foto por um id anônimo.
 
 ## O que a IA errou e o grupo pegou
@@ -70,7 +79,9 @@ corrigidos antes de virar resultado. A lista vem do registro do projeto.
 
 ## Declaração
 
-Os rótulos são 100% humanos. Nenhum número desta entrega foi estimado pela IA: todos saem da
+Os rótulos de qualidade (cena, legível, motivo) e o gabarito v2 do OCR são 100% humanos; o único
+passo automático sobre eles é a regra de distância do `consolidar.py`, declarada acima. O gabarito
+do OCR do M9/M9c foi conferido por IA e foi substituído. Nenhum número desta entrega foi estimado pela IA: todos saem da
 execução do código do repositório, e o notebook [`entrega_final.ipynb`](entrega_final.ipynb) mostra
 que o treino refeito do zero chega aos mesmos números do relatório. As decisões de produto, de
 esquema de rótulos e do que entra na solução foram do grupo.

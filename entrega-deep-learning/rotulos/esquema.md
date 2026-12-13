@@ -63,12 +63,21 @@ desacordo.
 
 | Desacordo | Fotos | Decisão |
 | --- | --: | --- |
-| Um rotulador viu um medidor, o outro marcou sem display (medidor longe, escuro ou coberto) | 21 | 8 viraram sem_display: medidor tão longe que não dá para dizer o tipo. 13 ficaram com display (digital ou eletromecânico) porque o tipo é identificável; 11 delas ilegíveis, com o motivo quando havia (obstrução em 3, foco em 1) |
+| Um rotulador viu um medidor, o outro marcou sem display (medidor longe, escuro ou coberto) | 21 | 8 viraram sem_display: medidor tão longe que não dá para dizer o tipo. 13 ficaram com display (digital ou eletromecânico) porque o tipo é identificável; 11 delas ilegíveis: distância em 7 (imputada pela regra abaixo, confirmada pelo Davi em 06/11), obstrução em 3, foco em 1 |
 | Digital × eletromecânico | 1 | eletromecânico |
 | Legível × ilegível | 7 | 5 legíveis (todos os dígitos lidos com certeza, mesmo com o medidor distante ou um reflexo leve); 2 ilegíveis por reflexo |
-| Motivos diferentes (no v2.0 cada um marcava vários) | 31 | um motivo principal: reflexo em 16 (reflexo junto com foco ou enquadramento fica reflexo, o que mais impede a leitura), display apagado em 4 (segmentos fracos ou parcialmente apagados), obstrução em 4 (vidro ou tampa com aparência de sujeira), foco em 3, outro em 1 (falta de iluminação), sem motivo único em 3 |
+| Motivos diferentes (no v2.0 cada um marcava vários) | 31 | um motivo principal: reflexo em 16 (reflexo junto com foco ou enquadramento fica reflexo, o que mais impede a leitura), display apagado em 4 (segmentos fracos ou parcialmente apagados), obstrução em 4 (vidro ou tampa com aparência de sujeira), foco em 3, outro em 1 (falta de iluminação), distância em 3 (imputada pela regra abaixo) |
 | Quadro do detector certo × errado | 17 | errado quando o quadro não cobre 100% dos dígitos ou marca outra coisa |
 | Leitura digitada diferente | 20 | decidida olhando os dígitos; com dois números no display vale só o de consumo |
+
+**Distância imputada.** Na reunião do piloto a opção distância/enquadramento ainda não existia
+(entrou na v2.1), e as fotos ilegíveis em que o problema era esse ficaram com o motivo vazio. O
+`rotulador_v2/consolidar.py` (escrito com IA, ver [`../USO-DE-IA.md`](../USO-DE-IA.md)) transforma
+"ilegível com display e motivo vazio" em `distancia`; essas linhas têm
+`origem_motivo = adjudicado_distancia` em [`piloto_adjudicado.csv`](piloto_adjudicado.csv): 10 fotos
+(relatório da adjudicação, `Base cliente/_rotulador_v2/piloto/saida_adjudicada/adjudicacao.md`).
+O Davi confirmou em 06/11 que essas imputações são distância (o registro daquele dia fala em 7; o
+relatório da adjudicação conta 10). As outras 3 distâncias do piloto vieram por consenso.
 
 Outras 10 fotos foram levadas à reunião por causa da leitura declarada no sistema, não por desacordo,
 e não tiveram decisão registrada. A maior fonte de discordância de cena foi a fronteira "medidor
@@ -104,7 +113,7 @@ visível mas ilegível" × "sem display": é exatamente a regra 1.
 | Motivos multirrótulo com κ < 0,6 (foco negativo) | Na calibração o motivo virou **um principal** com opção de distância; no modelo, a cabeça de motivo é **informativa**: não entra na rota, nem no critério de parada (só CE de cena + BCE de legível), e é avaliada por acerto **top-1 e top-2**, não como decisão |
 | O kappa do motivo único (v2.2) não foi medido | O principal tem um rotulador só; a métrica de motivo no teste mede o modelo contra um rótulo cujo ruído não conhecemos |
 | `display_apagado` (11 fotos, 6 no treino) e `outro` (1) | Fora da cabeça de motivo: treinam cena e legível, sem alvo de motivo |
-| 5 fotos do piloto sem motivo único na adjudicação | Ficam sem alvo de motivo |
+| 5 fotos do piloto em consenso (os dois marcaram o mesmo) com mais de um motivo, ou nenhum, no v2.0: sem um principal a escolher (`origem_motivo = ambiguo_v20`; não foram à reunião) | Ficam sem alvo de motivo |
 | Defeitos do Lab 2 com κ entre 0,15 e 0,41 | Nunca foram alvo humano; a cabeça de defeitos aprende só com degradação sintética (estágio 1) |
 
 ## 7. O que mudou desde o esquema v1 (Lab 2)

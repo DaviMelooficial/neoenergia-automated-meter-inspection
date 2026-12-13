@@ -5,7 +5,8 @@
         m7-treinar m7-calibrar m7-avaliar m7-exportar m7-paridade m7-amostra-inspecao m7-curva \
         m7-curva-passos m7-curva-parada m7-curva-criterio \
         qualidade-v2-consolidar qualidade-v2-treinar qualidade-v2-relatorio \
-        qualidade-v2-modelo qualidade-v2-exportar
+        qualidade-v2-modelo qualidade-v2-exportar \
+        entrega entrega-rotulos entrega-kappa entrega-zip
 
 help:  ## lista os alvos disponiveis
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -212,6 +213,24 @@ qualidade-v2-modelo:  ## retreina a semente de producao (menor perda de validaca
 
 qualidade-v2-exportar:  ## qualidade@v2.onnx + contrato json (modo rigoroso) com paridade torch x onnx; copia em ml/reports/qualidade_v2/
 	cd ml && uv run python -m mlinsp.export_onnx_v2 --base "$(QV2_BASE)" --artefatos $(QV2_ART)
+
+# ---------------------------------------------------------------------------
+# Entrega final de Deep Learning (entrega-deep-learning/). entrega-rotulos e entrega exigem a
+# base do cliente; entrega-kappa roda so com os CSVs versionados.
+# ---------------------------------------------------------------------------
+
+entrega-rotulos:  ## rotulos v2.2 com id anonimo (git) e copias com nome real (fora do git) em entrega-deep-learning/rotulos/
+	cd ml && uv run python -m mlinsp.rotulos_entrega gerar --rotulador-v2 "$(QV2_BASE)/_rotulador_v2" \
+	  --destino ../entrega-deep-learning/rotulos
+
+entrega-kappa:  ## kappa do piloto v2 (entrega-deep-learning/rotulos/kappa.md) a partir do CSV versionado
+	cd ml && uv run python -m mlinsp.rotulos_entrega kappa --destino ../entrega-deep-learning/rotulos
+
+entrega:  ## executa entrega-deep-learning/entrega_final.ipynb do zero (~9 min num Apple M5; saidas no .ipynb)
+	ENTREGA_BASE="$(QV2_BASE)" bash entrega-deep-learning/executar.sh
+
+entrega-zip:  ## zip da entrega (pasta da entrega + codigo de ml/ e rotulador_v2/, sem dado do cliente) fora do repo
+	bash entrega-deep-learning/empacotar.sh
 
 # ---------------------------------------------------------------------------
 # Stack completa

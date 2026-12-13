@@ -66,7 +66,7 @@ desacordo.
 | Um rotulador viu um medidor, o outro marcou sem display (medidor longe, escuro ou coberto) | 21 | 8 viraram sem_display: medidor tão longe que não dá para dizer o tipo. 13 ficaram com display (digital ou eletromecânico) porque o tipo é identificável; 11 delas ilegíveis: distância em 7 (imputada pela regra abaixo, confirmada pelo Davi em 06/11), obstrução em 3, foco em 1 |
 | Digital × eletromecânico | 1 | eletromecânico |
 | Legível × ilegível | 7 | 5 legíveis (todos os dígitos lidos com certeza, mesmo com o medidor distante ou um reflexo leve); 2 ilegíveis por reflexo |
-| Motivos diferentes (no v2.0 cada um marcava vários) | 31 | um motivo principal: reflexo em 16 (reflexo junto com foco ou enquadramento fica reflexo, o que mais impede a leitura), display apagado em 4 (segmentos fracos ou parcialmente apagados), obstrução em 4 (vidro ou tampa com aparência de sujeira), foco em 3, outro em 1 (falta de iluminação), distância em 3 (imputada pela regra abaixo) |
+| Motivos diferentes (no v2.0 cada um marcava vários) | 31 | um motivo principal: reflexo em 16 (reflexo junto com foco ou enquadramento fica reflexo, o que mais impede a leitura), display apagado em 4 (segmentos fracos ou parcialmente apagados), obstrução em 4 (vidro ou tampa com aparência de sujeira), foco em 3, outro em 1 (falta de iluminação), distância em 3 (decidido na reunião em texto, "enquadramento é o principal apontamento"; a regra abaixo só gravou o valor) |
 | Quadro do detector certo × errado | 17 | errado quando o quadro não cobre 100% dos dígitos ou marca outra coisa |
 | Leitura digitada diferente | 20 | decidida olhando os dígitos; com dois números no display vale só o de consumo |
 
